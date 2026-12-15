@@ -303,7 +303,8 @@ class _CapturingSmtp:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def starttls(self) -> None:
+    # ai: claude-sonnet-5-5 | 2026-12-15
+    def starttls(self, context: object | None = None) -> None:
         return None
 
     def login(self, user: str, password: str) -> None:
@@ -311,6 +312,14 @@ class _CapturingSmtp:
 
     def send_message(self, message: EmailMessage) -> None:
         _CapturingSmtp.sent.append(message)
+
+    # ai: claude-sonnet-5-5 | 2026-12-15
+    def quit(self) -> None:
+        return None
+
+    # ai: claude-sonnet-5-5 | 2026-12-15
+    def close(self) -> None:
+        return None
 
 
 # ai: claude-opus-5-5 | 2026-11-19
