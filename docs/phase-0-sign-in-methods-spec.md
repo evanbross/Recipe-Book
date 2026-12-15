@@ -1,6 +1,6 @@
 # Phase 0: Sign-in Methods
 
-**Project:** Recipe App
+**Project:** Recipe Box
 **Branch:** `evan-2026-11-19-phase0-sign-in-methods` (based on `evan-2026-11-17-google-login`)
 **Stack:** FastAPI (sync route handlers, matching the existing routers) + SQLAlchemy 2.x + PostgreSQL + Alembic; React 18 (plain JS, Vite) + TanStack Query + axios
 **Goal:** Every user can sign in with a **password**, a **passkey**, or **Google**, and can link several of these to one account. Password accounts verify their email address and can reset a forgotten password; the emails go out through `zt_common.smtp`.
@@ -38,7 +38,7 @@ Read this whole document before writing code. Where it says **verify**, check th
 | Password rules | 12–256 characters, must not equal the email address (case-insensitive). No composition rules. |
 | Registration | Never reveals whether an address has an account: always `202 Accepted`. The email sent differs (verification link vs. "you already have an account, reset your password here"). The user row is created **only when the link is followed**, so nobody can squat an address by registering it. |
 | Passkeys | `webauthn` (py_webauthn) **3.0.1** on the server, `@simplewebauthn/browser` **14.0.0** in the frontend. Resident keys required, user verification preferred, attestation `none`. |
-| Relying party | `rp_id` = host of `settings.public_url` (`recipe-app.localhost`), expected origin = `settings.public_url`. Derived, never configured separately. |
+| Relying party | `rp_id` = host of `settings.public_url` (`recipe-box.localhost`), expected origin = `settings.public_url`. Derived, never configured separately. |
 | Email | `zt_common.smtp.send_email` with an `SmtpConfig` built from new settings. Locally: `../infra` MailHog, `localhost:11025`, read at http://mailhog.localhost. |
 | Re-auth window | 10 minutes (`REAUTH_WINDOW_MINUTES`). |
 | Sign-in throttle | 5 failed password attempts per email address in 15 minutes ⇒ `429` until the window passes. Counted for unknown addresses too. |
@@ -73,7 +73,7 @@ smtp_port: int = 11025
 smtp_user: str = ""
 smtp_password: str = ""
 smtp_use_tls: bool = False
-smtp_from_address: str = "noreply@recipe-app.local"
+smtp_from_address: str = "noreply@recipe-box.local"
 reauth_window_minutes: int = 10
 ```
 
@@ -316,7 +316,7 @@ Run targeted test files while iterating; the full backend suite (`cd backend && 
 ## 10. Manual checks in a real browser (after the code passes)
 
 These can only fail for real, so list the result of each in the hand-back notes:
-1. Chrome accepts `recipe-app.localhost` as the passkey RP ID on `http://recipe-app.localhost` (secure-context `.localhost` rule). If it doesn't, stop and report — do not switch to `localhost` silently, because cookies and the RP ID must share a host.
+1. Chrome accepts `recipe-box.localhost` as the passkey RP ID on `http://recipe-box.localhost` (secure-context `.localhost` rule). If it doesn't, stop and report — do not switch to `localhost` silently, because cookies and the RP ID must share a host.
 2. Register a passkey with Windows Hello, sign out, sign in with it (no email typed).
 3. Register a password account; the verification email appears in MailHog with a working link.
 4. Forgot password → reset → old sessions in another browser profile are signed out.

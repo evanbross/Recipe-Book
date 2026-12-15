@@ -8,7 +8,7 @@
  */
 
 // ai: claude-opus-5-5 | 2026-11-16
-// Options page: where the Recipe App runs. Saving asks the browser for permission
+// Options page: where the Recipe Box runs. Saving asks the browser for permission
 // to reach that address, then checks the app answers on it.
 
 import { DEFAULT_APP_URL, getAppUrl, setAppUrl } from './config.js';
@@ -53,18 +53,18 @@ form.addEventListener('submit', async (event) => {
     try {
         const res = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(5000) });
         if (!res.ok) {
-            show(`Saved, but ${origin}/api/health answered HTTP ${res.status}. Is that the Recipe App?`, 'error');
+            show(`Saved, but ${origin}/api/health answered HTTP ${res.status}. Is that the Recipe Box?`, 'error');
             return;
         }
         // ai: claude-opus-5-5 | 2026-11-16
         // Caddy answers 200 with an empty body when the app isn't running behind it.
         const body = await res.json().catch(() => null);
         if (body?.status !== 'ok') {
-            show(`Saved, but Recipe App isn't answering at ${origin}. Is it running?`, 'error');
+            show(`Saved, but Recipe Box isn't answering at ${origin}. Is it running?`, 'error');
             return;
         }
-        show('Saved. Recipe App is reachable.', 'ok');
+        show('Saved. Recipe Box is reachable.', 'ok');
     } catch {
-        show(`Saved, but Recipe App isn't answering at ${origin}. Is it running?`, 'error');
+        show(`Saved, but Recipe Box isn't answering at ${origin}. Is it running?`, 'error');
     }
 });

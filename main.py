@@ -77,7 +77,7 @@ _log_fh = None  # server.log file handle (headless mode only)
 
 
 _ENV = devrun.read_env_file(_BACKEND_DIR / ".env")  # ai: claude-opus-5-5 | 2026-11-12
-_CADDY_APP_NAME = _ENV.get("CADDY_APP_NAME", "recipe-app")
+_CADDY_APP_NAME = _ENV.get("CADDY_APP_NAME", "recipe-box")
 
 
 # ── logging ───────────────────────────────────────────────────────────────────

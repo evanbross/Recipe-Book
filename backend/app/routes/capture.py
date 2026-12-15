@@ -53,7 +53,7 @@ def _fetch_error_message(exc: PageFetchError) -> str:
     if exc.status_code in _BLOCKED_STATUSES:
         return (
             f"{site} blocks automated downloads (HTTP {exc.status_code}), so the app can't fetch "
-            "this page itself. Open the recipe in your browser and capture it with the Recipe App "
+            "this page itself. Open the recipe in your browser and capture it with the Recipe Box "
             "Capture browser extension, or upload a screenshot of the recipe instead."
         )
     if exc.status_code in _NOT_FOUND_STATUSES:
@@ -177,7 +177,7 @@ async def capture_from_image(
         "recipe-title": _trunc(extracted.title, 512),
         "source-type": "image",
         "captured-at": datetime.now(UTC).isoformat(),
-        "app-name": "recipe-app",
+        "app-name": "recipe-box",
     }
     try:
         stored = storage_svc.upload_image(

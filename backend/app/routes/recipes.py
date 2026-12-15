@@ -104,7 +104,7 @@ def select_recipe_image(
                 "source-type": "email",
                 "recipe-title": recipe.title[:512],
                 "captured-at": datetime.now(UTC).isoformat(),
-                "app-name": "recipe-app",
+                "app-name": "recipe-box",
             },
         )
     except Exception as exc:

@@ -1,4 +1,4 @@
-# Kimi Session Guardrails — Recipe App
+# Kimi Session Guardrails — Recipe Box
 
 Read this at the start of every session before touching code.
 

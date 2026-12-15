@@ -1068,7 +1068,7 @@ wheels = [
 ]
 
 [[package]]
-name = "recipe-app-backend"
+name = "recipe-box-backend"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

@@ -12,7 +12,7 @@ Capture and organize recipes from web pages, photos, scans, and emails. Powered 
 | Image Storage | MinIO (S3-compatible) |
 | AI Extraction | Anthropic Claude API |
 | ORM | SQLAlchemy 2 + Alembic |
-| Dev routing | Caddy reverse proxy (`http://recipe-app.localhost`) |
+| Dev routing | Caddy reverse proxy (`http://recipe-box.localhost`) |
 
 ---
 
@@ -56,8 +56,8 @@ with Caddy, and prints a `[READY]` line when they're up.
 
 | What | URL |
 |---|---|
-| **App** | **http://recipe-app.localhost** |
-| API (via Caddy) | http://recipe-app.localhost/api/... — Caddy strips `/api` before forwarding |
+| **App** | **http://recipe-box.localhost** |
+| API (via Caddy) | http://recipe-box.localhost/api/... — Caddy strips `/api` before forwarding |
 | API docs | `http://localhost:<backend port>/docs` — use the backend port from the `Direct:` line `main.py` prints |
 
 The hostname comes from `CADDY_APP_NAME` in `backend/.env`. The ports change on each start,
@@ -74,7 +74,7 @@ so **the UI only works through Caddy**. Without Caddy, only the backend is usabl
 ### Browser extension (capture from your browser)
 
 Some sites (Serious Eats, Allrecipes and other Dotdash Meredith sites) block the app's
-own page fetch with HTTP 402/403. The **Recipe App Capture** extension in
+own page fetch with HTTP 402/403. The **Recipe Box Capture** extension in
 `browser-extension/` sends the page as your browser already loaded it to
 `POST /capture/html` instead, so those sites work too.
 
@@ -87,10 +87,10 @@ Install it in Chrome or Edge (version 116 or later):
 
 The capture keeps running if you close the popup. The icon shows … while it works,
 ✓ when the recipe is saved, and ! on an error (open the popup to read it). It posts to
-`http://recipe-app.localhost` by default; if `CADDY_APP_NAME` is different, set the
+`http://recipe-box.localhost` by default; if `CADDY_APP_NAME` is different, set the
 address under **Settings** in the popup, which also tests the connection. After you
 change any file in `browser-extension/`, click the reload icon on the extension's card.
-The extension uses your browser's Recipe App sign-in, so sign in to the app first.
+The extension uses your browser's Recipe Box sign-in, so sign in to the app first.
 
 ### Signing in
 
@@ -250,7 +250,7 @@ pointing the `MINIO_*` settings at the R2 endpoint. Bucket setup:
 ## API Reference
 
 Paths below are the backend's own routes. Through Caddy, prefix them with
-`http://recipe-app.localhost/api`. Everything except the routes marked public needs a
+`http://recipe-box.localhost/api`. Everything except the routes marked public needs a
 signed-in session cookie; without one the API answers 401.
 
 ### Key endpoints
@@ -318,12 +318,12 @@ together. Tags and categories can be created in the UI or via the API.
 
 ```bash
 # Create a category
-curl -X POST http://recipe-app.localhost/api/tags/categories \
+curl -X POST http://recipe-box.localhost/api/tags/categories \
   -H "Content-Type: application/json" \
   -d '{"name": "Cuisine", "slug": "cuisine"}'
 
 # Create a tag in that category
-curl -X POST http://recipe-app.localhost/api/tags \
+curl -X POST http://recipe-box.localhost/api/tags \
   -H "Content-Type: application/json" \
   -d '{"name": "Asian", "slug": "asian", "category_id": 1}'
 ```
@@ -333,7 +333,7 @@ curl -X POST http://recipe-app.localhost/api/tags \
 ## Project Structure
 
 ```
-Recipe App/
+recipe-box/
 ├── main.py                  # Dev entry point: free ports, uvicorn + Vite, Caddy registration
 ├── launcher.py              # Tkinter GUI wrapper around main.py
 ├── backend/

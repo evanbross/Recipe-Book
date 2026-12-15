@@ -59,7 +59,7 @@ export function messageForCode(code) {
 
 /** Text for an API error, including throttling ("wait N minutes"). */
 export function messageForError(err) {
-  if (!err?.response) return "Can't reach Recipe App. Is the server running?"
+  if (!err?.response) return "Can't reach Recipe Box. Is the server running?"
   if (err.response.status === 429) {
     const seconds = Number(err.response.headers?.['retry-after'])
     const minutes = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds / 60) : 15

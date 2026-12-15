@@ -329,7 +329,7 @@ def test_capture_image_upload_called_with_metadata(client, capture_result):
     meta = mock_upload.call_args.kwargs["metadata"]
     assert meta["source-type"] == "image"
     assert meta["recipe-title"] == "Mocked Recipe"
-    assert meta["app-name"] == "recipe-app"
+    assert meta["app-name"] == "recipe-box"
     assert "captured-at" in meta
 
 

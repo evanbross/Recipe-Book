@@ -19,7 +19,7 @@ export default function RequireAuth({ children }) {
   if (error) {
     return (
       <div className="empty-state">
-        <h3>Can&apos;t reach Recipe App</h3>
+        <h3>Can&apos;t reach Recipe Box</h3>
         <p>The server didn&apos;t answer. Is it running?</p>
       </div>
     )

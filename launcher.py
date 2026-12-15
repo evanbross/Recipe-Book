@@ -99,14 +99,14 @@ class LauncherWindow:
                             background=bg, foreground="#ffffff")
 
     def _build_ui(self) -> None:
-        self._root.title("Recipe App")
+        self._root.title("Recipe Box")
         self._root.resizable(False, False)
         self._root.configure(bg=_BG)
 
         title_font = tkfont.Font(family="Segoe UI", size=13, weight="bold")
         status_font = tkfont.Font(family="Segoe UI", size=10)
 
-        tk.Label(self._root, text="Recipe App", font=title_font,
+        tk.Label(self._root, text="Recipe Box", font=title_font,
                  fg=_ACCENT, bg=_BG).pack(fill="x", padx=20, pady=(14, 6))
 
         self._status = tk.StringVar(value="Initialising...")

@@ -1,4 +1,4 @@
-# AI Agent Instructions — Recipe App
+# AI Agent Instructions — Recipe Box
 
 ## Standards Files — Read These First
 
@@ -52,7 +52,7 @@ so routes and services do **not** filter by tenant by hand. Rules when adding co
   MinIO URLs. `tests/test_tenancy.py` holds the cross-household isolation tests.
 
 Local dev runs via the root `main.py` (picks free ports, starts uvicorn + Vite, registers
-routes with Caddy at `http://recipe-app.localhost`). There is no Docker or hosted-CI setup.
+routes with Caddy at `http://recipe-box.localhost`). There is no Docker or hosted-CI setup.
 
 Key files:
 

@@ -174,7 +174,7 @@ class RecipeCaptureService:
                     "source-url": _trunc(source_url, 1024),
                     "source-image-url": _trunc(image_url, 1024),
                     "captured-at": datetime.now(UTC).isoformat(),
-                    "app-name": "recipe-app",
+                    "app-name": "recipe-box",
                 },
             )
         # Network / URL-guard (ValueError) / image decode (OSError, decompression bomb) / MinIO.

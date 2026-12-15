@@ -89,7 +89,7 @@ async def _not_signed_in(_request: Request, _exc: NotSignedInError) -> JSONRespo
 
 # ai: claude-opus-5-5 | 2026-11-17
 # The session cookie is SameSite=Lax, but every *.localhost dev app counts as the
-# same site as recipe-app.localhost, so Lax alone would let another local app post
+# same site as recipe-box.localhost, so Lax alone would let another local app post
 # with this one's cookie. Writes must come from the app itself or an extension
 # (the capture extension posts from chrome-extension://<id>).
 _TRUSTED_ORIGINS = frozenset({settings.public_url, *(o.strip().rstrip("/") for o in settings.cors_origins.split(","))})

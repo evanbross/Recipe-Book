@@ -95,14 +95,14 @@ AUTH_ALLOWED_EMAILS=
 #SMTP_USER=
 #SMTP_PASSWORD=
 #SMTP_USE_TLS=false
-#SMTP_FROM_ADDRESS=noreply@recipe-app.local
+#SMTP_FROM_ADDRESS=noreply@recipe-box.local
 # Minutes after signing in (or re-confirming) during which sign-in methods can be changed.
 #REAUTH_WINDOW_MINUTES=10
 
 # Caddy reverse proxy: main.py registers http://<CADDY_APP_NAME>.localhost with the
 # shared ../infra Caddy (zt-common's caddy_registry, from ../infra/zt-common, finds its admin port).
 # /api/* and /* go to free ports chosen at each startup (FastAPI, Vite).
-CADDY_APP_NAME=recipe-app
+CADDY_APP_NAME=recipe-box
 """
 
 
@@ -157,7 +157,7 @@ class Settings(BaseSettings):
     api_port: int | None = None
     # Where the browser reaches the app. Defaults to the Caddy hostname main.py
     # registers; set APP_PUBLIC_URL only when serving it somewhere else.
-    caddy_app_name: str = "recipe-app"
+    caddy_app_name: str = "recipe-box"
     app_public_url: str | None = None
     # Comma-separated emails allowed to sign in without an invite. On first
     # sign-in they join the default household (the first becomes its owner).
@@ -175,7 +175,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_use_tls: bool = False
-    smtp_from_address: str = "noreply@recipe-app.local"
+    smtp_from_address: str = "noreply@recipe-box.local"
     reauth_window_minutes: int = 10
 
     # Gmail / email scanning

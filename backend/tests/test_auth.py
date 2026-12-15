@@ -289,7 +289,7 @@ def test_invite_to_another_household_is_accepted_alongside_membership(
 
 @pytest.mark.parametrize(("origin", "allowed"), [
     (None, True),
-    ("http://recipe-app.localhost", True),
+    ("http://recipe-box.localhost", True),
     ("chrome-extension://abcdefghijklmnop", True),
     ("http://some-other-app.localhost", False),
     ("https://evil.example", False),

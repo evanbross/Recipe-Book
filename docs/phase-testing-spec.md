@@ -1,6 +1,6 @@
 # Phase: Backend Testing
 
-**Project:** Recipe App  
+**Project:** Recipe Box  
 **Stack:** FastAPI + SQLAlchemy 2.x + PostgreSQL  
 **Goal:** Implement a pytest-based integration test suite for all backend routes. No frontend tests in this phase.
 

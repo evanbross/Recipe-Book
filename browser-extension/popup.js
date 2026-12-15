@@ -69,8 +69,8 @@ async function loadTags() {
     } catch (err) {
         console.warn('[popup] could not load tags', err);
         tagLoadError = err instanceof NotSignedInError
-            ? `You're not signed in to Recipe App. Sign in at ${appUrl} first.`  // ai: claude-opus-5-5 | 2026-11-17
-            : "Couldn't load tags from Recipe App. The recipe can still be saved without them.";
+            ? `You're not signed in to Recipe Box. Sign in at ${appUrl} first.`  // ai: claude-opus-5-5 | 2026-11-17
+            : "Couldn't load tags from Recipe Box. The recipe can still be saved without them.";
     }
     renderTags();
 }
@@ -121,7 +121,7 @@ function renderTags() {
     }
     tagFilterInput.hidden = allTags.length === 0;
     if (allTags.length === 0) {
-        tagListEl.replaceChildren(emptyNote('No tags yet. Add them in Recipe App.'));
+        tagListEl.replaceChildren(emptyNote('No tags yet. Add them in Recipe Box.'));
         return;
     }
 

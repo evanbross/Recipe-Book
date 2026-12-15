@@ -13,7 +13,7 @@
 // The dev Caddy hostname main.py registers (http://<CADDY_APP_NAME>.localhost).
 // manifest.json's host_permissions grants this origin at install time; any other
 // address is granted at runtime when it is saved on the options page.
-export const DEFAULT_APP_URL = 'http://recipe-app.localhost';
+export const DEFAULT_APP_URL = 'http://recipe-box.localhost';
 
 const APP_URL_KEY = 'appUrl';
 

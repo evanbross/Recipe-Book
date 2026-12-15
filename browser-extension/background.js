@@ -92,16 +92,16 @@ async function runCapture(tabId, tagIds) {
         });
     } catch (err) {
         if (err.name === 'TimeoutError') {
-            return failure(`Recipe App didn't answer within ${CAPTURE_TIMEOUT_MS / 1000} seconds.`);
+            return failure(`Recipe Box didn't answer within ${CAPTURE_TIMEOUT_MS / 1000} seconds.`);
         }
         console.warn('[capture] request failed', err);
-        return failure(`Could not reach Recipe App at ${appUrl}. Is it running?`);
+        return failure(`Could not reach Recipe Box at ${appUrl}. Is it running?`);
     }
 
     const body = await res.json().catch(() => null);
     // ai: claude-opus-5-5 | 2026-11-17
     if (res.status === 401) {
-        return failure(`You're not signed in to Recipe App. Sign in at ${appUrl}, then capture again.`);
+        return failure(`You're not signed in to Recipe Box. Sign in at ${appUrl}, then capture again.`);
     }
     if (!res.ok) {
         return failure(describeError(res.status, body));
@@ -110,7 +110,7 @@ async function runCapture(tabId, tagIds) {
     // When the app isn't running, Caddy still answers 200 with an empty body, so
     // res.ok alone doesn't mean a recipe was saved.
     if (!Number.isInteger(body?.id)) {
-        return failure(`Recipe App isn't answering at ${appUrl}. Is it running?`);
+        return failure(`Recipe Box isn't answering at ${appUrl}. Is it running?`);
     }
     return {
         status: 'saved',
@@ -127,9 +127,9 @@ function describeError(status, body) {
         return detail;
     }
     if (Array.isArray(detail) && detail.length > 0) {
-        return `Recipe App rejected the page: ${detail.map((d) => d?.msg).filter(Boolean).join('; ')}`;
+        return `Recipe Box rejected the page: ${detail.map((d) => d?.msg).filter(Boolean).join('; ')}`;
     }
-    return `Recipe App error (HTTP ${status}).`;
+    return `Recipe Box error (HTTP ${status}).`;
 }
 
 function failure(message) {

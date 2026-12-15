@@ -1,5 +1,5 @@
 [project]
-name = "recipe-app-backend"
+name = "recipe-box-backend"
 version = "0.1.0"
 description = "Capture and organize recipes from web pages, photos, and scans."
 requires-python = ">=3.14"
