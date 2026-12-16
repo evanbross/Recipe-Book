@@ -361,3 +361,28 @@ recipe-box/
 │   └── package.json
 └── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
 ```
+
+## Rust backend
+
+The Rust branch starts with a standalone Axum API in `backend-rust`. Run it
+from the repository root with `cargo run --locked --manifest-path backend-rust/Cargo.toml`.
+It starts looking for a free port at 8001 (`API_PORT` changes the starting
+point) and takes the first one that is free on every interface, so another app
+holding 8001 just moves it to 8002. It then registers `/api/*` (prefix stripped)
+for `http://<CADDY_APP_NAME>.localhost` (default `recipe-box`) with the shared
+Caddy, pointing at the port it actually bound. Browse the app through that
+hostname, never a port: the frontend already calls the relative path `/api`.
+The `Direct:` line it prints shows the bound port. If Caddy isn't running it
+warns, and re-registers about every two minutes until Caddy is up. Ctrl-C
+removes the route.
+
+`GET /health` returns HTTP 200 and `{"status":"ok"}`, matching the FastAPI
+endpoint (through Caddy: `http://recipe-box.localhost/api/health`). It claims
+the same Caddy route id as the Python backend (`app-<name>-api`), so run one
+backend at a time per hostname. The main app still runs through the existing
+Python launcher, which also registers the frontend route; the Rust API doesn't
+start Vite yet.
+
+`cargo test` covers the port search and route shape. `cargo test -- --ignored`
+adds a contract test against the real dev Caddy (it uses its own throwaway
+hostname).

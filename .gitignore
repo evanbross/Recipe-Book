@@ -13,6 +13,9 @@ node_modules/
 dist/
 .vite/
 
+# Rust
+/backend-rust/target/
+
 # IDE
 .idea/
 .vscode/

@@ -1,0 +1,1 @@
+cargo run --locked --manifest-path backend-rust/Cargo.toml
