@@ -187,6 +187,25 @@ def caddy_deregister() -> None:
 # ── backend process ───────────────────────────────────────────────────────────
 
 # ai: claude-sonnet-5-5 | 2026-12-17
+def _database_url() -> str:
+    """The Postgres URL as the Python backend's Settings resolve it (DATABASE_URL, or the
+    POSTGRES_* parts), so the Rust API connects to the same database without a second
+    copy of that rule. Asked in a subprocess: importing app.config here would drag the
+    backend's settings and .env handling into this entry point."""
+    result = subprocess.run(
+        [sys.executable, "-c", "from app.config import settings; print(settings.database_url)"],
+        cwd=str(_BACKEND_DIR), capture_output=True, text=True,
+    )
+    lines = result.stdout.strip().splitlines()
+    if result.returncode != 0 or not lines:
+        # Not echoing stderr: a settings error can quote the values it rejected, passwords included.
+        print("[main] ERROR: could not resolve the database URL from backend/.env. Run "
+              "`cd backend && uv run python -c \"import app.config\"` to see why.", flush=True)
+        sys.exit(1)
+    return lines[-1]
+
+
+# ai: claude-sonnet-5-5 | 2026-12-17
 def _start_backend(port: int) -> subprocess.Popen:
     """Start the API selected by RECIPE_BACKEND, listening on `port`."""
     # Google OAuth redirects to http://localhost:<this port>; the Python backend
@@ -207,11 +226,12 @@ def _start_backend(port: int) -> subprocess.Popen:
         if build.returncode != 0:
             print("[main] ERROR: cargo build failed (see server.log when run headless).", flush=True)
             sys.exit(1)
-        # It registers its own /api route, so it needs the same hostname main.py uses.
+        # It registers its own /api route, so it needs the same hostname main.py uses, and
+        # it reads the same database the Python backend would.
         return _popen(
             [cargo, "run", "--locked", "--quiet"],
             cwd=str(_RUST_DIR),
-            env={**env, "CADDY_APP_NAME": _CADDY_APP_NAME},
+            env={**env, "CADDY_APP_NAME": _CADDY_APP_NAME, "DATABASE_URL": _database_url()},
         )
     return _popen(
         [

@@ -1,14 +1,22 @@
+mod app;
+mod auth;
 mod caddy;
+mod config;
+mod error;
 mod listener;
+mod tags;
+#[cfg(test)]
+mod test_support;
 
 use std::env::{self, VarError};
 use std::error::Error;
 use std::str::FromStr;
+use std::time::Duration;
 
-use axum::{Json, Router, routing::get};
-use serde::Serialize;
+use sqlx::postgres::PgPoolOptions;
 use tokio::sync::watch;
 
+use app::{AppState, router};
 use caddy::CaddyClient;
 
 /// Where the port search starts. Not a promise: the port actually bound is what
@@ -16,17 +24,6 @@ use caddy::CaddyClient;
 const DEFAULT_PREFERRED_PORT: u16 = 8001;
 /// Matches `CADDY_APP_NAME` in backend/.env.example, which main.py also reads.
 const DEFAULT_APP_NAME: &str = "recipe-box";
-
-// ai: gpt-6 | 2026-12-14
-#[derive(Serialize)]
-struct Health {
-    status: &'static str,
-}
-
-// ai: gpt-6 | 2026-12-14
-async fn health() -> Json<Health> {
-    Json(Health { status: "ok" })
-}
 
 // ai: claude-sonnet-5-5 | 2026-12-16
 /// Reads an optional environment variable, failing on a value that is set but invalid
@@ -66,6 +63,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app_name = env_or("CADDY_APP_NAME", DEFAULT_APP_NAME.to_owned())?;
     let caddy = CaddyClient::new(&app_name)?;
 
+    // Connected before binding: a bad URL or an unreachable database should stop startup, not
+    // leave a server that registers with Caddy and then fails every request.
+    // ai: claude-sonnet-5-5 | 2026-12-17
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&config::database_url()?)
+        .await?;
+    let state = AppState { pool };
+
     let listener = listener::bind_first_free(preferred_port).await?;
     let port = listener.local_addr()?.port();
     if port != preferred_port {
@@ -91,8 +98,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (stop_reconciler, shutdown) = watch::channel(false);
     let (served, ()) = tokio::join!(
         async {
-            let app = Router::new().route("/health", get(health));
-            let served = axum::serve(listener, app)
+            let served = axum::serve(listener, router(state))
                 .with_graceful_shutdown(shutdown_signal())
                 .await;
             // Let the reconciler finish before the route is removed, so it can't re-add it.

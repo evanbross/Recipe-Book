@@ -8,6 +8,8 @@
 # parts of the repo this push changes:
 #   backend/   -> uv run pytest -q      (needs the POSTGRES_TEST_* database up)
 #   frontend/  -> npm run lint && npm test && npm run build
+#   backend-rust/ -> cargo clippy + cargo test (plus the Postgres/Caddy contract tests
+#                 when TEST_DATABASE_URL is set; they rebuild that database's schema)
 # Enable once per clone:     git config core.hooksPath .githooks
 # Skip for a single push:    git push --no-verify
 #
@@ -35,10 +37,12 @@ done
 
 run_backend=no
 run_frontend=no
+run_rust=no
 echo "$changed" | grep -q '^backend/' && run_backend=yes
 echo "$changed" | grep -q '^frontend/' && run_frontend=yes
+echo "$changed" | grep -q '^backend-rust/' && run_rust=yes
 
-if [ "$run_backend" = no ] && [ "$run_frontend" = no ]; then
+if [ "$run_backend" = no ] && [ "$run_frontend" = no ] && [ "$run_rust" = no ]; then
     exit 0
 fi
 
@@ -54,6 +58,17 @@ fi
 if [ "$run_backend" = yes ]; then
     echo "pre-push: backend tests"
     (cd "$repo_root/backend" && uv run --frozen pytest -q)
+fi
+
+if [ "$run_rust" = yes ]; then
+    echo "pre-push: rust clippy + tests"
+    (cd "$repo_root/backend-rust" && cargo clippy --locked --all-targets -- -D warnings)
+    if [ -n "${TEST_DATABASE_URL:-}" ]; then
+        (cd "$repo_root/backend-rust" && cargo test --locked -- --include-ignored)
+    else
+        echo "pre-push: TEST_DATABASE_URL not set, so the Rust contract tests (Postgres, Caddy) are NOT run"
+        (cd "$repo_root/backend-rust" && cargo test --locked)
+    fi
 fi
 
 echo "pre-push: all checks passed"

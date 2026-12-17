@@ -416,8 +416,8 @@ recipe-box/
 
 ## Rust backend
 
-An Axum API in `backend-rust` that so far only answers `/health`, so it can't run the
-app yet. `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
+An Axum API in `backend-rust` that so far answers `/health` and `GET /tags/categories`
+(the first ported endpoint), so it can't run the app yet. `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
 it too): it runs `cargo build`, starts the API on the free port it picked, and registers
 only the frontend route itself. You can also run it alone from the repository root with
@@ -432,14 +432,28 @@ warns, and re-registers about every two minutes until Caddy is up. Ctrl-C
 removes the route.
 
 `GET /health` returns HTTP 200 and `{"status":"ok"}`, matching the FastAPI
-endpoint (through Caddy: `http://recipe-box.localhost/api/health`). It claims
+endpoint (through Caddy: `http://recipe-box.localhost/api/health`).
+
+`GET /tags/categories` needs a signed-in session and answers exactly what FastAPI does:
+the signed-in household's categories as `[{"id","name","slug"}]`, ordered by name, or
+401 `{"detail":"Not signed in."}`. It reads the `recipe_session` cookie the Python
+backend sets at sign-in and looks it up in the same database, so sign-in itself is still
+Python-only for now (sign in under `RECIPE_BACKEND=python`; that cookie keeps working
+after switching until it expires). It connects to the database `main.py` resolves from
+`backend/.env`; run standalone, export `DATABASE_URL` yourself. The database enforces no
+household scoping (the Python ORM adds it), so every Rust query on a household-owned
+table takes a `TenantId` and filters on it. It claims
 the same Caddy route id as the Python backend (`app-<name>-api`), so run one
 backend at a time per hostname. Standalone, it doesn't start Vite or register the
 frontend route; `main.py` does both.
 
-`cargo test` covers the port search and route shape. `cargo test -- --ignored`
-adds a contract test against the real dev Caddy (it uses its own throwaway
-hostname).
+`cargo test` covers the port search, route shape and cookie handling.
+`TEST_DATABASE_URL=<a *_test database> cargo test -- --include-ignored` adds the
+contract tests: the real dev Caddy (throwaway hostname), and the sign-in and
+categories SQL against a schema freshly built by `alembic upgrade head` (needs `uv`).
+Like the Python suite it drops that database's `public` schema, and refuses any name
+not ending in `_test`. The pre-push hook runs the unit tests and clippy when
+`backend-rust/` changes, and the contract tests too when `TEST_DATABASE_URL` is set.
 
 ---
 
