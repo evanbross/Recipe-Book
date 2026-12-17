@@ -103,6 +103,11 @@ AUTH_ALLOWED_EMAILS=
 # shared ../infra Caddy (zt-common's caddy_registry, from ../infra/zt-common, finds its admin port).
 # /api/* and /* go to free ports chosen at each startup (FastAPI, Vite).
 CADDY_APP_NAME=recipe-box
+
+# Which API main.py starts: python (FastAPI, the default) or rust (backend-rust/, a health
+# check only so far; it registers its own /api route with Caddy). Also read from the
+# process environment, which wins. Never run both against the same hostname.
+#RECIPE_BACKEND=python
 """
 
 

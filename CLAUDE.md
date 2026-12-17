@@ -10,8 +10,8 @@
 ## backend-rust
 
 A Rust (Axum) API at `backend-rust/`. It registers its own Caddy route (same id as the
-FastAPI backend, so run one at a time) but is not called by the FastAPI backend and has
-no Compose file. See `AGENTS.md` and the README's "Rust backend" section.
+FastAPI backend, so run one at a time). `main.py` starts it only with `RECIPE_BACKEND=rust`
+(default `python`). It has no Compose file. See `AGENTS.md` and the README's "Rust backend" section.
 
 ## SQLAlchemy / Python Datetime
 

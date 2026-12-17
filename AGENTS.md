@@ -52,7 +52,8 @@ so routes and services do **not** filter by tenant by hand. Rules when adding co
   MinIO URLs. `tests/test_tenancy.py` holds the cross-household isolation tests.
 
 Local dev runs via the root `main.py` (picks free ports, starts uvicorn + Vite, registers
-routes with Caddy at `http://recipe-box.localhost`). There is no Docker or hosted-CI setup.
+routes with Caddy at `http://recipe-box.localhost`; `RECIPE_BACKEND=rust` starts `backend-rust`
+instead of uvicorn and registers only the frontend route). There is no Docker or hosted-CI setup.
 
 Key files:
 
@@ -102,8 +103,9 @@ Key files:
 - `browser-extension/` — Chrome/Edge MV3 extension: captures the open tab's HTML and posts it to `/capture/html`
 - `launcher.py` — Tkinter GUI wrapper around `main.py`
 - `backend-rust/` — Rust (Axum) API with `/health` only. Finds a free port from 8001 and registers
-  `/api/*` for `<CADDY_APP_NAME>.localhost` with Caddy itself; the Python backend does not call or
-  start it, and it claims the same Caddy route id, so run one backend per hostname. No Compose file.
+  `/api/*` for `<CADDY_APP_NAME>.localhost` with Caddy itself. `main.py` starts it only with
+  `RECIPE_BACKEND=rust` (default `python`); it claims the same Caddy route id as the Python backend,
+  so run one backend per hostname. No Compose file.
 
 **Tests**
 - `backend/tests/conftest.py` — pytest fixtures: real Postgres test DB (built from

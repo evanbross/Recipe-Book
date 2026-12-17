@@ -84,6 +84,9 @@ uv run alembic upgrade head  # create / migrate the database schema
 
 The schema is managed only by Alembic — nothing creates tables automatically at startup.
 
+To run the Rust API in place of FastAPI, install Rust (`rustup`) and set `RECIPE_BACKEND=rust`
+in `backend/.env` or the environment; see [Rust backend](#rust-backend).
+
 ### 2. Start
 
 From the repo root:
@@ -413,9 +416,12 @@ recipe-box/
 
 ## Rust backend
 
-A standalone Axum API in `backend-rust`, not yet called by the Python app. Run it
-from the repository root with `cargo run --locked --manifest-path backend-rust/Cargo.toml`.
-It starts looking for a free port at 8001 (`API_PORT` changes the starting
+An Axum API in `backend-rust` that so far only answers `/health`, so it can't run the
+app yet. `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
+`python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
+it too): it runs `cargo build`, starts the API on the free port it picked, and registers
+only the frontend route itself. You can also run it alone from the repository root with
+`cargo run --locked --manifest-path backend-rust/Cargo.toml`. It starts looking for a free port at 8001 (`API_PORT` changes the starting
 point) and takes the first one that is free on every interface, so another app
 holding 8001 just moves it to 8002. It then registers `/api/*` (prefix stripped)
 for `http://<CADDY_APP_NAME>.localhost` (default `recipe-box`) with the shared
@@ -428,9 +434,8 @@ removes the route.
 `GET /health` returns HTTP 200 and `{"status":"ok"}`, matching the FastAPI
 endpoint (through Caddy: `http://recipe-box.localhost/api/health`). It claims
 the same Caddy route id as the Python backend (`app-<name>-api`), so run one
-backend at a time per hostname. The main app still runs through the existing
-Python launcher, which also registers the frontend route; the Rust API doesn't
-start Vite yet.
+backend at a time per hostname. Standalone, it doesn't start Vite or register the
+frontend route; `main.py` does both.
 
 `cargo test` covers the port search and route shape. `cargo test -- --ignored`
 adds a contract test against the real dev Caddy (it uses its own throwaway

@@ -30,9 +30,13 @@ Development entry point — run from PyCharm or any IDE, or invoke directly:
 
     uv run python main.py          # from the repo root
 
-Finds free ports, starts Vite and uvicorn, registers them with Caddy, then
+Finds free ports, starts Vite and the API, registers them with Caddy, then
 prints the app URL.  Ctrl-C deregisters from Caddy and shuts both services
 down cleanly.
+
+The API is the FastAPI app (uvicorn) by default.  Set RECIPE_BACKEND=rust (in the
+environment or backend/.env) to build and run backend-rust instead; it registers
+its own /api route with Caddy, so main.py registers only the frontend then.
 
 IDE run configuration (PyCharm):
   Script:      main.py  (repo root)
@@ -72,12 +76,19 @@ _HEADLESS = not (sys.stdout and sys.stdout.isatty())  # ai: claude-opus-5-5 | 20
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" and _HEADLESS else 0
 
 _vite_proc: subprocess.Popen | None = None
-_uvicorn_proc: subprocess.Popen | None = None
+_backend_proc: subprocess.Popen | None = None
 _log_fh = None  # server.log file handle (headless mode only)
 
 
 _ENV = devrun.read_env_file(_BACKEND_DIR / ".env")  # ai: claude-opus-5-5 | 2026-11-12
 _CADDY_APP_NAME = _ENV.get("CADDY_APP_NAME", "recipe-box")
+
+# ai: claude-sonnet-5-5 | 2026-12-17
+# Which API process to start. The process environment wins over backend/.env, and the
+# value is validated in the entry point, not here, because launcher.py imports this module.
+_BACKENDS = ("python", "rust")
+_BACKEND = (os.environ.get("RECIPE_BACKEND") or _ENV.get("RECIPE_BACKEND", "python")).strip().lower()
+_RUST_DIR = _HERE / "backend-rust"
 
 
 # ── logging ───────────────────────────────────────────────────────────────────
@@ -109,32 +120,51 @@ def _popen(args: list[str], *, cwd: str, env: dict[str, str] | None = None) -> s
 _CADDY_ROUTE_IDS = (f"app-{_CADDY_APP_NAME}-api", f"app-{_CADDY_APP_NAME}-frontend")
 
 
-# ai: claude-opus-5-5 | 2026-11-12
-def _caddy_register(api_port: int, frontend_port: int) -> bool:
-    """Register /api/* (prefix stripped) and /* routes with Caddy. Idempotent.
+# ai: claude-sonnet-5-5 | 2026-12-17
+def _caddy_routes(api_port: int | None, frontend_port: int) -> list[dict[str, object]]:
+    """The routes main.py owns: /api/* (prefix stripped) when it runs the API, plus /*.
 
-    Returns False if Caddy can't be reached, so the caller can report it instead
-    of announcing a URL Caddy answers with a blank page.
+    api_port is None when the API process registers its own route (RECIPE_BACKEND=rust).
+    The frontend route excludes /api explicitly so it never swallows API requests, whatever
+    order two independent registrars (this one and the Rust API) re-add routes in after a
+    Caddy restart.
     """
-    routes = [
-        {
+    host = f"{_CADDY_APP_NAME}.localhost"
+    routes: list[dict[str, object]] = []
+    if api_port is not None:
+        routes.append({
             "@id": _CADDY_ROUTE_IDS[0],
-            "match": [{"host": [f"{_CADDY_APP_NAME}.localhost"], "path": ["/api", "/api/*"]}],
+            "match": [{"host": [host], "path": ["/api", "/api/*"]}],
             "handle": [
                 {"handler": "rewrite", "strip_path_prefix": "/api"},
                 {"handler": "reverse_proxy", "upstreams": [{"dial": f"host.docker.internal:{api_port}"}]},
             ],
-        },
-        {
-            "@id": _CADDY_ROUTE_IDS[1],
-            "match": [{"host": [f"{_CADDY_APP_NAME}.localhost"]}],
-            "handle": [
-                {"handler": "reverse_proxy", "upstreams": [{"dial": f"host.docker.internal:{frontend_port}"}]},
-            ],
-        },
-    ]
-    # register_route() deletes any existing route with the same @id first.
-    return all(caddy_registry.register_route(route) for route in routes)
+        })
+    routes.append({
+        "@id": _CADDY_ROUTE_IDS[1],
+        "match": [{"host": [host], "not": [{"path": ["/api", "/api/*"]}]}],
+        "handle": [
+            {"handler": "reverse_proxy", "upstreams": [{"dial": f"host.docker.internal:{frontend_port}"}]},
+        ],
+    })
+    return routes
+
+
+# ai: claude-opus-5-5 | 2026-11-12
+def _caddy_register(api_port: int | None, frontend_port: int) -> bool:
+    """Register the routes from _caddy_routes with Caddy. Idempotent.
+
+    Returns False if Caddy can't be reached, so the caller can report it instead
+    of announcing a URL Caddy answers with a blank page.
+    """
+    # register_route() replaces an existing route with the same @id in one request.
+    return all(caddy_registry.register_route(route) for route in _caddy_routes(api_port, frontend_port))
+
+
+# ai: claude-sonnet-5-5 | 2026-12-17
+def _owned_route_ids() -> list[str]:
+    """Route ids the reconciler must keep present: only the frontend when Rust owns /api."""
+    return list(_CADDY_ROUTE_IDS) if _BACKEND == "python" else [_CADDY_ROUTE_IDS[1]]
 
 
 # ai: claude-opus-5-5 | 2026-11-12
@@ -148,13 +178,58 @@ def caddy_deregister() -> None:
     """Remove this app's Caddy routes. Also called by launcher.py after a force-kill."""
     if _caddy_reconciler is not None:
         _caddy_reconciler.stop()  # so it can't re-add the routes we're removing
+    # Both ids in either mode: the Rust API removes its own route on a clean Ctrl-C, but
+    # a force-killed process (launcher Stop) can't, and the id is the same one.
     for route_id in _CADDY_ROUTE_IDS:
         caddy_registry.delete_route(route_id)
+
+
+# ── backend process ───────────────────────────────────────────────────────────
+
+# ai: claude-sonnet-5-5 | 2026-12-17
+def _start_backend(port: int) -> subprocess.Popen:
+    """Start the API selected by RECIPE_BACKEND, listening on `port`."""
+    # Google OAuth redirects to http://localhost:<this port>; the Python backend
+    # derives its redirect URIs from API_PORT, so pass the port it really binds.
+    env = {**os.environ, "API_PORT": str(port)}
+    if _BACKEND == "rust":
+        cargo = shutil.which("cargo")
+        if not cargo:
+            print("[main] ERROR: cargo not found on PATH — is Rust installed (rustup)?", flush=True)
+            sys.exit(1)
+        _info("[STATUS] Building Rust backend...")
+        build = subprocess.run(
+            [cargo, "build", "--locked"],
+            cwd=str(_RUST_DIR),
+            stdout=_log_fh, stderr=subprocess.STDOUT,
+            creationflags=_NO_WINDOW,
+        )
+        if build.returncode != 0:
+            print("[main] ERROR: cargo build failed (see server.log when run headless).", flush=True)
+            sys.exit(1)
+        # It registers its own /api route, so it needs the same hostname main.py uses.
+        return _popen(
+            [cargo, "run", "--locked", "--quiet"],
+            cwd=str(_RUST_DIR),
+            env={**env, "CADDY_APP_NAME": _CADDY_APP_NAME},
+        )
+    return _popen(
+        [
+            sys.executable, "-m", "uvicorn", "app.main:app",
+            "--reload", "--reload-dir", "app",
+            "--host", "0.0.0.0", "--port", str(port),
+        ],
+        cwd=str(_BACKEND_DIR),
+        env=env,
+    )
 
 
 # ── entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    if _BACKEND not in _BACKENDS:
+        print(f"[main] ERROR: RECIPE_BACKEND={_BACKEND!r} must be one of {', '.join(_BACKENDS)}.", flush=True)
+        sys.exit(1)
     npm = shutil.which("npm")
     if not npm:
         print("[main] ERROR: npm not found on PATH — is Node.js installed?", flush=True)
@@ -186,22 +261,11 @@ if __name__ == "__main__":
             cwd=str(_FRONTEND_DIR),
         )
 
-        _info(f"[STATUS] Starting backend on :{backend_port}...")
-        _uvicorn_proc = _popen(
-            [
-                sys.executable, "-m", "uvicorn", "app.main:app",
-                "--reload", "--reload-dir", "app",
-                "--host", "0.0.0.0", "--port", str(backend_port),
-            ],
-            cwd=str(_BACKEND_DIR),
-            # ai: claude-opus-5-5 | 2026-11-17
-            # Google OAuth redirects to http://localhost:<this port>; the backend
-            # derives its redirect URIs from API_PORT, so pass the port it really binds.
-            env={**os.environ, "API_PORT": str(backend_port)},
-        )
+        _info(f"[STATUS] Starting {_BACKEND} backend on :{backend_port}...")
+        _backend_proc = _start_backend(backend_port)
 
         _info("[STATUS] Waiting for backend...")
-        if not devrun.wait_for_port(backend_port, proc=_uvicorn_proc):  # ai: claude-opus-5-5 | 2026-11-12
+        if not devrun.wait_for_port(backend_port, proc=_backend_proc):  # ai: claude-opus-5-5 | 2026-11-12
             print("[main] ERROR: Backend exited or did not start within 60 s.", flush=True)
             sys.exit(1)
 
@@ -214,7 +278,9 @@ if __name__ == "__main__":
         # Without Caddy routes the hostname serves an empty page, so fall back to
         # the direct Vite URL (the UI's /api calls won't work there, but the
         # launcher's Open Browser button at least lands on something real).
-        if _caddy_register(backend_port, frontend_port):
+        # With RECIPE_BACKEND=rust the API registers its own /api route, so only the frontend is ours.
+        caddy_api_port = backend_port if _BACKEND == "python" else None
+        if _caddy_register(caddy_api_port, frontend_port):
             url = f"http://{_CADDY_APP_NAME}.localhost"
         else:
             url = f"http://localhost:{frontend_port}"
@@ -224,7 +290,7 @@ if __name__ == "__main__":
         # ai: claude-opus-5-5 | 2026-11-12
         # Started even if registration failed, so a Caddy started later gets our routes.
         _caddy_reconciler = caddy_registry.RouteReconciler(
-            list(_CADDY_ROUTE_IDS), lambda: _caddy_register(backend_port, frontend_port)
+            _owned_route_ids(), lambda: _caddy_register(caddy_api_port, frontend_port)
         )
         _caddy_reconciler.start()
         _info(f"[READY] url={url}")
@@ -232,7 +298,7 @@ if __name__ == "__main__":
               f"frontend http://localhost:{frontend_port}")
 
         while True:
-            if _vite_proc.poll() is not None or _uvicorn_proc.poll() is not None:
+            if _vite_proc.poll() is not None or _backend_proc.poll() is not None:
                 _info("[main] A service exited unexpectedly.")
                 break
             time.sleep(1)
@@ -242,6 +308,6 @@ if __name__ == "__main__":
     finally:
         caddy_deregister()
         devrun.kill_process_tree(_vite_proc)  # ai: claude-opus-5-5 | 2026-11-12
-        devrun.kill_process_tree(_uvicorn_proc)
+        devrun.kill_process_tree(_backend_proc)
         if _log_fh and not _log_fh.closed:
             _log_fh.close()
