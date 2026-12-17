@@ -1,12 +1,56 @@
 # Recipe Organizer
 
-Capture and organize recipes from web pages, photos, scans, and emails. Powered by Claude vision AI.
+A full-stack web app for capturing recipes from anywhere: web pages, photos of cookbook
+pages, scans and emails. It turns each one into a clean, structured, searchable recipe.
+Claude reads the source, whether that's messy HTML or a phone photo, and pulls out the
+title, ingredients, steps and images. A household shares one collection.
 
-## Stack
+**Stack:** React 18 (Vite) · Python / FastAPI · SQLAlchemy 2 + Alembic · PostgreSQL ·
+S3-compatible object storage (MinIO) · Claude API with vision · Chrome/Edge extension
+
+---
+
+## What it does
+
+- **Capture from a URL.** Paste a link and the backend fetches and parses the page.
+  Sites that block server fetches (Serious Eats, Allrecipes and other Dotdash Meredith
+  sites) are captured through the browser extension, which sends the page the browser
+  already loaded.
+- **Capture from a photo or scan.** Upload an image of a cookbook page or a handwritten
+  card, and Claude vision extracts a structured recipe.
+- **Bulk capture.** Scan a page for recipe links and capture them in one pass.
+- **Capture from email.** Connect Gmail to pull recipes out of newsletters. The app
+  learns, per sender, which images in an email belong to the recipe.
+- **Watch list.** Keep sites you want to revisit on a schedule.
+- **Tags and search.** Tags are grouped into categories (cuisine, course, diet,
+  ingredient, source), and Claude suggests tags for each recipe. Full-text search
+  supports `AND`, `OR`, `NOT`, parentheses and prefix wildcards, combined with tag
+  filters.
+- **Households.** Recipes belong to a household. The owner invites members, and every
+  query and every stored image is scoped to the household.
+- **Sign-in.** Sign in with a password (argon2id hashing, email verification and reset),
+  passkeys (WebAuthn), or Google. One account can link several of these.
+
+## Engineering notes
+
+- **Tested against real infrastructure.** The pytest integration suite runs against a
+  real PostgreSQL database, rebuilt from the Alembic migrations each session. A schema
+  test fails if the ORM models and migrations ever drift apart. Front-end components
+  have Vitest + React Testing Library tests.
+- **Safe fetching.** Outbound URL fetches pass an SSRF guard. Images are kept in a
+  private bucket and served only through the API to the household that owns them.
+- **Pre-push quality gate** in place of hosted CI. It runs the backend tests and/or the
+  front-end lint, tests and build, depending on what the push changes.
+- **Built with AI coding agents.** Developed with Claude Code and Codex under the shared
+  Dev-Standards rules (Python, FastAPI, database, React, testing and infrastructure),
+  loaded through [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md). Larger features
+  start from a written spec in [docs/](docs/).
+
+## Stack details
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 18 + Vite 5 |
+| Frontend | React 18 + Vite |
 | Backend | Python 3.14 + FastAPI, managed with [uv](https://docs.astral.sh/uv/) |
 | Database | PostgreSQL (local or managed, e.g. Neon) |
 | Image Storage | MinIO (S3-compatible) |
@@ -94,7 +138,11 @@ The extension uses your browser's Recipe Box sign-in, so sign in to the app firs
 
 ### Signing in
 
-The app uses Google sign-in, with the same Desktop OAuth client as Gmail
+An account can sign in with a password, a passkey, or Google, and can link any mix of
+them under **Settings → Sign-in methods**. Password sign-up sends a verification email
+(through `zt-common`'s SMTP code), and forgotten passwords can be reset by email.
+
+Google sign-in uses the same Desktop OAuth client as Gmail
 (`backend/credentials/google_credentials.json`). Nothing needs registering in Google
 Cloud Console: Google redirects to `http://localhost:<backend port>`, which `main.py`
 passes to the backend as `API_PORT`, and the backend then forwards you to the app.
@@ -106,7 +154,7 @@ Who can sign in:
   default household, which holds all recipes from before sign-in existed. The first one
   to sign in becomes its **owner**.
 - Anyone the owner invites under **Settings → Household**. The invite is accepted the
-  next time that Google account signs in.
+  next time that person signs in.
 
 Once someone belongs to a household, the membership is what counts: removing them from
 `AUTH_ALLOWED_EMAILS` doesn't lock them out. The owner removes them in Settings instead,
@@ -280,7 +328,7 @@ signed-in session cookie; without one the API answers 401.
 | POST | /tags/categories | Create tag category |
 | GET | /search | Search + filter by tags |
 
-Email scanning and watchlist endpoints are listed in the interactive docs.
+Password, passkey, email-scanning and watch-list endpoints are listed in the interactive docs.
 
 ### Search
 
@@ -359,12 +407,13 @@ recipe-box/
 │   │   ├── pages/           # Home, RecipeDetail, AddRecipe, Search, Settings
 │   │   └── utils/
 │   └── package.json
-└── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
+├── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
+└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (health check only so far)
 ```
 
 ## Rust backend
 
-The Rust branch starts with a standalone Axum API in `backend-rust`. Run it
+A standalone Axum API in `backend-rust`, not yet called by the Python app. Run it
 from the repository root with `cargo run --locked --manifest-path backend-rust/Cargo.toml`.
 It starts looking for a free port at 8001 (`API_PORT` changes the starting
 point) and takes the first one that is free on every interface, so another app
@@ -386,3 +435,11 @@ start Vite yet.
 `cargo test` covers the port search and route shape. `cargo test -- --ignored`
 adds a contract test against the real dev Caddy (it uses its own throwaway
 hostname).
+
+---
+
+## License
+
+Source-available under the [PolyForm Strict License 1.0.0](LICENSE). You may read and
+run it for noncommercial purposes; it may not be modified, redistributed or used
+commercially without permission. Copyright © 2026 ZombieTech LLC.

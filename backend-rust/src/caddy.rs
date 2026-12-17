@@ -206,15 +206,15 @@ impl CaddyClient {
             let admin = match self.admin_url().await {
                 Ok(admin) => admin,
                 Err(error) => {
-                    eprintln!("[caddy] reconcile skipped: {error}");
+                    tracing::warn!("reconcile skipped: {error}");
                     continue;
                 }
             };
             // Only a confirmed 404 means "missing"; an unreachable API leaves it alone.
             if matches!(self.route_exists(&admin).await, Ok(false)) {
-                eprintln!("[caddy] route {} is missing; re-registering", self.route_id);
+                tracing::warn!("route {} is missing; re-registering", self.route_id);
                 if let Err(error) = self.register(port).await {
-                    eprintln!("[caddy] re-registration failed: {error}");
+                    tracing::warn!("re-registration failed: {error}");
                 }
             }
         }

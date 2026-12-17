@@ -46,7 +46,7 @@ where
 /// Resolves when the process is asked to stop (Ctrl-C).
 async fn shutdown_signal() {
     if let Err(error) = tokio::signal::ctrl_c().await {
-        eprintln!("[main] could not listen for Ctrl-C: {error}");
+        tracing::error!("could not listen for Ctrl-C: {error}");
         // Without a signal handler the only way out is to be killed, so never resolve.
         std::future::pending::<()>().await;
     }
@@ -55,6 +55,13 @@ async fn shutdown_signal() {
 // ai: claude-sonnet-5-5 | 2026-12-16
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    // Filename and line number in every record, per COMMON_CODING_STANDARDS "Logging Format".
+    tracing_subscriber::fmt()
+        .with_target(true)
+        .with_file(true)
+        .with_line_number(true)
+        .init();
+
     let preferred_port = env_or("API_PORT", DEFAULT_PREFERRED_PORT)?;
     let app_name = env_or("CADDY_APP_NAME", DEFAULT_APP_NAME.to_owned())?;
     let caddy = CaddyClient::new(&app_name)?;
@@ -62,22 +69,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = listener::bind_first_free(preferred_port).await?;
     let port = listener.local_addr()?.port();
     if port != preferred_port {
-        println!("[main] port {preferred_port} is unavailable; using {port}");
+        tracing::info!("port {preferred_port} is unavailable; using {port}");
     }
 
     // Registered after binding, from the port that was really bound, so Caddy can
     // never be pointed at a port this process doesn't hold.
     match caddy.register(port).await {
+        // Plain println, not a log record: this line is parsed by launcher tooling (see main.py).
         Ok(()) => println!("[READY] url={}", caddy.public_url()),
         Err(error) => {
-            eprintln!(
-                "[main] WARNING: not registered with Caddy ({error}); {} will be blank. \
+            tracing::warn!(
+                "not registered with Caddy ({error}); {} will be blank. \
                  Start the shared infra stack: cd ../infra && docker-compose up -d",
                 caddy.public_url()
             );
         }
     }
-    println!("[main] Direct: backend http://localhost:{port}");
+    tracing::info!("Direct: backend http://localhost:{port}");
 
     // Started even if registration failed, so a Caddy started later gets the route.
     let (stop_reconciler, shutdown) = watch::channel(false);
@@ -95,7 +103,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
 
     if let Err(error) = caddy.deregister().await {
-        eprintln!("[main] could not remove the Caddy route: {error}");
+        tracing::warn!("could not remove the Caddy route: {error}");
     }
     served?;
     Ok(())

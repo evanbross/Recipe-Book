@@ -5,6 +5,13 @@
 @../Dev-Standards/REACT_STANDARDS.md
 @../Dev-Standards/FASTAPI_STANDARDS.md
 @../Dev-Standards/TESTING_STANDARDS.md
+@../Dev-Standards/INFRASTRUCTURE_STANDARDS.md
+
+## backend-rust
+
+A Rust (Axum) API at `backend-rust/`. It registers its own Caddy route (same id as the
+FastAPI backend, so run one at a time) but is not called by the FastAPI backend and has
+no Compose file. See `AGENTS.md` and the README's "Rust backend" section.
 
 ## SQLAlchemy / Python Datetime
 
