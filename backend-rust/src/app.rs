@@ -6,8 +6,10 @@ use serde::Serialize;
 use sqlx::PgPool;
 
 use crate::config::RuntimeConfig;
+use crate::storage::Storage;
 use crate::origin::refuse_foreign_writes;
 use crate::households;
+use crate::images;
 use crate::recipes;
 use crate::search;
 use crate::tags;
@@ -19,17 +21,18 @@ use crate::watchlist;
 pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<RuntimeConfig>,
+    pub storage: Storage,
 }
 
 #[cfg(test)]
 impl AppState {
     /// The config the dev app has by default, for tests.
-    pub fn for_tests(pool: PgPool) -> Self {
+    pub fn for_tests(pool: PgPool, storage: Storage) -> Self {
         let config = RuntimeConfig {
             trusted_origins: vec!["http://recipe-box.localhost".to_owned()],
             api_public_prefix: "/api".to_owned(),
         };
-        Self { pool, config: Arc::new(config) }
+        Self { pool, config: Arc::new(config), storage }
     }
 }
 
@@ -66,6 +69,9 @@ pub fn router(state: AppState) -> Router {
             "/recipes/{recipe_id}",
             get(recipes::get_recipe).patch(recipes::update_recipe).delete(recipes::delete_recipe),
         )
+        .route("/recipes/{recipe_id}/image-candidates", get(images::list_image_candidates))
+        .route("/recipes/{recipe_id}/image-pending", delete(images::skip_image_selection))
+        .route("/images/{*key}", get(images::get_image))
         .route("/search", get(search::search_recipes))
         .route("/household", get(households::get_household))
         .route("/household/invites", post(households::create_invite))

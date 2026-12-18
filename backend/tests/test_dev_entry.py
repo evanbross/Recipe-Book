@@ -154,6 +154,10 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db.example/recipes_test")
     monkeypatch.setenv("APP_PUBLIC_URL", "http://example.localhost/")
     monkeypatch.setenv("CORS_ORIGINS", "http://a.localhost:5173,http://b.localhost")
+    monkeypatch.setenv("MINIO_ENDPOINT", "http://minio.example:9000")
+    monkeypatch.setenv("MINIO_ACCESS_KEY", "access")
+    monkeypatch.setenv("MINIO_SECRET_KEY", "secret")
+    monkeypatch.setenv("MINIO_BUCKET_NAME", "bucket")
 
     settings = dev_main._rust_settings()
 
@@ -162,4 +166,8 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
         "APP_PUBLIC_URL": "http://example.localhost",
         "CORS_ORIGINS": "http://a.localhost:5173,http://b.localhost",
         "API_PUBLIC_PREFIX": "/api",
+        "MINIO_ENDPOINT": "http://minio.example:9000",
+        "MINIO_ACCESS_KEY": "access",
+        "MINIO_SECRET_KEY": "secret",
+        "MINIO_BUCKET_NAME": "bucket",
     }

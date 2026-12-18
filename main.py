@@ -191,7 +191,9 @@ def caddy_deregister() -> None:
 _RUST_SETTINGS_SCRIPT = (
     "import json; from app.config import settings; "
     "print(json.dumps({'DATABASE_URL': settings.database_url, 'APP_PUBLIC_URL': settings.public_url, "
-    "'CORS_ORIGINS': settings.cors_origins, 'API_PUBLIC_PREFIX': settings.api_public_prefix}))"
+    "'CORS_ORIGINS': settings.cors_origins, 'API_PUBLIC_PREFIX': settings.api_public_prefix, "
+    "'MINIO_ENDPOINT': settings.minio_endpoint, 'MINIO_ACCESS_KEY': settings.minio_access_key, "
+    "'MINIO_SECRET_KEY': settings.minio_secret_key, 'MINIO_BUCKET_NAME': settings.minio_bucket_name}))"
 )
 
 

@@ -18,6 +18,7 @@ sha2 = "0.11.3"
 chrono = { version = "0.4.46", features = ["serde"] }
 unicode-normalization = "0.1.26"
 regex = "1.13.2"
+aws-sdk-s3 = { version = "1.166.0", default-features = false, features = ["rt-tokio", "default-https-client", "behavior-version-latest"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"

@@ -47,11 +47,43 @@ impl RuntimeConfig {
     }
 }
 
-#[derive(Debug)]
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// Where recipe images are stored (MinIO). The keys are credentials, so `Debug` hides them.
+#[derive(Clone)]
+pub struct StorageConfig {
+    pub endpoint: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub bucket: String,
+}
+
+impl fmt::Debug for StorageConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StorageConfig")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .finish_non_exhaustive()
+    }
+}
+
 pub struct Settings {
     /// Never logged or put in an error: it carries the password.
     pub database_url: String,
+    pub storage: StorageConfig,
     pub runtime: RuntimeConfig,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// `Debug` that can't leak the database password or the storage keys into a log.
+impl fmt::Debug for Settings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Settings")
+            .field("storage", &self.storage)
+            .field("runtime", &self.runtime)
+            .finish_non_exhaustive()
+    }
 }
 
 fn required(name: &'static str) -> Result<String, ConfigError> {
@@ -73,6 +105,12 @@ impl Settings {
         }
         Ok(Self {
             database_url,
+            storage: StorageConfig {
+                endpoint: required("MINIO_ENDPOINT")?,
+                access_key: required("MINIO_ACCESS_KEY")?,
+                secret_key: required("MINIO_SECRET_KEY")?,
+                bucket: required("MINIO_BUCKET_NAME")?,
+            },
             runtime: RuntimeConfig::new(
                 &required("APP_PUBLIC_URL")?,
                 &required("CORS_ORIGINS")?,
@@ -98,5 +136,31 @@ mod tests {
             config.trusted_origins,
             ["http://recipe-box.localhost", "http://localhost:5173", "http://localhost:5174"]
         );
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_never_contains_the_password_or_the_storage_keys() {
+        let settings = Settings {
+            database_url: "postgresql://user:hunter2@db/recipes".to_owned(),
+            storage: StorageConfig {
+                endpoint: "http://localhost:9000".to_owned(),
+                access_key: "AKIDEXAMPLE".to_owned(),
+                secret_key: "s3cr3tkey".to_owned(),
+                bucket: "recipe-images".to_owned(),
+            },
+            runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned() },
+        };
+
+        let shown = format!("{settings:?}");
+
+        for secret in ["hunter2", "AKIDEXAMPLE", "s3cr3tkey"] {
+            assert!(!shown.contains(secret), "{secret} leaked into {shown}");
+        }
+        assert!(shown.contains("recipe-images"));
     }
 }

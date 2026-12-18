@@ -102,7 +102,7 @@ Key files:
 **Other**
 - `browser-extension/` — Chrome/Edge MV3 extension: captures the open tab's HTML and posts it to `/capture/html`
 - `launcher.py` — Tkinter GUI wrapper around `main.py`
-- `backend-rust/` — Rust (Axum) API: `/health`, tags (list/create categories, list/create/delete tags), the watch list (6), the household (view, invites, remove member), recipes (list/get/create/patch/delete) and `/search` so far (sqlx, session-cookie sign-in
+- `backend-rust/` — Rust (Axum) API: `/health`, tags (list/create categories, list/create/delete tags), the watch list (6), the household (view, invites, remove member), recipes (list/get/create/patch/delete), `/search`, image serving and the image picker's candidates/skip so far (sqlx, session-cookie sign-in
   check, `TenantId` on every household-owned query). Finds a free port from 8001 and registers
   `/api/*` for `<CADDY_APP_NAME>.localhost` with Caddy itself. `main.py` starts it only with
   `RECIPE_BACKEND=rust` (default `python`); it claims the same Caddy route id as the Python backend,

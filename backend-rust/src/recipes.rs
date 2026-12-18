@@ -9,6 +9,7 @@ use crate::app::AppState;
 use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue};
 use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
+use crate::images::storage_unavailable;
 use crate::tags::{TagOut, tags_by_recipe};
 use crate::wire::naive_timestamp;
 
@@ -176,12 +177,6 @@ pub struct RecipeChanges {
     pub cook_time: Option<Option<String>>,
 }
 
-/// The storage keys of a deleted recipe's images, so the objects can be removed too.
-pub struct DeletedImages {
-    pub image_key: Option<String>,
-    pub thumbnail_key: Option<String>,
-}
-
 // ai: claude-sonnet-5-5 | 2026-12-17
 pub struct RecipeRepository<'a> {
     pool: &'a PgPool,
@@ -290,17 +285,62 @@ impl<'a> RecipeRepository<'a> {
         Ok(true)
     }
 
-    /// Deletes the recipe (its tag links and image candidates go with it) and returns the
-    /// image keys it had; `None` if the household has no such recipe.
-    pub async fn delete(&self, tenant: TenantId, recipe_id: i32) -> Result<Option<DeletedImages>, sqlx::Error> {
-        let deleted: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-            "DELETE FROM recipes WHERE id = $1 AND tenant_id = $2 RETURNING image_key, thumbnail_key",
+    pub async fn exists(&self, tenant: TenantId, recipe_id: i32) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM recipes WHERE id = $1 AND tenant_id = $2)")
+            .bind(recipe_id)
+            .bind(tenant.0)
+            .fetch_one(self.pool)
+            .await
+    }
+
+    /// The storage keys of the recipe's images (original, thumbnail); `None` if the household
+    /// has no such recipe.
+    pub async fn image_keys(
+        &self,
+        tenant: TenantId,
+        recipe_id: i32,
+    ) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
+        sqlx::query_as("SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2")
+            .bind(recipe_id)
+            .bind(tenant.0)
+            .fetch_optional(self.pool)
+            .await
+    }
+
+    /// Whether one of the household's recipes uses this storage key (as image or thumbnail).
+    pub async fn references_image(&self, tenant: TenantId, key: &str) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM recipes WHERE tenant_id = $1 AND (image_key = $2 OR thumbnail_key = $2))",
+        )
+        .bind(tenant.0)
+        .bind(key)
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// Clears the "pick an image" flag. `updated_at` moves only if the flag was set, as
+    /// SQLAlchemy's `onupdate` did (no net change, no UPDATE). False if there is no such recipe.
+    pub async fn clear_image_pending(&self, tenant: TenantId, recipe_id: i32) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query(
+            "UPDATE recipes SET updated_at = CASE WHEN image_pending THEN now() AT TIME ZONE 'UTC' \
+             ELSE updated_at END, image_pending = false WHERE id = $1 AND tenant_id = $2",
         )
         .bind(recipe_id)
         .bind(tenant.0)
-        .fetch_optional(self.pool)
+        .execute(self.pool)
         .await?;
-        Ok(deleted.map(|(image_key, thumbnail_key)| DeletedImages { image_key, thumbnail_key }))
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Deletes the recipe row; its tag links and image candidates go with it. False if the
+    /// household has no such recipe.
+    pub async fn delete(&self, tenant: TenantId, recipe_id: i32) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("DELETE FROM recipes WHERE id = $1 AND tenant_id = $2")
+            .bind(recipe_id)
+            .bind(tenant.0)
+            .execute(self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
     }
 }
 
@@ -466,24 +506,27 @@ pub async fn update_recipe(
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
+/// Deletes the recipe and its stored images. The images go first, as in Python: if storage
+/// is down the recipe stays and the delete can be retried, instead of leaving objects
+/// nobody references (and nobody can find to clean up).
 pub async fn delete_recipe(
     State(state): State<AppState>,
     auth: AuthContext,
     ValidPath(recipe_id): ValidPath<i32>,
 ) -> Result<StatusCode, ApiError> {
-    let Some(images) = RecipeRepository::new(&state.pool).delete(auth.tenant_id, recipe_id).await? else {
-        return Err(recipe_not_found());
-    };
-    if images.image_key.is_some() || images.thumbnail_key.is_some() {
-        // TODO(rust-port): remove the stored objects, as `storage_svc.delete_image` does in
-        // Python, when the MinIO storage service is ported. Until then they are orphaned.
-        tracing::warn!(
-            "recipe {recipe_id} deleted; its stored images {:?} / {:?} were not removed",
-            images.image_key,
-            images.thumbnail_key
-        );
+    let recipes = RecipeRepository::new(&state.pool);
+    let (image_key, thumbnail_key) =
+        recipes.image_keys(auth.tenant_id, recipe_id).await?.ok_or_else(recipe_not_found)?;
+    let keys: Vec<&str> = [image_key.as_deref(), thumbnail_key.as_deref()].into_iter().flatten().collect();
+    if let Err(error) = state.storage.delete(&keys).await {
+        tracing::error!("recipe {recipe_id} not deleted: could not remove its images {keys:?}: {error}");
+        return Err(storage_unavailable());
     }
-    Ok(StatusCode::NO_CONTENT)
+    if recipes.delete(auth.tenant_id, recipe_id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(recipe_not_found())
+    }
 }
 
 #[cfg(test)]

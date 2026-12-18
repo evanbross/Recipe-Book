@@ -63,10 +63,11 @@ fi
 if [ "$run_rust" = yes ]; then
     echo "pre-push: rust clippy + tests"
     (cd "$repo_root/backend-rust" && cargo clippy --locked --all-targets -- -D warnings)
-    if [ -n "${TEST_DATABASE_URL:-}" ]; then
+    if [ -n "${TEST_DATABASE_URL:-}" ] && [ -n "${TEST_MINIO_ENDPOINT:-}" ] \
+        && [ -n "${TEST_MINIO_ACCESS_KEY:-}" ] && [ -n "${TEST_MINIO_SECRET_KEY:-}" ]; then
         (cd "$repo_root/backend-rust" && cargo test --locked -- --include-ignored)
     else
-        echo "pre-push: TEST_DATABASE_URL not set, so the Rust contract tests (Postgres, Caddy) are NOT run"
+        echo "pre-push: TEST_DATABASE_URL and TEST_MINIO_* are not all set, so the Rust contract tests (Postgres, MinIO, Caddy) are NOT run"
         (cd "$repo_root/backend-rust" && cargo test --locked)
     fi
 fi

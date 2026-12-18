@@ -5,11 +5,13 @@ mod config;
 mod error;
 mod extract;
 mod households;
+mod images;
 mod listener;
 mod origin;
 mod recipes;
 mod search;
 mod slug;
+mod storage;
 mod tags;
 mod watchlist;
 mod wire;
@@ -80,7 +82,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .acquire_timeout(Duration::from_secs(10))
         .connect(&settings.database_url)
         .await?;
-    let state = AppState { pool, config: std::sync::Arc::new(settings.runtime) };
+    // Like the Python backend, refuse to start if image storage isn't there, instead of
+    // failing later on the first image.
+    let storage = storage::Storage::new(&settings.storage);
+    storage.check().await?;
+    let state = AppState { pool, config: std::sync::Arc::new(settings.runtime), storage };
 
     let listener = listener::bind_first_free(preferred_port).await?;
     let port = listener.local_addr()?.port();

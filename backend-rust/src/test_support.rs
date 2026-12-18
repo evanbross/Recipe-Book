@@ -10,11 +10,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::header::COOKIE;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+
+use crate::config::StorageConfig;
+use crate::storage::Storage;
 use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
 
@@ -148,15 +151,15 @@ impl TestDatabase {
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// One request through the real router, with an optional session cookie, `Origin` header and
-/// JSON body. A body that isn't JSON (a 204's empty one) comes back as `Value::Null`.
-pub async fn send(
+/// JSON body; the response's status, headers and raw body.
+pub async fn send_raw(
     app: &Router,
     method: Method,
     path: &str,
     session_token: Option<&str>,
     origin: Option<&str>,
     body: Option<Value>,
-) -> (StatusCode, Value) {
+) -> (StatusCode, HeaderMap, Vec<u8>) {
     let mut request = Request::builder().method(method).uri(path);
     if let Some(token) = session_token {
         request = request.header(COOKIE, format!("theme=dark; recipe_session={token}"));
@@ -173,7 +176,22 @@ pub async fn send(
     .expect("build request");
     let response = app.clone().oneshot(request).await.expect("router is infallible");
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response.into_body().collect().await.expect("read body").to_bytes();
+    (status, headers, bytes.to_vec())
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// Like `send_raw`, with the body read as JSON (`Value::Null` if it isn't, e.g. a 204's).
+pub async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    session_token: Option<&str>,
+    origin: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let (status, _, bytes) = send_raw(app, method, path, session_token, origin, body).await;
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
@@ -256,7 +274,79 @@ impl TestDatabase {
         recipe_id
     }
 
+    /// The router with image storage pointed at nothing: any call that reaches it fails
+    /// fast (connection refused), which is what the "storage is down" tests want.
     pub fn app(&self) -> Router {
-        crate::app::router(crate::app::AppState::for_tests(self.pool.clone()))
+        self.app_with_storage(Storage::new(&StorageConfig {
+            endpoint: "http://127.0.0.1:1".to_owned(),
+            access_key: "unused".to_owned(),
+            secret_key: "unused".to_owned(),
+            bucket: "unused".to_owned(),
+        }))
+    }
+
+    pub fn app_with_storage(&self, storage: Storage) -> Router {
+        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage))
+    }
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// A throwaway bucket on the local dev MinIO, so tests never touch the app's own bucket.
+/// Reads `TEST_MINIO_ENDPOINT`, `TEST_MINIO_ACCESS_KEY` and `TEST_MINIO_SECRET_KEY`, and
+/// refuses an endpoint that isn't this machine. Call `cleanup` at the end of the test; a
+/// test that panics first leaves its `rbx-test-*` bucket behind, which is harmless.
+pub struct TestStorage {
+    pub storage: Storage,
+}
+
+impl TestStorage {
+    pub async fn fresh() -> Self {
+        let var = |name: &str| {
+            std::env::var(name).unwrap_or_else(|_| panic!("set {name} to run the storage contract tests"))
+        };
+        let endpoint = var("TEST_MINIO_ENDPOINT");
+        assert!(
+            ["//localhost:", "//127.0.0.1:"].iter().any(|local| endpoint.contains(local)),
+            "refusing to create test buckets on {endpoint}: TEST_MINIO_ENDPOINT must be this machine"
+        );
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let bucket = format!("rbx-test-{}-{nanos}", std::process::id());
+        let storage = Storage::new(&StorageConfig {
+            endpoint,
+            access_key: var("TEST_MINIO_ACCESS_KEY"),
+            secret_key: var("TEST_MINIO_SECRET_KEY"),
+            bucket,
+        });
+        storage.client().create_bucket().bucket(storage.bucket()).send().await.expect("create test bucket");
+        Self { storage }
+    }
+
+    pub async fn put(&self, key: &str, bytes: &[u8], content_type: &str) {
+        self.storage
+            .client()
+            .put_object()
+            .bucket(self.storage.bucket())
+            .key(key)
+            .content_type(content_type)
+            .body(bytes.to_vec().into())
+            .send()
+            .await
+            .expect("put test object");
+    }
+
+    pub async fn exists(&self, key: &str) -> bool {
+        self.storage.client().head_object().bucket(self.storage.bucket()).key(key).send().await.is_ok()
+    }
+
+    /// Empties and removes the bucket.
+    pub async fn cleanup(self) {
+        let client = self.storage.client();
+        let listed = client.list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
+        for object in listed.contents() {
+            if let Some(key) = object.key() {
+                client.delete_object().bucket(self.storage.bucket()).key(key).send().await.expect("delete object");
+            }
+        }
+        client.delete_bucket().bucket(self.storage.bucket()).send().await.expect("delete test bucket");
     }
 }

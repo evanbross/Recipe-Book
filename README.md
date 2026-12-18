@@ -420,8 +420,10 @@ An Axum API in `backend-rust`, being ported endpoint by endpoint from FastAPI. P
 the endpoints that only need the database: `/health`, tags (list/create categories,
 list/create/delete tags), the watch list (list, due, add, edit, visit, delete), the household
 (view, invite, revoke, remove member; owner-only changes), recipes (list, get, create, edit,
-delete) and `/search`. **Not ported yet:** sign-in (password, passkeys, Google), image
-storage and serving, recipe capture, tag suggestions, the email scan and the admin/SMTP
+delete, which also removes its stored images), `/search`, image serving (`GET /images/{key}`, from the private
+MinIO bucket, only for keys the household's recipes use) and the image picker's candidate list and skip.
+**Not ported yet:** sign-in (password, passkeys, Google), storing images (`select-image`, which needs the page
+fetcher, and capture), recipe capture, tag suggestions, the email scan and the admin/SMTP
 settings. So it can't run the app yet, and `RECIPE_BACKEND=rust` is for checking the ported
 endpoints, not for daily use (the UI breaks at the first unported call). `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
@@ -449,25 +451,31 @@ backend sets at sign-in and looks it up in the same database, so sign-in itself 
 Python-only for now (sign in under `RECIPE_BACKEND=python`; that cookie keeps working
 after switching until it expires). It connects to the database `main.py` resolves from
 `backend/.env`; run standalone, export `DATABASE_URL`, `APP_PUBLIC_URL`, `CORS_ORIGINS` and
-`API_PUBLIC_PREFIX` yourself (`main.py` passes all four, resolved by the Python `Settings`). The database enforces no
+`API_PUBLIC_PREFIX`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` and `MINIO_BUCKET_NAME`
+yourself (`main.py` passes them all, resolved by the Python `Settings`). The database enforces no
 household scoping (the Python ORM adds it), so every Rust query on a household-owned
 table takes a `TenantId` and filters on it. It claims
 the same Caddy route id as the Python backend (`app-<name>-api`), so run one
 backend at a time per hostname. Standalone, it doesn't start Vite or register the
 frontend route; `main.py` does both.
 
+At startup it checks that MinIO answers and the bucket exists, and exits if not, as the Python
+backend does.
+
 Known differences from FastAPI: a negative `skip`/`limit` on `GET /recipes` and an explicit `null`
 `title`/`tag_ids` on `PATCH /recipes/{id}` are 422 (Python answers 500); the search's
-bad-tsquery fallback keeps the tag filter (Python drops it). Deleting a recipe does not
-yet remove its stored images (storage is not ported; it logs a warning).
+bad-tsquery fallback keeps the tag filter (Python drops it); a storage failure while deleting a
+recipe's images is a 502 `Image storage error` and leaves the recipe (Python answers 500).
 
 `cargo test` covers the port search, route shape and cookie handling.
-`TEST_DATABASE_URL=<a *_test database> cargo test -- --include-ignored` adds the
+`TEST_DATABASE_URL=<a *_test database>` plus `TEST_MINIO_ENDPOINT`, `TEST_MINIO_ACCESS_KEY` and
+`TEST_MINIO_SECRET_KEY` (the local dev MinIO; each test makes and removes its own `rbx-test-*` bucket, and an
+endpoint that isn't this machine is refused) with `cargo test -- --include-ignored` adds the
 contract tests: the real dev Caddy (throwaway hostname), and the sign-in and
 every endpoint's SQL against a schema freshly built by `alembic upgrade head` (needs `uv`).
 Like the Python suite it drops that database's `public` schema, and refuses any name
 not ending in `_test`. The pre-push hook runs the unit tests and clippy when
-`backend-rust/` changes, and the contract tests too when `TEST_DATABASE_URL` is set.
+`backend-rust/` changes, and the contract tests too when `TEST_DATABASE_URL` and `TEST_MINIO_*` are all set.
 
 ---
 
