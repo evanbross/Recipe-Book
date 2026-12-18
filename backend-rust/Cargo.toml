@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "query", "tokio"] }
 # rustls for https: the Claude API and page/image fetches. (The Caddy admin API is plain HTTP over loopback.)
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
@@ -22,6 +22,9 @@ aws-sdk-s3 = { version = "1.166.0", default-features = false, features = ["rt-to
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 url = "2.5.9"
+scraper = "0.29.0"
+encoding_rs = "0.8.44"
+base64 = "0.23.1"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

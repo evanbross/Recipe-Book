@@ -427,7 +427,11 @@ sender preference) and tag suggestions (`POST /tags/suggest`, through a Claude c
 API, since there is no Rust SDK). Fetching a user-supplied URL goes through `page_fetcher.rs`, which refuses
 non-http(s) URLs and any host that resolves to a loopback, private, link-local or other non-public address, checks
 every redirect hop again, and connects only to the addresses it validated (no second DNS lookup, no proxies).
-**Not ported yet:** sign-in (password, passkeys, Google), recipe capture, the email scan and the admin/SMTP
+Recipe capture is ported too: `/capture/url` (fetches the page), `/capture/html` (the browser extension's
+route), `/capture/scan` (links on a page) and `/capture/image` (a photo, read by Claude vision). Pages are parsed
+with `scraper` (`page_parser.rs`), a complete JSON-LD recipe is used as is and anything else goes to Claude
+(`extraction.rs`), and the site's "Source" tag is created on demand (`sources.rs`).
+**Not ported yet:** sign-in (password, passkeys, Google), the email scan and the admin/SMTP
 settings. So it can't run the app yet, and `RECIPE_BACKEND=rust` is for checking the ported
 endpoints, not for daily use (the UI breaks at the first unported call). `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours

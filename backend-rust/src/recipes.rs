@@ -164,6 +164,11 @@ pub struct NewRecipe {
     pub cook_time: Option<String>,
     pub source_url: Option<String>,
     pub source_type: String,
+    /// A stored image (original and thumbnail keys), or an external `image_url` to link when
+    /// nothing was stored. The API's create route sets none of them.
+    pub image_key: Option<String>,
+    pub thumbnail_key: Option<String>,
+    pub image_url: Option<String>,
 }
 
 /// The fields of a PATCH. Outer `None`: not sent, leave alone. `Some(None)`: sent as null.
@@ -207,11 +212,25 @@ impl<'a> RecipeRepository<'a> {
     /// this household's tags are dropped, as the Python route does), as one transaction.
     pub async fn create(&self, tenant: TenantId, new: &NewRecipe, tag_ids: &[i32]) -> Result<i32, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
+        let recipe_id = Self::create_in(&mut transaction, tenant, new, tag_ids).await?;
+        transaction.commit().await?;
+        Ok(recipe_id)
+    }
+
+    /// `create` inside the caller's transaction, for a flow that has other rows to write with
+    /// it (capture creates the source tag too). The caller commits.
+    pub async fn create_in(
+        transaction: &mut sqlx::Transaction<'_, Postgres>,
+        tenant: TenantId,
+        new: &NewRecipe,
+        tag_ids: &[i32],
+    ) -> Result<i32, sqlx::Error> {
         // `created_at`, `updated_at` and `image_pending` have Python-side defaults only.
         let (recipe_id,): (i32,) = sqlx::query_as(
             "INSERT INTO recipes (tenant_id, title, description, ingredients, instructions, servings, \
-             prep_time, cook_time, source_url, source_type, image_pending, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, false, \
+             prep_time, cook_time, source_url, source_type, image_key, thumbnail_key, image_url, \
+             image_pending, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, false, \
              now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC') RETURNING id",
         )
         .bind(tenant.0)
@@ -224,10 +243,12 @@ impl<'a> RecipeRepository<'a> {
         .bind(&new.cook_time)
         .bind(&new.source_url)
         .bind(&new.source_type)
-        .fetch_one(&mut *transaction)
+        .bind(&new.image_key)
+        .bind(&new.thumbnail_key)
+        .bind(&new.image_url)
+        .fetch_one(&mut **transaction)
         .await?;
-        link_tags(&mut transaction, tenant, recipe_id, tag_ids).await?;
-        transaction.commit().await?;
+        link_tags(transaction, tenant, recipe_id, tag_ids).await?;
         Ok(recipe_id)
     }
 
@@ -551,6 +572,9 @@ pub async fn create_recipe(
         cook_time: payload.cook_time,
         source_url: payload.source_url,
         source_type: payload.source_type,
+        image_key: None,
+        thumbnail_key: None,
+        image_url: None,
     };
     let recipe_id = RecipeRepository::new(&state.pool).create(auth.tenant_id, &new, &payload.tag_ids).await?;
     Ok((StatusCode::CREATED, Json(recipe_out(&state, auth.tenant_id, recipe_id).await?)))

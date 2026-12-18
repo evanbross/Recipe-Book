@@ -12,6 +12,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::header::COOKIE;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -295,7 +296,12 @@ impl TestDatabase {
     /// The router with storage on a test bucket and `fetcher` allowed to reach a stand-in
     /// web server (see `PageFetcher::for_tests`).
     pub fn app_with_fetcher(&self, storage: Storage, fetcher: PageFetcher) -> Router {
-        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage, unreachable_claude(), fetcher))
+        self.app_with_all(storage, unreachable_claude(), fetcher)
+    }
+
+    /// The router with every outside dependency chosen by the test.
+    pub fn app_with_all(&self, storage: Storage, claude: ClaudeClient, fetcher: PageFetcher) -> Router {
+        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage, claude, fetcher))
     }
 
     fn app_with(&self, storage: Storage, claude: ClaudeClient) -> Router {
@@ -345,6 +351,13 @@ impl TestStorage {
             .send()
             .await
             .expect("put test object");
+    }
+
+    /// Every key in the bucket.
+    pub async fn keys(&self) -> Vec<String> {
+        let listed =
+            self.storage.client().list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
+        listed.contents().iter().filter_map(|object| object.key().map(str::to_owned)).collect()
     }
 
     pub async fn exists(&self, key: &str) -> bool {
@@ -442,4 +455,81 @@ pub fn encoded_image(width: u32, height: u32, format: image::ImageFormat) -> Vec
     let mut out = std::io::Cursor::new(Vec::new());
     canvas.write_to(&mut out, format).unwrap();
     out.into_inner()
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// One page of a stand-in website.
+pub struct StaticPage {
+    pub path: &'static str,
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+}
+
+impl StaticPage {
+    pub fn ok(path: &'static str, content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
+        Self { path, status: 200, content_type, body: body.into() }
+    }
+
+    pub fn status(path: &'static str, status: u16) -> Self {
+        Self { path, status, content_type: "text/plain", body: Vec::new() }
+    }
+}
+
+/// The paths a stand-in site was asked for, in order.
+pub type Requested = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// Serves `pages` on a free loopback port (anything else is a 404) and records every path
+/// requested. Returns the port.
+pub async fn serve_pages(pages: Vec<StaticPage>) -> (u16, Requested) {
+    let requested: Requested = Arc::default();
+    let table = Arc::new(pages);
+    let app = Router::new().fallback({
+        let requested = requested.clone();
+        move |uri: axum::http::Uri| {
+            let (requested, table) = (requested.clone(), table.clone());
+            async move {
+                requested.lock().unwrap().push(uri.path().to_owned());
+                let Some(page) = table.iter().find(|page| page.path == uri.path()) else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                let mut reply = axum::response::Response::new(Body::from(page.body.clone()));
+                *reply.status_mut() = StatusCode::from_u16(page.status).unwrap();
+                reply.headers_mut().insert("content-type", page.content_type.parse().unwrap());
+                reply
+            }
+        }
+    });
+    (serve(app).await, requested)
+}
+
+/// A multipart form part: field name, optionally (filename, content type), and the bytes.
+pub type FormPart<'a> = (&'a str, Option<(&'a str, &'a str)>, &'a [u8]);
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// POSTs a multipart form through the real router.
+pub async fn send_form(app: &Router, path: &str, session_token: Option<&str>, parts: &[FormPart<'_>]) -> (StatusCode, Value) {
+    const BOUNDARY: &str = "----recipe-box-test-boundary";
+    let mut body = Vec::new();
+    for (name, file, bytes) in parts {
+        body.extend_from_slice(format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes());
+        if let Some((filename, content_type)) = file {
+            body.extend_from_slice(format!("; filename=\"{filename}\"\r\nContent-Type: {content_type}").as_bytes());
+        }
+        body.extend_from_slice(b"\r\n\r\n");
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header("content-type", format!("multipart/form-data; boundary={BOUNDARY}"));
+    if let Some(token) = session_token {
+        request = request.header(COOKIE, format!("recipe_session={token}"));
+    }
+    let response = app.clone().oneshot(request.body(Body::from(body)).expect("build request")).await.expect("router is infallible");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.expect("read body").to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }

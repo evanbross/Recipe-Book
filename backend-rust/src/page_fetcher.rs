@@ -73,6 +73,24 @@ impl std::error::Error for FetchError {}
 pub struct Fetched {
     pub bytes: Vec<u8>,
     pub content_type: String,
+    /// The `charset` the server declared, if any.
+    pub charset: Option<String>,
+    /// The URL the body came from, after redirects (`response.url` in httpx).
+    pub final_url: Url,
+}
+
+impl Fetched {
+    // ai: claude-sonnet-5-5 | 2026-12-18
+    /// The body as text, in the charset the server declared (UTF-8 if none, or an unknown
+    /// one), with undecodable bytes replaced rather than failing, like httpx's `.text`.
+    pub fn text(&self) -> String {
+        let encoding = self
+            .charset
+            .as_deref()
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+            .unwrap_or(encoding_rs::UTF_8);
+        encoding.decode(&self.bytes).0.into_owned()
+    }
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -134,13 +152,13 @@ impl PageFetcher {
             if response.content_length().is_some_and(|length| length > self.max_bytes as u64) {
                 return Err(FetchError::TooLarge);
             }
-            let content_type = response
-                .headers()
-                .get(CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| DEFAULT_CONTENT_TYPE.to_owned());
+            let declared = response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or_default();
+            let content_type = declared.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+            let content_type = if content_type.is_empty() { DEFAULT_CONTENT_TYPE.to_owned() } else { content_type };
+            let charset = declared.split(';').skip(1).find_map(|parameter| {
+                let (name, value) = parameter.split_once('=')?;
+                name.trim().eq_ignore_ascii_case("charset").then(|| value.trim().trim_matches('"').to_owned())
+            });
             let mut bytes = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(|error| transport_error(&error))? {
                 if bytes.len() + chunk.len() > self.max_bytes {
@@ -148,7 +166,7 @@ impl PageFetcher {
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            return Ok(Fetched { bytes, content_type });
+            return Ok(Fetched { bytes, content_type, charset, final_url: url });
         }
         Err(FetchError::BadRedirect)
     }

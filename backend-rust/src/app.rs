@@ -10,6 +10,7 @@ use crate::config::RuntimeConfig;
 use crate::storage::Storage;
 use crate::origin::refuse_foreign_writes;
 use crate::page_fetcher::PageFetcher;
+use crate::capture;
 use crate::households;
 use crate::images;
 use crate::recipes;
@@ -83,6 +84,7 @@ pub fn router(state: AppState) -> Router {
         .route("/household/invites", post(households::create_invite))
         .route("/household/invites/{invite_id}", delete(households::revoke_invite))
         .route("/household/members/{user_id}", delete(households::remove_member))
+        .merge(capture::routes())
         .layer(middleware::from_fn_with_state(state.clone(), refuse_foreign_writes))
         .with_state(state)
 }

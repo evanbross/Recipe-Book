@@ -13,6 +13,7 @@ use crate::error::ApiError;
 use crate::extract::{ValidJson, ValidPath};
 use crate::imaging;
 use crate::recipes::{RecipeOut, RecipeRepository, recipe_out};
+use crate::storage::StoredImages;
 
 /// Keys are random (uuid), so what is under one never changes: let the browser keep it.
 /// "private" keeps shared caches from storing one household's images.
@@ -20,9 +21,9 @@ const CACHE_CONTROL_VALUE: &str = "private, max-age=604800, immutable";
 const FALLBACK_CONTENT_TYPE: &str = "application/octet-stream";
 /// `services/media_types.py`: what the Claude vision API accepts, so any stored image can
 /// also be sent for extraction. The one list; there is no copy of it elsewhere in Rust.
-const SUPPORTED_IMAGE_MEDIA_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-/// `recipe.title[:512]` in Python's upload metadata.
-const METADATA_TITLE_CHARS: usize = 512;
+pub const SUPPORTED_IMAGE_MEDIA_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+/// `title[:512]` in Python's upload metadata.
+pub const METADATA_TITLE_CHARS: usize = 512;
 
 fn image_not_found() -> ApiError {
     ApiError::not_found("Image not found")
@@ -112,6 +113,61 @@ pub async fn skip_image_selection(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `text` cut to `max_chars` characters (Python's `value[:n]`).
+pub fn clipped(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// Why an image could not be stored.
+#[derive(Debug)]
+pub enum StoreImageError {
+    /// The bytes aren't an image the thumbnailer can decode.
+    Unreadable,
+    /// MinIO refused or couldn't be reached (logged where it happened).
+    Storage,
+    /// The thumbnail task itself died.
+    Internal,
+}
+
+impl StoreImageError {
+    /// The response a route gives for it.
+    pub fn into_api_error(self, context: &str) -> ApiError {
+        tracing::warn!("[images] could not store an image for {context}: {self:?}");
+        match self {
+            Self::Unreadable => ApiError::Detail(StatusCode::UNPROCESSABLE_ENTITY, "The image could not be read.".to_owned()),
+            Self::Storage => storage_unavailable(),
+            Self::Internal => ApiError::Detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error.".to_owned()),
+        }
+    }
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// Makes the thumbnail and stores both the image and it under the household's prefix. The
+/// thumbnail is made first, so an unreadable image is refused before anything is written.
+/// Used by every route that stores a picture (select-image, capture).
+pub async fn store_image(
+    state: &AppState,
+    tenant: TenantId,
+    bytes: Vec<u8>,
+    media_type: &str,
+    metadata: &[(&str, &str)],
+) -> Result<StoredImages, StoreImageError> {
+    // Decoding is CPU-bound; off the async workers so other requests keep being served.
+    let for_thumbnail = bytes.clone();
+    let thumbnail = tokio::task::spawn_blocking(move || imaging::make_thumbnail(&for_thumbnail))
+        .await
+        .map_err(|error| {
+            tracing::error!("[images] thumbnail task failed: {error}");
+            StoreImageError::Internal
+        })?
+        .map_err(|_| StoreImageError::Unreadable)?;
+    state.storage.upload_image(tenant.0, bytes, media_type, thumbnail, metadata).await.map_err(|error| {
+        tracing::warn!("[images] upload failed: {error}");
+        StoreImageError::Storage
+    })
+}
+
 #[derive(Deserialize)]
 pub struct SelectImageRequest {
     image_url: String,
@@ -146,38 +202,22 @@ pub async fn select_image(
         ));
     }
 
-    // Decoding is CPU-bound; off the async workers so other requests keep being served.
-    let original = fetched.bytes;
-    let for_thumbnail = original.clone();
-    let thumbnail = tokio::task::spawn_blocking(move || imaging::make_thumbnail(&for_thumbnail))
-        .await
-        .map_err(|error| {
-            tracing::error!("[images] thumbnail task failed: {error}");
-            ApiError::Detail(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error.".to_owned())
-        })?
-        .map_err(|_| ApiError::Detail(StatusCode::UNPROCESSABLE_ENTITY, "The image could not be read.".to_owned()))?;
-
-    let short_title: String = title.chars().take(METADATA_TITLE_CHARS).collect();
+    let short_title = clipped(&title, METADATA_TITLE_CHARS);
     let captured_at = Utc::now().to_rfc3339();
-    let stored = state
-        .storage
-        .upload_image(
-            auth.tenant_id.0,
-            original,
-            &fetched.content_type,
-            thumbnail,
-            &[
-                ("source-type", "email"),
-                ("recipe-title", &short_title),
-                ("captured-at", &captured_at),
-                ("app-name", "recipe-box"),
-            ],
-        )
-        .await
-        .map_err(|error| {
-            tracing::warn!("[images] upload for recipe {recipe_id} failed: {error}");
-            storage_unavailable()
-        })?;
+    let stored = store_image(
+        &state,
+        auth.tenant_id,
+        fetched.bytes,
+        &fetched.content_type,
+        &[
+            ("source-type", "email"),
+            ("recipe-title", &short_title),
+            ("captured-at", &captured_at),
+            ("app-name", "recipe-box"),
+        ],
+    )
+    .await
+    .map_err(|error| error.into_api_error(&format!("recipe {recipe_id}")))?;
 
     let previous = match recipes.select_image(auth.tenant_id, recipe_id, &payload.image_url, &stored).await {
         Ok(Some(previous)) => previous,
@@ -452,11 +492,6 @@ mod tests {
         sqlx::query("UPDATE recipes SET image_pending = true WHERE id = $1").bind(recipe).execute(&database.pool).await.unwrap();
     }
 
-    async fn stored_keys(bucket: &TestStorage) -> Vec<String> {
-        let listed = bucket.storage.client().list_objects_v2().bucket(bucket.storage.bucket()).send().await.unwrap();
-        listed.contents().iter().filter_map(|object| object.key().map(str::to_owned)).collect()
-    }
-
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
     async fn selecting_an_image_stores_it_with_a_thumbnail_and_records_the_choice() {
@@ -528,7 +563,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{again}");
         assert!(again["image_url"].as_str().unwrap().ends_with(".jpg"));
         assert!(!bucket.exists(image_key).await && !bucket.exists(thumbnail_key).await, "the replaced image is gone");
-        assert_eq!(stored_keys(&bucket).await.len(), 2, "only the new original and thumbnail remain");
+        assert_eq!(bucket.keys().await.len(), 2, "only the new original and thumbnail remain");
         assert_eq!(preference(&database).await, [("news.example".to_owned(), Some(format!("127.0.0.1:{port}")), Some(1), 2)]);
         bucket.cleanup().await;
     }
@@ -603,7 +638,7 @@ mod tests {
         let (status, body) = select(&app, mine, json!({"nope": 1})).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-        assert!(stored_keys(&bucket).await.is_empty(), "nothing was uploaded");
+        assert!(bucket.keys().await.is_empty(), "nothing was uploaded");
         let (recipe_body_status, recipe_body) = get(&app, &format!("/recipes/{mine}"), token).await;
         assert_eq!(recipe_body_status, StatusCode::OK);
         assert_eq!(recipe_body["image_pending"], true, "the picker is still open");
@@ -666,7 +701,7 @@ mod tests {
         .await;
 
         assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({"detail": "Recipe not found"})));
-        assert!(stored_keys(&bucket).await.is_empty(), "the objects uploaded for it were removed again");
+        assert!(bucket.keys().await.is_empty(), "the objects uploaded for it were removed again");
         bucket.cleanup().await;
     }
 
