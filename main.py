@@ -193,7 +193,8 @@ _RUST_SETTINGS_SCRIPT = (
     "print(json.dumps({'DATABASE_URL': settings.database_url, 'APP_PUBLIC_URL': settings.public_url, "
     "'CORS_ORIGINS': settings.cors_origins, 'API_PUBLIC_PREFIX': settings.api_public_prefix, "
     "'MINIO_ENDPOINT': settings.minio_endpoint, 'MINIO_ACCESS_KEY': settings.minio_access_key, "
-    "'MINIO_SECRET_KEY': settings.minio_secret_key, 'MINIO_BUCKET_NAME': settings.minio_bucket_name}))"
+    "'MINIO_SECRET_KEY': settings.minio_secret_key, 'MINIO_BUCKET_NAME': settings.minio_bucket_name, "
+    "'ANTHROPIC_API_KEY': settings.anthropic_api_key, 'CLAUDE_MODEL': settings.claude_model}))"
 )
 
 

@@ -11,6 +11,7 @@ use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue, is_unique_violation};
 use crate::extract::{ValidJson, ValidPath, ValidQuery};
 use crate::slug::slugify;
+use crate::tagger::{self, TagSuggestResponse};
 
 /// Matches `TagName` in backend/app/schemas.py and the `String(100)` columns.
 const NAME_MAX_CHARS: usize = 100;
@@ -45,6 +46,27 @@ struct TagRow {
     category_id: Option<i32>,
     category_name: Option<String>,
     category_slug: Option<String>,
+}
+
+impl TagOut {
+    pub fn id(&self) -> i32 {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The name of the tag's category, if it has one.
+    pub fn category_name(&self) -> Option<&str> {
+        self.category.as_ref().map(|category| category.name.as_str())
+    }
+
+    #[cfg(test)]
+    pub fn for_prompt_tests(id: i32, name: &str, category: Option<&str>) -> Self {
+        let category = category.map(|name| TagCategoryOut { id: 0, name: name.to_owned(), slug: String::new() });
+        Self { id, name: name.to_owned(), slug: String::new(), category_id: category.as_ref().map(|c| c.id), category }
+    }
 }
 
 impl From<TagRow> for TagOut {
@@ -315,6 +337,40 @@ pub async fn create_tag(
     }
 }
 
+#[derive(Deserialize)]
+pub struct TagSuggestRequest {
+    title: String,
+    description: Option<String>,
+    ingredients: Option<String>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// `POST /tags/suggest`. Like the Python route, a failure of any kind (Claude down, refused,
+/// or an unusable reply) is not an error to the caller: they get no suggestions and can tag
+/// by hand. The cause goes to the log.
+pub async fn suggest_tags(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidJson(payload): ValidJson<TagSuggestRequest>,
+) -> Result<Json<TagSuggestResponse>, ApiError> {
+    let existing_tags = TagRepository::new(&state.pool).list(auth.tenant_id, None).await?;
+    let suggestion = tagger::suggest_tags(
+        &state.claude,
+        &payload.title,
+        payload.description.as_deref(),
+        payload.ingredients.as_deref(),
+        &existing_tags,
+    )
+    .await;
+    match suggestion {
+        Ok(suggestion) => Ok(Json(suggestion)),
+        Err(error) => {
+            tracing::warn!("Tag suggestion failed, returning empty result: {error}");
+            Ok(Json(TagSuggestResponse::default()))
+        }
+    }
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-17
 pub async fn delete_tag(
     State(state): State<AppState>,
@@ -333,7 +389,7 @@ mod tests {
     use axum::http::{Method, StatusCode};
     use serde_json::json;
 
-    use crate::test_support::{TestDatabase, get, send};
+    use crate::test_support::{TestDatabase, claude_at, fake_api, get, send};
 
     // These cross the database boundary: they run the real SQL against a schema built by
     // Alembic. Run with `TEST_DATABASE_URL=<a *_test database> cargo test -- --ignored`.
@@ -474,6 +530,61 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn suggests_tags_from_the_households_own_tags_and_claudes_reply() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let cuisine = database.category(me.tenant_id, "Cuisine", "cuisine").await;
+        let italian = database.tag(me.tenant_id, Some(cuisine), "Italian", "italian").await;
+        database.tag(other.tenant_id, None, "SecretOther", "secretother").await;
+        let reply = json!({
+            "content": [{"type": "text", "text": format!("```json\n{{\"existing_tag_ids\": [{italian}], \"new_tags\": [{{\"name\": \"Hearty\", \"category_name\": null}}]}}\n```")}],
+            "stop_reason": "end_turn"
+        });
+        let (url, seen) = fake_api(vec![(200, reply)]).await;
+        let app = database.app_with_claude(claude_at(&url));
+
+        let (status, body) = send(
+            &app, Method::POST, "/tags/suggest", Some(&me.token), None,
+            Some(json!({"title": "Minestrone", "ingredients": "beans"})),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!({"existing_tag_ids": [italian], "new_tags": [{"name": "Hearty", "category_name": null}]})
+        );
+        let prompt = seen.lock().unwrap()[0].1["messages"][0]["content"].as_str().unwrap().to_owned();
+        assert!(prompt.contains(&format!("Cuisine: Italian (id:{italian})")), "{prompt}");
+        assert!(prompt.contains("Title: Minestrone"));
+        assert!(!prompt.contains("SecretOther"), "another household's tags never reach the prompt");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn suggestions_fail_soft_to_an_empty_result() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let nonsense = json!({"content": [{"type": "text", "text": "I would suggest Italian."}], "stop_reason": "end_turn"});
+        let refusal = json!({"content": [], "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": "cyber"}});
+        let (nonsense_url, _) = fake_api(vec![(200, nonsense)]).await;
+        let (refusal_url, _) = fake_api(vec![(200, refusal)]).await;
+        let (rejecting_url, _) = fake_api(vec![(401, json!({"error": {"message": "invalid x-api-key"}}))]).await;
+        let empty = json!({"existing_tag_ids": [], "new_tags": []});
+
+        for url in [nonsense_url, refusal_url, rejecting_url, "http://127.0.0.1:1".to_owned()] {
+            let app = database.app_with_claude(claude_at(&url));
+
+            let (status, body) =
+                send(&app, Method::POST, "/tags/suggest", Some(&me.token), None, Some(json!({"title": "Soup"}))).await;
+
+            assert_eq!((status, &body), (StatusCode::OK, &empty), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
     async fn every_tag_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();
@@ -483,6 +594,7 @@ mod tests {
             (Method::GET, "/tags/categories"),
             (Method::POST, "/tags"),
             (Method::POST, "/tags/categories"),
+            (Method::POST, "/tags/suggest"),
             (Method::DELETE, "/tags/1"),
         ] {
             let (status, body) = send(&app, method.clone(), path, None, None, Some(json!({"name": "x"}))).await;

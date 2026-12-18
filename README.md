@@ -422,8 +422,9 @@ list/create/delete tags), the watch list (list, due, add, edit, visit, delete), 
 (view, invite, revoke, remove member; owner-only changes), recipes (list, get, create, edit,
 delete, which also removes its stored images), `/search`, image serving (`GET /images/{key}`, from the private
 MinIO bucket, only for keys the household's recipes use) and the image picker's candidate list and skip.
-**Not ported yet:** sign-in (password, passkeys, Google), storing images (`select-image`, which needs the page
-fetcher, and capture), recipe capture, tag suggestions, the email scan and the admin/SMTP
+tag suggestions (`POST /tags/suggest`, through a Claude client that speaks the documented HTTP API, since there is no
+Rust SDK). **Not ported yet:** sign-in (password, passkeys, Google), storing images (`select-image`, which needs the page
+fetcher, and capture), recipe capture, the email scan and the admin/SMTP
 settings. So it can't run the app yet, and `RECIPE_BACKEND=rust` is for checking the ported
 endpoints, not for daily use (the UI breaks at the first unported call). `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
@@ -451,8 +452,8 @@ backend sets at sign-in and looks it up in the same database, so sign-in itself 
 Python-only for now (sign in under `RECIPE_BACKEND=python`; that cookie keeps working
 after switching until it expires). It connects to the database `main.py` resolves from
 `backend/.env`; run standalone, export `DATABASE_URL`, `APP_PUBLIC_URL`, `CORS_ORIGINS` and
-`API_PUBLIC_PREFIX`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` and `MINIO_BUCKET_NAME`
-yourself (`main.py` passes them all, resolved by the Python `Settings`). The database enforces no
+`API_PUBLIC_PREFIX`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`,
+`ANTHROPIC_API_KEY` and `CLAUDE_MODEL` yourself (`main.py` passes them all, resolved by the Python `Settings`). The database enforces no
 household scoping (the Python ORM adds it), so every Rust query on a household-owned
 table takes a `TenantId` and filters on it. It claims
 the same Caddy route id as the Python backend (`app-<name>-api`), so run one
@@ -467,7 +468,8 @@ Known differences from FastAPI: a negative `skip`/`limit` on `GET /recipes` and 
 bad-tsquery fallback keeps the tag filter (Python drops it); a storage failure while deleting a
 recipe's images is a 502 `Image storage error` and leaves the recipe (Python answers 500).
 
-`cargo test` covers the port search, route shape and cookie handling.
+`cargo test` covers the port search, route shape and cookie handling. One test makes a real Claude call (a fraction
+of a cent) and is never run by the hook: `TEST_ANTHROPIC_API_KEY=... CLAUDE_MODEL=... cargo test -- --ignored the_real_api_accepts`.
 `TEST_DATABASE_URL=<a *_test database>` plus `TEST_MINIO_ENDPOINT`, `TEST_MINIO_ACCESS_KEY` and
 `TEST_MINIO_SECRET_KEY` (the local dev MinIO; each test makes and removes its own `rbx-test-*` bucket, and an
 endpoint that isn't this machine is refused) with `cargo test -- --include-ignored` adds the

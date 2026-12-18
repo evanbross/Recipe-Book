@@ -1,6 +1,8 @@
 mod app;
 mod auth;
 mod caddy;
+mod claude;
+mod claude_json;
 mod config;
 mod error;
 mod extract;
@@ -12,6 +14,7 @@ mod recipes;
 mod search;
 mod slug;
 mod storage;
+mod tagger;
 mod tags;
 mod watchlist;
 mod wire;
@@ -86,7 +89,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // failing later on the first image.
     let storage = storage::Storage::new(&settings.storage);
     storage.check().await?;
-    let state = AppState { pool, config: std::sync::Arc::new(settings.runtime), storage };
+    let claude = claude::ClaudeClient::new(&settings.claude)?;
+    let state = AppState { pool, config: std::sync::Arc::new(settings.runtime), storage, claude };
 
     let listener = listener::bind_first_free(preferred_port).await?;
     let port = listener.local_addr()?.port();

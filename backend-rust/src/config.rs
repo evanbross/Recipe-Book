@@ -67,10 +67,33 @@ impl fmt::Debug for StorageConfig {
     }
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// How to reach Claude. The key is a credential, so `Debug` hides it.
+#[derive(Clone)]
+pub struct ClaudeConfig {
+    pub api_key: String,
+    pub model: String,
+    pub base_url: String,
+}
+
+impl fmt::Debug for ClaudeConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClaudeConfig")
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where the real API is. Only tests point the client anywhere else.
+const ANTHROPIC_API_URL: &str = "https://api.anthropic.com";
+
 pub struct Settings {
     /// Never logged or put in an error: it carries the password.
     pub database_url: String,
     pub storage: StorageConfig,
+    pub claude: ClaudeConfig,
     pub runtime: RuntimeConfig,
 }
 
@@ -81,6 +104,7 @@ impl fmt::Debug for Settings {
         formatter
             .debug_struct("Settings")
             .field("storage", &self.storage)
+            .field("claude", &self.claude)
             .field("runtime", &self.runtime)
             .finish_non_exhaustive()
     }
@@ -110,6 +134,11 @@ impl Settings {
                 access_key: required("MINIO_ACCESS_KEY")?,
                 secret_key: required("MINIO_SECRET_KEY")?,
                 bucket: required("MINIO_BUCKET_NAME")?,
+            },
+            claude: ClaudeConfig {
+                api_key: required("ANTHROPIC_API_KEY")?,
+                model: required("CLAUDE_MODEL")?,
+                base_url: ANTHROPIC_API_URL.to_owned(),
             },
             runtime: RuntimeConfig::new(
                 &required("APP_PUBLIC_URL")?,
@@ -153,12 +182,17 @@ mod redaction_tests {
                 secret_key: "s3cr3tkey".to_owned(),
                 bucket: "recipe-images".to_owned(),
             },
+            claude: ClaudeConfig {
+                api_key: "sk-ant-leaky".to_owned(),
+                model: "claude-sonnet-5-5".to_owned(),
+                base_url: "https://api.anthropic.com".to_owned(),
+            },
             runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned() },
         };
 
         let shown = format!("{settings:?}");
 
-        for secret in ["hunter2", "AKIDEXAMPLE", "s3cr3tkey"] {
+        for secret in ["hunter2", "AKIDEXAMPLE", "s3cr3tkey", "sk-ant-leaky"] {
             assert!(!shown.contains(secret), "{secret} leaked into {shown}");
         }
         assert!(shown.contains("recipe-images"));

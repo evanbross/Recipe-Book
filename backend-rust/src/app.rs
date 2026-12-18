@@ -5,6 +5,7 @@ use axum::{Json, Router, middleware};
 use serde::Serialize;
 use sqlx::PgPool;
 
+use crate::claude::ClaudeClient;
 use crate::config::RuntimeConfig;
 use crate::storage::Storage;
 use crate::origin::refuse_foreign_writes;
@@ -22,17 +23,18 @@ pub struct AppState {
     pub pool: PgPool,
     pub config: Arc<RuntimeConfig>,
     pub storage: Storage,
+    pub claude: ClaudeClient,
 }
 
 #[cfg(test)]
 impl AppState {
     /// The config the dev app has by default, for tests.
-    pub fn for_tests(pool: PgPool, storage: Storage) -> Self {
+    pub fn for_tests(pool: PgPool, storage: Storage, claude: ClaudeClient) -> Self {
         let config = RuntimeConfig {
             trusted_origins: vec!["http://recipe-box.localhost".to_owned()],
             api_public_prefix: "/api".to_owned(),
         };
-        Self { pool, config: Arc::new(config), storage }
+        Self { pool, config: Arc::new(config), storage, claude }
     }
 }
 
@@ -55,6 +57,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/tags", get(tags::list_tags).post(tags::create_tag))
+        .route("/tags/suggest", post(tags::suggest_tags))
         .route("/tags/{tag_id}", delete(tags::delete_tag))
         .route("/tags/categories", get(tags::list_categories).post(tags::create_category))
         .route("/watchlist", get(watchlist::list_sites).post(watchlist::create_site))

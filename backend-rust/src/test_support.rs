@@ -4,6 +4,7 @@
 //! builds it: by running the migrations against an empty database.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::process::Command;
 use std::time::Duration;
 
@@ -16,7 +17,8 @@ use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
-use crate::config::StorageConfig;
+use crate::claude::ClaudeClient;
+use crate::config::{ClaudeConfig, StorageConfig};
 use crate::storage::Storage;
 use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
@@ -277,16 +279,20 @@ impl TestDatabase {
     /// The router with image storage pointed at nothing: any call that reaches it fails
     /// fast (connection refused), which is what the "storage is down" tests want.
     pub fn app(&self) -> Router {
-        self.app_with_storage(Storage::new(&StorageConfig {
-            endpoint: "http://127.0.0.1:1".to_owned(),
-            access_key: "unused".to_owned(),
-            secret_key: "unused".to_owned(),
-            bucket: "unused".to_owned(),
-        }))
+        self.app_with(unreachable_storage(), unreachable_claude())
     }
 
     pub fn app_with_storage(&self, storage: Storage) -> Router {
-        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage))
+        self.app_with(storage, unreachable_claude())
+    }
+
+    /// The router with Claude pointed at `claude` (usually `fake_api`'s stand-in).
+    pub fn app_with_claude(&self, claude: ClaudeClient) -> Router {
+        self.app_with(unreachable_storage(), claude)
+    }
+
+    fn app_with(&self, storage: Storage, claude: ClaudeClient) -> Router {
+        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage, claude))
     }
 }
 
@@ -349,4 +355,64 @@ impl TestStorage {
         }
         client.delete_bucket().bucket(self.storage.bucket()).send().await.expect("delete test bucket");
     }
+}
+
+fn unreachable_storage() -> Storage {
+    Storage::new(&StorageConfig {
+        endpoint: "http://127.0.0.1:1".to_owned(),
+        access_key: "unused".to_owned(),
+        secret_key: "unused".to_owned(),
+        bucket: "unused".to_owned(),
+    })
+}
+
+fn unreachable_claude() -> ClaudeClient {
+    claude_at("http://127.0.0.1:1")
+}
+
+/// A Claude client pointed at `base_url`, with a made-up key and model.
+pub fn claude_at(base_url: &str) -> ClaudeClient {
+    ClaudeClient::new(&ClaudeConfig {
+        api_key: "sk-test".to_owned(),
+        model: "claude-test-model".to_owned(),
+        base_url: base_url.to_owned(),
+    })
+    .expect("build claude client")
+}
+
+/// Every request a `fake_api` received: its headers and JSON body.
+pub type Seen = Arc<std::sync::Mutex<Vec<(axum::http::HeaderMap, Value)>>>;
+
+/// The (status, body) answers a `fake_api` has left to give.
+type Replies = Arc<std::sync::Mutex<Vec<(u16, Value)>>>;
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// A stand-in for api.anthropic.com on a local port: answers with each of `replies`
+/// (status, body) in turn, the last one repeating, and records every request. Returns its
+/// base URL.
+pub async fn fake_api(replies: Vec<(u16, Value)>) -> (String, Seen) {
+    use axum::extract::State;
+    use axum::routing::post;
+
+    let seen: Seen = Arc::default();
+    let queue = Arc::new(std::sync::Mutex::new(replies));
+    let app = Router::new()
+        .route(
+            "/v1/messages",
+            post(
+                |State((seen, queue)): State<(Seen, Replies)>,
+                 headers: axum::http::HeaderMap,
+                 axum::Json(body): axum::Json<Value>| async move {
+                    seen.lock().unwrap().push((headers, body));
+                    let mut queue = queue.lock().unwrap();
+                    let (status, reply) = if queue.len() > 1 { queue.remove(0) } else { queue[0].clone() };
+                    (StatusCode::from_u16(status).unwrap(), axum::Json(reply))
+                },
+            ),
+        )
+        .with_state((seen.clone(), queue));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}"), seen)
 }

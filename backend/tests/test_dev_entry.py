@@ -158,6 +158,8 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
     monkeypatch.setenv("MINIO_ACCESS_KEY", "access")
     monkeypatch.setenv("MINIO_SECRET_KEY", "secret")
     monkeypatch.setenv("MINIO_BUCKET_NAME", "bucket")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-test-model")
 
     settings = dev_main._rust_settings()
 
@@ -170,4 +172,6 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
         "MINIO_ACCESS_KEY": "access",
         "MINIO_SECRET_KEY": "secret",
         "MINIO_BUCKET_NAME": "bucket",
+        "ANTHROPIC_API_KEY": "sk-ant-test",
+        "CLAUDE_MODEL": "claude-test-model",
     }
