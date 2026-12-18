@@ -19,12 +19,36 @@ const SESSION_COOKIE_NAME: &str = "recipe_session";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TenantId(pub i32);
 
+/// The household owner's role, as `tenant_memberships.role` stores it (`ROLE_OWNER` in Python).
+const ROLE_OWNER: &str = "owner";
+
 // ai: claude-sonnet-5-5 | 2026-12-17
-/// Who is signed in, as far as handlers need to know so far. Taking it as a handler
-/// argument is what makes a route require sign-in.
-#[derive(Clone, Copy, Debug)]
+/// Who is signed in, and the household they act for. Taking it as a handler argument is
+/// what makes a route require sign-in.
+#[derive(Clone, Debug)]
 pub struct AuthContext {
+    pub user_id: i32,
     pub tenant_id: TenantId,
+    pub role: String,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// A signed-in household owner. Taking it instead of `AuthContext` is what makes a route
+/// owner-only (`require_owner` in backend/app/routes/households.py).
+#[derive(Clone, Debug)]
+pub struct OwnerContext(pub AuthContext);
+
+impl FromRequestParts<AppState> for OwnerContext {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let auth = AuthContext::from_request_parts(parts, state).await?;
+        if auth.role == ROLE_OWNER {
+            Ok(Self(auth))
+        } else {
+            Err(ApiError::forbidden("Only the household owner can do that."))
+        }
+    }
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -63,8 +87,8 @@ impl<'a> SessionRepository<'a> {
     /// The live session with this token hash, if its user is still a member of the household
     /// it acts for. Mirrors `get_current_auth` in backend/app/database/tenancy.py.
     pub async fn find_active(&self, token_hash: &str) -> Result<Option<AuthContext>, sqlx::Error> {
-        let row: Option<(i32,)> = sqlx::query_as(
-            "SELECT s.tenant_id \
+        let row: Option<(i32, i32, String)> = sqlx::query_as(
+            "SELECT s.tenant_id, s.user_id, m.role \
              FROM user_sessions s \
              JOIN tenant_memberships m \
                ON m.user_id = s.user_id AND m.tenant_id = s.tenant_id \
@@ -73,8 +97,10 @@ impl<'a> SessionRepository<'a> {
         .bind(token_hash)
         .fetch_optional(self.pool)
         .await?;
-        Ok(row.map(|(tenant_id,)| AuthContext {
+        Ok(row.map(|(tenant_id, user_id, role)| AuthContext {
+            user_id,
             tenant_id: TenantId(tenant_id),
+            role,
         }))
     }
 }

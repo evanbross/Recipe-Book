@@ -1,15 +1,36 @@
-use axum::routing::get;
-use axum::{Json, Router};
+use std::sync::Arc;
+
+use axum::routing::{delete, get, patch, post};
+use axum::{Json, Router, middleware};
 use serde::Serialize;
 use sqlx::PgPool;
 
+use crate::config::RuntimeConfig;
+use crate::origin::refuse_foreign_writes;
+use crate::households;
+use crate::recipes;
+use crate::search;
 use crate::tags;
+use crate::watchlist;
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// Shared by every handler. Cloning is cheap: `PgPool` is a handle to one shared pool.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub config: Arc<RuntimeConfig>,
+}
+
+#[cfg(test)]
+impl AppState {
+    /// The config the dev app has by default, for tests.
+    pub fn for_tests(pool: PgPool) -> Self {
+        let config = RuntimeConfig {
+            trusted_origins: vec!["http://recipe-box.localhost".to_owned()],
+            api_public_prefix: "/api".to_owned(),
+        };
+        Self { pool, config: Arc::new(config) }
+    }
 }
 
 // ai: gpt-6 | 2026-12-14
@@ -30,6 +51,26 @@ async fn health() -> Json<Health> {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/tags/categories", get(tags::list_categories))
+        .route("/tags", get(tags::list_tags).post(tags::create_tag))
+        .route("/tags/{tag_id}", delete(tags::delete_tag))
+        .route("/tags/categories", get(tags::list_categories).post(tags::create_category))
+        .route("/watchlist", get(watchlist::list_sites).post(watchlist::create_site))
+        .route("/watchlist/due", get(watchlist::list_due_sites))
+        .route(
+            "/watchlist/{site_id}",
+            patch(watchlist::update_site).delete(watchlist::delete_site),
+        )
+        .route("/watchlist/{site_id}/visit", post(watchlist::mark_visited))
+        .route("/recipes", get(recipes::list_recipes).post(recipes::create_recipe))
+        .route(
+            "/recipes/{recipe_id}",
+            get(recipes::get_recipe).patch(recipes::update_recipe).delete(recipes::delete_recipe),
+        )
+        .route("/search", get(search::search_recipes))
+        .route("/household", get(households::get_household))
+        .route("/household/invites", post(households::create_invite))
+        .route("/household/invites/{invite_id}", delete(households::revoke_invite))
+        .route("/household/members/{user_id}", delete(households::remove_member))
+        .layer(middleware::from_fn_with_state(state.clone(), refuse_foreign_writes))
         .with_state(state)
 }

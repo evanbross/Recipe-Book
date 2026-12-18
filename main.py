@@ -47,6 +47,7 @@ For the background GUI launcher (no terminal window required), use launcher.py.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -187,22 +188,36 @@ def caddy_deregister() -> None:
 # ── backend process ───────────────────────────────────────────────────────────
 
 # ai: claude-sonnet-5-5 | 2026-12-17
-def _database_url() -> str:
-    """The Postgres URL as the Python backend's Settings resolve it (DATABASE_URL, or the
-    POSTGRES_* parts), so the Rust API connects to the same database without a second
-    copy of that rule. Asked in a subprocess: importing app.config here would drag the
-    backend's settings and .env handling into this entry point."""
+_RUST_SETTINGS_SCRIPT = (
+    "import json; from app.config import settings; "
+    "print(json.dumps({'DATABASE_URL': settings.database_url, 'APP_PUBLIC_URL': settings.public_url, "
+    "'CORS_ORIGINS': settings.cors_origins, 'API_PUBLIC_PREFIX': settings.api_public_prefix}))"
+)
+
+
+# ai: claude-sonnet-5-5 | 2026-12-17
+def _rust_settings() -> dict[str, str]:
+    """The settings the Rust API needs, as the Python backend's Settings resolve them
+    (DATABASE_URL or the POSTGRES_* parts, the public URL's default, the CORS list), so the
+    rules live in one place instead of being copied into Rust. Asked in a subprocess:
+    importing app.config here would drag the backend's settings and .env handling into this
+    entry point. Passed on as environment variables (the database URL holds a password)."""
     result = subprocess.run(
-        [sys.executable, "-c", "from app.config import settings; print(settings.database_url)"],
+        [sys.executable, "-c", _RUST_SETTINGS_SCRIPT],
         cwd=str(_BACKEND_DIR), capture_output=True, text=True,
+        env={**os.environ, "CADDY_APP_NAME": _CADDY_APP_NAME},
     )
     lines = result.stdout.strip().splitlines()
-    if result.returncode != 0 or not lines:
+    try:
+        settings = json.loads(lines[-1]) if result.returncode == 0 and lines else None
+    except json.JSONDecodeError:
+        settings = None
+    if not isinstance(settings, dict):
         # Not echoing stderr: a settings error can quote the values it rejected, passwords included.
-        print("[main] ERROR: could not resolve the database URL from backend/.env. Run "
+        print("[main] ERROR: could not resolve the backend settings from backend/.env. Run "
               "`cd backend && uv run python -c \"import app.config\"` to see why.", flush=True)
         sys.exit(1)
-    return lines[-1]
+    return {key: str(value) for key, value in settings.items()}
 
 
 # ai: claude-sonnet-5-5 | 2026-12-17
@@ -227,11 +242,11 @@ def _start_backend(port: int) -> subprocess.Popen:
             print("[main] ERROR: cargo build failed (see server.log when run headless).", flush=True)
             sys.exit(1)
         # It registers its own /api route, so it needs the same hostname main.py uses, and
-        # it reads the same database the Python backend would.
+        # it reads the same database and settings the Python backend would.
         return _popen(
             [cargo, "run", "--locked", "--quiet"],
             cwd=str(_RUST_DIR),
-            env={**env, "CADDY_APP_NAME": _CADDY_APP_NAME, "DATABASE_URL": _database_url()},
+            env={**env, "CADDY_APP_NAME": _CADDY_APP_NAME, **_rust_settings()},
         )
     return _popen(
         [

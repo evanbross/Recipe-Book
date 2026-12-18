@@ -144,3 +144,22 @@ def test_api_requests_reach_the_api_even_if_the_frontend_route_was_added_first(
             caddy_registry.delete_route(route_id, admin_url=admin)
         api_server.shutdown()
         frontend_server.shutdown()
+
+
+# ai: claude-sonnet-5-5 | 2026-12-17
+def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
+    dev_main: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Crosses the real boundary: main.py asks a subprocess that imports app.config."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db.example/recipes_test")
+    monkeypatch.setenv("APP_PUBLIC_URL", "http://example.localhost/")
+    monkeypatch.setenv("CORS_ORIGINS", "http://a.localhost:5173,http://b.localhost")
+
+    settings = dev_main._rust_settings()
+
+    assert settings == {
+        "DATABASE_URL": "postgresql://user:pw@db.example/recipes_test",
+        "APP_PUBLIC_URL": "http://example.localhost",
+        "CORS_ORIGINS": "http://a.localhost:5173,http://b.localhost",
+        "API_PUBLIC_PREFIX": "/api",
+    }

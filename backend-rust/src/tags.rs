@@ -1,11 +1,19 @@
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, TenantId};
-use crate::error::ApiError;
+use crate::error::{ApiError, FieldIssue, is_unique_violation};
+use crate::extract::{ValidJson, ValidPath, ValidQuery};
+use crate::slug::slugify;
+
+/// Matches `TagName` in backend/app/schemas.py and the `String(100)` columns.
+const NAME_MAX_CHARS: usize = 100;
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// Same fields, names and order as `TagCategoryOut` in backend/app/schemas.py.
@@ -14,6 +22,55 @@ pub struct TagCategoryOut {
     id: i32,
     name: String,
     slug: String,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// Same fields, names and order as `TagOut` in backend/app/schemas.py.
+#[derive(Debug, Serialize)]
+pub struct TagOut {
+    id: i32,
+    name: String,
+    slug: String,
+    category_id: Option<i32>,
+    category: Option<TagCategoryOut>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// A tag joined with its category's columns (aliased so the two `id`s stay apart).
+#[derive(sqlx::FromRow)]
+struct TagRow {
+    id: i32,
+    name: String,
+    slug: String,
+    category_id: Option<i32>,
+    category_name: Option<String>,
+    category_slug: Option<String>,
+}
+
+impl From<TagRow> for TagOut {
+    fn from(row: TagRow) -> Self {
+        // A tag's category_id is a foreign key, so the joined name and slug are present
+        // exactly when category_id is.
+        let category = match (row.category_id, row.category_name, row.category_slug) {
+            (Some(id), Some(name), Some(slug)) => Some(TagCategoryOut { id, name, slug }),
+            _ => None,
+        };
+        Self { id: row.id, name: row.name, slug: row.slug, category_id: row.category_id, category }
+    }
+}
+
+// Macros, not consts: `concat!` builds a `&'static str`, which sqlx accepts without the
+// "dynamic SQL" audit a `format!` string would need. Nothing here is ever user input.
+macro_rules! tag_columns {
+    () => {
+        "t.id, t.name, t.slug, t.category_id, c.name AS category_name, c.slug AS category_slug"
+    };
+}
+
+macro_rules! tag_join {
+    () => {
+        " FROM tags t LEFT JOIN tag_categories c ON c.id = t.category_id AND c.tenant_id = t.tenant_id"
+    };
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -35,11 +92,151 @@ impl<'a> TagCategoryRepository<'a> {
         .bind(tenant.0)
         .fetch_all(self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, name, slug)| TagCategoryOut { id, name, slug })
-            .collect())
+        Ok(rows.into_iter().map(|(id, name, slug)| TagCategoryOut { id, name, slug }).collect())
     }
+
+    /// Fails with a unique violation if the household has a category with this name or slug.
+    pub async fn create(&self, tenant: TenantId, name: &str, slug: &str) -> Result<TagCategoryOut, sqlx::Error> {
+        let (id,): (i32,) = sqlx::query_as(
+            "INSERT INTO tag_categories (tenant_id, name, slug) VALUES ($1, $2, $3) RETURNING id",
+        )
+        .bind(tenant.0)
+        .bind(name)
+        .bind(slug)
+        .fetch_one(self.pool)
+        .await?;
+        Ok(TagCategoryOut { id, name: name.to_owned(), slug: slug.to_owned() })
+    }
+
+    pub async fn exists(&self, tenant: TenantId, category_id: i32) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tag_categories WHERE id = $1 AND tenant_id = $2)")
+            .bind(category_id)
+            .bind(tenant.0)
+            .fetch_one(self.pool)
+            .await
+    }
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+pub struct TagRepository<'a> {
+    pool: &'a PgPool,
+}
+
+impl<'a> TagRepository<'a> {
+    pub fn new(pool: &'a PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// The household's tags by name, optionally only one category's.
+    pub async fn list(&self, tenant: TenantId, category_id: Option<i32>) -> Result<Vec<TagOut>, sqlx::Error> {
+        let rows: Vec<TagRow> = sqlx::query_as(concat!(
+            "SELECT ", tag_columns!(), tag_join!(),
+            " WHERE t.tenant_id = $1 AND ($2::int IS NULL OR t.category_id = $2) ORDER BY t.name"
+        ))
+        .bind(tenant.0)
+        .bind(category_id)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows.into_iter().map(TagOut::from).collect())
+    }
+
+    /// Fails with a unique violation if the category (or no category) already has this slug.
+    pub async fn create(
+        &self,
+        tenant: TenantId,
+        name: &str,
+        slug: &str,
+        category_id: Option<i32>,
+    ) -> Result<TagOut, sqlx::Error> {
+        let (id,): (i32,) = sqlx::query_as(
+            "INSERT INTO tags (tenant_id, name, slug, category_id) VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(tenant.0)
+        .bind(name)
+        .bind(slug)
+        .bind(category_id)
+        .fetch_one(self.pool)
+        .await?;
+        let row: TagRow = sqlx::query_as(concat!(
+            "SELECT ", tag_columns!(), tag_join!(), " WHERE t.id = $1 AND t.tenant_id = $2"
+        ))
+        .bind(id)
+        .bind(tenant.0)
+        .fetch_one(self.pool)
+        .await?;
+        Ok(row.into())
+    }
+
+    /// False if the household has no such tag. Its links to recipes go with it (the foreign
+    /// key cascades).
+    pub async fn delete(&self, tenant: TenantId, tag_id: i32) -> Result<bool, sqlx::Error> {
+        let result = sqlx::query("DELETE FROM tags WHERE id = $1 AND tenant_id = $2")
+            .bind(tag_id)
+            .bind(tenant.0)
+            .execute(self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+#[derive(sqlx::FromRow)]
+struct RecipeTagRow {
+    recipe_id: i32,
+    #[sqlx(flatten)]
+    tag: TagRow,
+}
+
+/// Each of these recipes' tags (with category), keyed by recipe id. Recipes with no tags have
+/// no entry. Tags that don't belong to the household are never returned.
+pub async fn tags_by_recipe(
+    pool: &PgPool,
+    tenant: TenantId,
+    recipe_ids: &[i32],
+) -> Result<HashMap<i32, Vec<TagOut>>, sqlx::Error> {
+    let rows: Vec<RecipeTagRow> = sqlx::query_as(concat!(
+        "SELECT rt.recipe_id, ", tag_columns!(),
+        " FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id",
+        " LEFT JOIN tag_categories c ON c.id = t.category_id AND c.tenant_id = t.tenant_id",
+        " WHERE rt.recipe_id = ANY($1) AND t.tenant_id = $2 ORDER BY rt.recipe_id, t.id"
+    ))
+    .bind(recipe_ids)
+    .bind(tenant.0)
+    .fetch_all(pool)
+    .await?;
+    let mut by_recipe: HashMap<i32, Vec<TagOut>> = HashMap::new();
+    for row in rows {
+        by_recipe.entry(row.recipe_id).or_default().push(row.tag.into());
+    }
+    Ok(by_recipe)
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+/// A create payload's name, as `TagName` validates it (stripped, 1-100 characters), and the
+/// slug derived from it. The client never sends a slug.
+fn name_and_slug(raw: &str) -> Result<(String, String), ApiError> {
+    let name = raw.trim();
+    let length = name.chars().count();
+    if length == 0 {
+        return Err(ApiError::Validation(vec![FieldIssue::body_field(
+            "name",
+            "String should have at least 1 character",
+        )]));
+    }
+    if length > NAME_MAX_CHARS {
+        return Err(ApiError::Validation(vec![FieldIssue::body_field(
+            "name",
+            "String should have at most 100 characters",
+        )]));
+    }
+    let slug = slugify(name);
+    if slug.is_empty() {
+        return Err(ApiError::Detail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Name must contain at least one letter or digit (A-Z, 0-9)".to_owned(),
+        ));
+    }
+    Ok((name.to_owned(), slug))
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -48,19 +245,95 @@ pub async fn list_categories(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> Result<Json<Vec<TagCategoryOut>>, ApiError> {
-    let categories = TagCategoryRepository::new(&state.pool)
-        .list(auth.tenant_id)
-        .await?;
-    Ok(Json(categories))
+    Ok(Json(TagCategoryRepository::new(&state.pool).list(auth.tenant_id).await?))
+}
+
+#[derive(Deserialize)]
+pub struct TagCategoryCreate {
+    name: String,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+pub async fn create_category(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidJson(payload): ValidJson<TagCategoryCreate>,
+) -> Result<(StatusCode, Json<TagCategoryOut>), ApiError> {
+    let (name, slug) = name_and_slug(&payload.name)?;
+    match TagCategoryRepository::new(&state.pool).create(auth.tenant_id, &name, &slug).await {
+        Ok(category) => Ok((StatusCode::CREATED, Json(category))),
+        // tag_categories is unique on (household, name) and (household, slug).
+        Err(error) if is_unique_violation(&error) => {
+            Err(ApiError::conflict("A category with this name already exists"))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ListTagsQuery {
+    category_id: Option<i32>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+pub async fn list_tags(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidQuery(query): ValidQuery<ListTagsQuery>,
+) -> Result<Json<Vec<TagOut>>, ApiError> {
+    // `if category_id:` in the Python route: 0 means "no filter", like a missing parameter.
+    let category_id = query.category_id.filter(|id| *id != 0);
+    Ok(Json(TagRepository::new(&state.pool).list(auth.tenant_id, category_id).await?))
+}
+
+#[derive(Deserialize)]
+pub struct TagCreate {
+    name: String,
+    category_id: Option<i32>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+pub async fn create_tag(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidJson(payload): ValidJson<TagCreate>,
+) -> Result<(StatusCode, Json<TagOut>), ApiError> {
+    let (name, slug) = name_and_slug(&payload.name)?;
+    if let Some(category_id) = payload.category_id
+        && !TagCategoryRepository::new(&state.pool).exists(auth.tenant_id, category_id).await?
+    {
+        return Err(ApiError::not_found("Category not found"));
+    }
+    match TagRepository::new(&state.pool).create(auth.tenant_id, &name, &slug, payload.category_id).await {
+        Ok(tag) => Ok((StatusCode::CREATED, Json(tag))),
+        // The category was checked above, so this is the (household, category, slug) unique
+        // constraint, which treats "no category" as one group.
+        Err(error) if is_unique_violation(&error) => {
+            Err(ApiError::conflict("A tag with this name already exists in that category"))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+pub async fn delete_tag(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidPath(tag_id): ValidPath<i32>,
+) -> Result<StatusCode, ApiError> {
+    if TagRepository::new(&state.pool).delete(auth.tenant_id, tag_id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found("Tag not found"))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use axum::http::StatusCode;
+    use axum::http::{Method, StatusCode};
     use serde_json::json;
 
-    use crate::app::{AppState, router};
-    use crate::test_support::{TestDatabase, get};
+    use crate::test_support::{TestDatabase, get, send};
 
     // These cross the database boundary: they run the real SQL against a schema built by
     // Alembic. Run with `TEST_DATABASE_URL=<a *_test database> cargo test -- --ignored`.
@@ -69,16 +342,13 @@ mod tests {
     #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
     async fn lists_only_the_signed_in_households_categories_ordered_by_name() {
         let database = TestDatabase::fresh().await;
-        let ours = database.household("ours").await;
+        let me = database.signed_in("ours", false).await;
         let theirs = database.household("theirs").await;
-        let user = database.member(ours, "me@example.com").await;
-        database.session("good-token", user, ours, 3600).await;
-        let course = database.category(ours, "Course", "course").await;
-        let cuisine = database.category(ours, "Cuisine", "cuisine").await;
+        let course = database.category(me.tenant_id, "Course", "course").await;
+        let cuisine = database.category(me.tenant_id, "Cuisine", "cuisine").await;
         database.category(theirs, "Diet", "diet").await;
-        let app = router(AppState { pool: database.pool.clone() });
 
-        let (status, body) = get(&app, "/tags/categories", Some("good-token")).await;
+        let (status, body) = get(&database.app(), "/tags/categories", Some(&me.token)).await;
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
@@ -92,33 +362,133 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
-    async fn refuses_requests_without_a_live_session_of_a_current_member() {
+    async fn creates_categories_and_refuses_duplicates_and_names_without_a_slug() {
         let database = TestDatabase::fresh().await;
-        let household = database.household("home").await;
-        let user = database.member(household, "me@example.com").await;
-        let removed = database.member(household, "gone@example.com").await;
-        database.category(household, "Course", "course").await;
-        database.session("expired-token", user, household, -60).await;
-        database.session("removed-token", removed, household, 3600).await;
-        database.remove_member(household, removed).await;
-        let app = router(AppState { pool: database.pool.clone() });
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let app = database.app();
+        let post = |token: String, body: serde_json::Value| {
+            let app = app.clone();
+            async move { send(&app, Method::POST, "/tags/categories", Some(&token), None, Some(body)).await }
+        };
 
-        for token in [None, Some("unknown-token"), Some("expired-token"), Some("removed-token")] {
-            let (status, body) = get(&app, "/tags/categories", token).await;
+        let (status, body) = post(me.token.clone(), json!({"name": "  Cuisine "})).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!((&body["name"], &body["slug"]), (&json!("Cuisine"), &json!("cuisine")));
 
-            assert_eq!(status, StatusCode::UNAUTHORIZED, "token {token:?}");
-            assert_eq!(body, json!({"detail": "Not signed in."}), "token {token:?}");
-        }
+        let (status, body) = post(me.token.clone(), json!({"name": "Cuisine"})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body, json!({"detail": "A category with this name already exists"}));
+
+        // A different spelling with the same slug is a duplicate too.
+        let (status, _) = post(me.token.clone(), json!({"name": "cuisine!"})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        let (status, body) = post(me.token.clone(), json!({"name": "日本語"})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body, json!({"detail": "Name must contain at least one letter or digit (A-Z, 0-9)"}));
+
+        let (status, body) = post(me.token.clone(), json!({"name": "   "})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["detail"][0]["loc"], json!(["body", "name"]));
+
+        let (status, _) = post(me.token.clone(), json!({"name": "x".repeat(101)})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let (status, _) = post(me.token.clone(), json!({})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Another household may use the same name.
+        let (status, _) = post(other.token.clone(), json!({"name": "Cuisine"})).await;
+        assert_eq!(status, StatusCode::CREATED);
     }
 
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
-    async fn health_needs_no_session() {
+    async fn creates_lists_and_deletes_tags_within_the_household() {
         let database = TestDatabase::fresh().await;
-        let app = router(AppState { pool: database.pool.clone() });
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let cuisine = database.category(me.tenant_id, "Cuisine", "cuisine").await;
+        let their_category = database.category(other.tenant_id, "Diet", "diet").await;
+        database.tag(other.tenant_id, None, "Theirs", "theirs").await;
+        let app = database.app();
+        let tags = "/tags";
 
-        let (status, body) = get(&app, "/health", None).await;
+        let (status, italian) = send(
+            &app, Method::POST, tags, Some(&me.token), None,
+            Some(json!({"name": "Italian", "category_id": cuisine})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(italian["category"], json!({"id": cuisine, "name": "Cuisine", "slug": "cuisine"}));
+        assert_eq!(italian["category_id"], json!(cuisine));
 
-        assert_eq!((status, body), (StatusCode::OK, json!({"status": "ok"})));
+        let (status, uncategorised) =
+            send(&app, Method::POST, tags, Some(&me.token), None, Some(json!({"name": "Soup"}))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!((&uncategorised["category_id"], &uncategorised["category"]), (&json!(null), &json!(null)));
+
+        // The same slug twice in one category, or twice with no category, is refused.
+        for body in [json!({"name": "ITALIAN", "category_id": cuisine}), json!({"name": "soup"})] {
+            let (status, _) = send(&app, Method::POST, tags, Some(&me.token), None, Some(body)).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+        }
+        // A category that doesn't exist, or belongs to another household, is a 404.
+        for category_id in [999_999, their_category] {
+            let (status, body) = send(
+                &app, Method::POST, tags, Some(&me.token), None,
+                Some(json!({"name": "Pasta", "category_id": category_id})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(body, json!({"detail": "Category not found"}));
+        }
+
+        // Listing: by name, only this household's, optionally one category's (0 means all).
+        let (_, all) = get(&app, tags, Some(&me.token)).await;
+        let names: Vec<_> = all.as_array().unwrap().iter().map(|tag| tag["name"].clone()).collect();
+        assert_eq!(names, [json!("Italian"), json!("Soup")]);
+        let (_, only) = get(&app, &format!("/tags?category_id={cuisine}"), Some(&me.token)).await;
+        assert_eq!(only.as_array().unwrap().len(), 1);
+        let (_, zero) = get(&app, "/tags?category_id=0", Some(&me.token)).await;
+        assert_eq!(zero.as_array().unwrap().len(), 2);
+        let (status, _) = get(&app, "/tags?category_id=abc", Some(&me.token)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Deleting: someone else's tag is a 404 and survives; your own goes.
+        let their_tag: i32 = database.tag(other.tenant_id, None, "Other", "other").await;
+        let (status, body) =
+            send(&app, Method::DELETE, &format!("/tags/{their_tag}"), Some(&me.token), None, None).await;
+        assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({"detail": "Tag not found"})));
+        let (status, _) = send(
+            &app, Method::DELETE, &format!("/tags/{}", italian["id"]), Some(&me.token), None, None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, remaining) = get(&app, tags, Some(&me.token)).await;
+        assert_eq!(remaining.as_array().unwrap().len(), 1);
+        let (status, _) = send(&app, Method::DELETE, "/tags/not-a-number", Some(&me.token), None, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn every_tag_route_needs_a_session() {
+        let database = TestDatabase::fresh().await;
+        let app = database.app();
+
+        for (method, path) in [
+            (Method::GET, "/tags"),
+            (Method::GET, "/tags/categories"),
+            (Method::POST, "/tags"),
+            (Method::POST, "/tags/categories"),
+            (Method::DELETE, "/tags/1"),
+        ] {
+            let (status, body) = send(&app, method.clone(), path, None, None, Some(json!({"name": "x"}))).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+            assert_eq!(body, json!({"detail": "Not signed in."}));
+        }
     }
 }

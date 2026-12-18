@@ -411,13 +411,19 @@ recipe-box/
 │   │   └── utils/
 │   └── package.json
 ├── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
-└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (health check only so far)
+└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (database-only endpoints ported)
 ```
 
 ## Rust backend
 
-An Axum API in `backend-rust` that so far answers `/health` and `GET /tags/categories`
-(the first ported endpoint), so it can't run the app yet. `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
+An Axum API in `backend-rust`, being ported endpoint by endpoint from FastAPI. Ported so far:
+the endpoints that only need the database: `/health`, tags (list/create categories,
+list/create/delete tags), the watch list (list, due, add, edit, visit, delete), the household
+(view, invite, revoke, remove member; owner-only changes), recipes (list, get, create, edit,
+delete) and `/search`. **Not ported yet:** sign-in (password, passkeys, Google), image
+storage and serving, recipe capture, tag suggestions, the email scan and the admin/SMTP
+settings. So it can't run the app yet, and `RECIPE_BACKEND=rust` is for checking the ported
+endpoints, not for daily use (the UI breaks at the first unported call). `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
 it too): it runs `cargo build`, starts the API on the free port it picked, and registers
 only the frontend route itself. You can also run it alone from the repository root with
@@ -434,23 +440,31 @@ removes the route.
 `GET /health` returns HTTP 200 and `{"status":"ok"}`, matching the FastAPI
 endpoint (through Caddy: `http://recipe-box.localhost/api/health`).
 
-`GET /tags/categories` needs a signed-in session and answers exactly what FastAPI does:
-the signed-in household's categories as `[{"id","name","slug"}]`, ordered by name, or
-401 `{"detail":"Not signed in."}`. It reads the `recipe_session` cookie the Python
+Every ported endpoint except `/health` needs a signed-in session and answers what FastAPI
+does, status codes and `{"detail": ...}` bodies included (validation failures are 422 with
+the same `{"detail": [{loc, msg, type}]}` shape; not signed in is 401
+`{"detail":"Not signed in."}`; household owner-only changes are 403). Writes from an
+untrusted `Origin` are refused with 403, as in `main.py`. It reads the `recipe_session` cookie the Python
 backend sets at sign-in and looks it up in the same database, so sign-in itself is still
 Python-only for now (sign in under `RECIPE_BACKEND=python`; that cookie keeps working
 after switching until it expires). It connects to the database `main.py` resolves from
-`backend/.env`; run standalone, export `DATABASE_URL` yourself. The database enforces no
+`backend/.env`; run standalone, export `DATABASE_URL`, `APP_PUBLIC_URL`, `CORS_ORIGINS` and
+`API_PUBLIC_PREFIX` yourself (`main.py` passes all four, resolved by the Python `Settings`). The database enforces no
 household scoping (the Python ORM adds it), so every Rust query on a household-owned
 table takes a `TenantId` and filters on it. It claims
 the same Caddy route id as the Python backend (`app-<name>-api`), so run one
 backend at a time per hostname. Standalone, it doesn't start Vite or register the
 frontend route; `main.py` does both.
 
+Known differences from FastAPI: a negative `skip`/`limit` on `GET /recipes` and an explicit `null`
+`title`/`tag_ids` on `PATCH /recipes/{id}` are 422 (Python answers 500); the search's
+bad-tsquery fallback keeps the tag filter (Python drops it). Deleting a recipe does not
+yet remove its stored images (storage is not ported; it logs a warning).
+
 `cargo test` covers the port search, route shape and cookie handling.
 `TEST_DATABASE_URL=<a *_test database> cargo test -- --include-ignored` adds the
 contract tests: the real dev Caddy (throwaway hostname), and the sign-in and
-categories SQL against a schema freshly built by `alembic upgrade head` (needs `uv`).
+every endpoint's SQL against a schema freshly built by `alembic upgrade head` (needs `uv`).
 Like the Python suite it drops that database's `public` schema, and refuses any name
 not ending in `_test`. The pre-push hook runs the unit tests and clippy when
 `backend-rust/` changes, and the contract tests too when `TEST_DATABASE_URL` is set.

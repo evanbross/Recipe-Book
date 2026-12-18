@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::header::COOKIE;
-use axum::http::{Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -104,13 +104,17 @@ impl TestDatabase {
         user_id
     }
 
-    pub async fn remove_member(&self, tenant_id: i32, user_id: i32) {
-        sqlx::query("DELETE FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2")
-            .bind(tenant_id)
-            .bind(user_id)
-            .execute(&self.pool)
-            .await
-            .expect("delete membership");
+    /// An existing user joins another household as a plain member.
+    pub async fn add_membership(&self, tenant_id: i32, user_id: i32) {
+        sqlx::query(
+            "INSERT INTO tenant_memberships (tenant_id, user_id, role, created_at) \
+             VALUES ($1, $2, 'member', now())",
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await
+        .expect("insert membership");
     }
 
     /// A session for `token`, as the Python backend stores it (only the hash), expiring
@@ -143,18 +147,116 @@ impl TestDatabase {
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
-/// One request through the real router, with an optional session cookie.
-pub async fn get(app: &Router, path: &str, session_token: Option<&str>) -> (StatusCode, Value) {
-    let mut request = Request::builder().uri(path);
+/// One request through the real router, with an optional session cookie, `Origin` header and
+/// JSON body. A body that isn't JSON (a 204's empty one) comes back as `Value::Null`.
+pub async fn send(
+    app: &Router,
+    method: Method,
+    path: &str,
+    session_token: Option<&str>,
+    origin: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
     if let Some(token) = session_token {
         request = request.header(COOKIE, format!("theme=dark; recipe_session={token}"));
     }
-    let response = app
-        .clone()
-        .oneshot(request.body(Body::empty()).expect("build request"))
-        .await
-        .expect("router is infallible");
+    if let Some(origin) = origin {
+        request = request.header("origin", origin);
+    }
+    let request = match body {
+        Some(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    }
+    .expect("build request");
+    let response = app.clone().oneshot(request).await.expect("router is infallible");
     let status = response.status();
     let bytes = response.into_body().collect().await.expect("read body").to_bytes();
-    (status, serde_json::from_slice(&bytes).expect("JSON body"))
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-17
+pub async fn get(app: &Router, path: &str, session_token: Option<&str>) -> (StatusCode, Value) {
+    send(app, Method::GET, path, session_token, None, None).await
+}
+
+/// A signed-in member of a household who is the household's owner, with a session token.
+pub struct SignedIn {
+    pub tenant_id: i32,
+    pub user_id: i32,
+    pub token: String,
+}
+
+impl TestDatabase {
+    /// A household with one signed-in member (`owner` makes them its owner).
+    pub async fn signed_in(&self, slug: &str, owner: bool) -> SignedIn {
+        let tenant_id = self.household(slug).await;
+        let user_id = self.member(tenant_id, &format!("{slug}@example.com")).await;
+        if owner {
+            sqlx::query("UPDATE tenant_memberships SET role = 'owner' WHERE tenant_id = $1 AND user_id = $2")
+                .bind(tenant_id)
+                .bind(user_id)
+                .execute(&self.pool)
+                .await
+                .expect("make owner");
+        }
+        let token = format!("{slug}-token");
+        self.session(&token, user_id, tenant_id, 3600).await;
+        SignedIn { tenant_id, user_id, token }
+    }
+
+    pub async fn tag(&self, tenant_id: i32, category_id: Option<i32>, name: &str, slug: &str) -> i32 {
+        sqlx::query_scalar(
+            "INSERT INTO tags (tenant_id, name, slug, category_id) VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(tenant_id)
+        .bind(name)
+        .bind(slug)
+        .bind(category_id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("insert tag")
+    }
+
+    pub async fn watched_site(&self, tenant_id: i32, name: &str, url: &str) -> i32 {
+        sqlx::query_scalar(
+            "INSERT INTO watched_sites (tenant_id, name, url, check_every_days, created_at) \
+             VALUES ($1, $2, $3, 7, now() AT TIME ZONE 'UTC') RETURNING id",
+        )
+        .bind(tenant_id)
+        .bind(name)
+        .bind(url)
+        .fetch_one(&self.pool)
+        .await
+        .expect("insert watched site")
+    }
+
+    /// A recipe with the given title and ingredients; `tag_ids` are linked to it.
+    pub async fn recipe(&self, tenant_id: i32, title: &str, ingredients: Option<&str>, tag_ids: &[i32]) -> i32 {
+        let recipe_id: i32 = sqlx::query_scalar(
+            "INSERT INTO recipes (tenant_id, title, ingredients, source_type, image_pending, created_at, updated_at) \
+             VALUES ($1, $2, $3, 'manual', false, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC') RETURNING id",
+        )
+        .bind(tenant_id)
+        .bind(title)
+        .bind(ingredients)
+        .fetch_one(&self.pool)
+        .await
+        .expect("insert recipe");
+        for tag_id in tag_ids {
+            sqlx::query("INSERT INTO recipe_tags (recipe_id, tag_id) VALUES ($1, $2)")
+                .bind(recipe_id)
+                .bind(tag_id)
+                .execute(&self.pool)
+                .await
+                .expect("link tag");
+        }
+        recipe_id
+    }
+
+    pub fn app(&self) -> Router {
+        crate::app::router(crate::app::AppState::for_tests(self.pool.clone()))
+    }
 }

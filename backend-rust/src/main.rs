@@ -3,8 +3,16 @@ mod auth;
 mod caddy;
 mod config;
 mod error;
+mod extract;
+mod households;
 mod listener;
+mod origin;
+mod recipes;
+mod search;
+mod slug;
 mod tags;
+mod watchlist;
+mod wire;
 #[cfg(test)]
 mod test_support;
 
@@ -66,12 +74,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Connected before binding: a bad URL or an unreachable database should stop startup, not
     // leave a server that registers with Caddy and then fails every request.
     // ai: claude-sonnet-5-5 | 2026-12-17
+    let settings = config::Settings::from_env()?;
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .acquire_timeout(Duration::from_secs(10))
-        .connect(&config::database_url()?)
+        .connect(&settings.database_url)
         .await?;
-    let state = AppState { pool };
+    let state = AppState { pool, config: std::sync::Arc::new(settings.runtime) };
 
     let listener = listener::bind_first_free(preferred_port).await?;
     let port = listener.local_addr()?.port();
