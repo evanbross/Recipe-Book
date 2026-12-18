@@ -421,10 +421,13 @@ the endpoints that only need the database: `/health`, tags (list/create categori
 list/create/delete tags), the watch list (list, due, add, edit, visit, delete), the household
 (view, invite, revoke, remove member; owner-only changes), recipes (list, get, create, edit,
 delete, which also removes its stored images), `/search`, image serving (`GET /images/{key}`, from the private
-MinIO bucket, only for keys the household's recipes use) and the image picker's candidate list and skip.
-tag suggestions (`POST /tags/suggest`, through a Claude client that speaks the documented HTTP API, since there is no
-Rust SDK). **Not ported yet:** sign-in (password, passkeys, Google), storing images (`select-image`, which needs the page
-fetcher, and capture), recipe capture, the email scan and the admin/SMTP
+MinIO bucket, only for keys the household's recipes use), the whole image picker (candidates, skip, and
+`POST /recipes/{id}/select-image`, which fetches the chosen picture, stores it with a 400px thumbnail and records the
+sender preference) and tag suggestions (`POST /tags/suggest`, through a Claude client that speaks the documented HTTP
+API, since there is no Rust SDK). Fetching a user-supplied URL goes through `page_fetcher.rs`, which refuses
+non-http(s) URLs and any host that resolves to a loopback, private, link-local or other non-public address, checks
+every redirect hop again, and connects only to the addresses it validated (no second DNS lookup, no proxies).
+**Not ported yet:** sign-in (password, passkeys, Google), recipe capture, the email scan and the admin/SMTP
 settings. So it can't run the app yet, and `RECIPE_BACKEND=rust` is for checking the ported
 endpoints, not for daily use (the UI breaks at the first unported call). `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours

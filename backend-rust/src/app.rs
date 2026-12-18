@@ -9,6 +9,7 @@ use crate::claude::ClaudeClient;
 use crate::config::RuntimeConfig;
 use crate::storage::Storage;
 use crate::origin::refuse_foreign_writes;
+use crate::page_fetcher::PageFetcher;
 use crate::households;
 use crate::images;
 use crate::recipes;
@@ -24,17 +25,18 @@ pub struct AppState {
     pub config: Arc<RuntimeConfig>,
     pub storage: Storage,
     pub claude: ClaudeClient,
+    pub fetcher: PageFetcher,
 }
 
 #[cfg(test)]
 impl AppState {
     /// The config the dev app has by default, for tests.
-    pub fn for_tests(pool: PgPool, storage: Storage, claude: ClaudeClient) -> Self {
+    pub fn for_tests(pool: PgPool, storage: Storage, claude: ClaudeClient, fetcher: PageFetcher) -> Self {
         let config = RuntimeConfig {
             trusted_origins: vec!["http://recipe-box.localhost".to_owned()],
             api_public_prefix: "/api".to_owned(),
         };
-        Self { pool, config: Arc::new(config), storage, claude }
+        Self { pool, config: Arc::new(config), storage, claude, fetcher }
     }
 }
 
@@ -73,6 +75,7 @@ pub fn router(state: AppState) -> Router {
             get(recipes::get_recipe).patch(recipes::update_recipe).delete(recipes::delete_recipe),
         )
         .route("/recipes/{recipe_id}/image-candidates", get(images::list_image_candidates))
+        .route("/recipes/{recipe_id}/select-image", post(images::select_image))
         .route("/recipes/{recipe_id}/image-pending", delete(images::skip_image_selection))
         .route("/images/{*key}", get(images::get_image))
         .route("/search", get(search::search_recipes))

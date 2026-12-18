@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-# Plain HTTP only: the Caddy admin API is reached over loopback, so no TLS stack is pulled in.
+# rustls for https: the Claude API and page/image fetches. (The Caddy admin API is plain HTTP over loopback.)
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -19,6 +19,9 @@ chrono = { version = "0.4.46", features = ["serde"] }
 unicode-normalization = "0.1.26"
 regex = "1.13.2"
 aws-sdk-s3 = { version = "1.166.0", default-features = false, features = ["rt-tokio", "default-https-client", "behavior-version-latest"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+url = "2.5.9"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

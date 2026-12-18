@@ -10,6 +10,7 @@ use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue};
 use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
 use crate::images::storage_unavailable;
+use crate::storage::StoredImages;
 use crate::tags::{TagOut, tags_by_recipe};
 use crate::wire::naive_timestamp;
 
@@ -307,6 +308,98 @@ impl<'a> RecipeRepository<'a> {
             .await
     }
 
+    /// The recipe's title; `None` if the household has no such recipe.
+    pub async fn title(&self, tenant: TenantId, recipe_id: i32) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT title FROM recipes WHERE id = $1 AND tenant_id = $2")
+            .bind(recipe_id)
+            .bind(tenant.0)
+            .fetch_optional(self.pool)
+            .await
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-18
+    /// Makes `stored` the recipe's image: marks which candidate was picked, clears the "pick
+    /// an image" flag, and records the choice as the sender's preference. One transaction,
+    /// so the recipe and the preference can't disagree (Python committed them separately).
+    ///
+    /// Returns the storage keys the recipe had before (so the caller can delete them once
+    /// this has committed), or `None` if the household has no such recipe.
+    pub async fn select_image(
+        &self,
+        tenant: TenantId,
+        recipe_id: i32,
+        picked_url: &str,
+        stored: &StoredImages,
+    ) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
+        let mut transaction = self.pool.begin().await?;
+        // Locked first: the keys read here are the ones this update replaces.
+        let previous: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+        )
+        .bind(recipe_id)
+        .bind(tenant.0)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(previous) = previous else {
+            return Ok(None);
+        };
+
+        // The URL columns are cleared: a stored image is served through the API from its key.
+        sqlx::query(
+            "UPDATE recipes SET image_key = $3, image_url = NULL, thumbnail_key = $4, thumbnail_url = NULL, \
+             image_pending = false, updated_at = now() AT TIME ZONE 'UTC' WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(recipe_id)
+        .bind(tenant.0)
+        .bind(&stored.image_key)
+        .bind(&stored.thumbnail_key)
+        .execute(&mut *transaction)
+        .await?;
+
+        sqlx::query(
+            "UPDATE recipe_image_candidates SET selected = (image_url = $3) WHERE recipe_id = $1 AND tenant_id = $2",
+        )
+        .bind(recipe_id)
+        .bind(tenant.0)
+        .bind(picked_url)
+        .execute(&mut *transaction)
+        .await?;
+
+        // The candidate that was picked, if the URL is one of them (it may be any URL). If
+        // two share a URL the later one wins, as in Python's loop.
+        let picked: Option<(i32, Option<String>)> = sqlx::query_as(
+            "SELECT rank, sender_domain FROM recipe_image_candidates \
+             WHERE recipe_id = $1 AND tenant_id = $2 AND image_url = $3 ORDER BY rank DESC, id DESC LIMIT 1",
+        )
+        .bind(recipe_id)
+        .bind(tenant.0)
+        .bind(picked_url)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if let Some((rank, Some(sender_domain))) = picked
+            && !sender_domain.is_empty()
+        {
+            // One atomic upsert: two quick picks for a new sender must not both insert.
+            sqlx::query(
+                "INSERT INTO email_image_preferences \
+                 (tenant_id, sender_domain, url_domain, preferred_rank, selection_count, last_used_at) \
+                 VALUES ($1, $2, $3, $4, 1, now() AT TIME ZONE 'UTC') \
+                 ON CONFLICT (tenant_id, sender_domain) DO UPDATE SET url_domain = EXCLUDED.url_domain, \
+                 preferred_rank = EXCLUDED.preferred_rank, \
+                 selection_count = email_image_preferences.selection_count + 1, \
+                 last_used_at = EXCLUDED.last_used_at",
+            )
+            .bind(tenant.0)
+            .bind(&sender_domain)
+            .bind(url_domain(picked_url))
+            .bind(rank)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(Some(previous))
+    }
+
     /// Whether one of the household's recipes uses this storage key (as image or thumbnail).
     pub async fn references_image(&self, tenant: TenantId, key: &str) -> Result<bool, sqlx::Error> {
         sqlx::query_scalar(
@@ -362,11 +455,24 @@ async fn link_tags(
     Ok(())
 }
 
+/// Python's `urlparse(url).netloc.lower()` for the image's host, without any credentials the
+/// URL carried. Empty when the URL has no host.
+fn url_domain(picked_url: &str) -> String {
+    let Ok(parsed) = reqwest::Url::parse(picked_url) else {
+        return String::new();
+    };
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    match parsed.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    }
+}
+
 fn recipe_not_found() -> ApiError {
     ApiError::not_found("Recipe not found")
 }
 
-async fn recipe_out(state: &AppState, tenant: TenantId, recipe_id: i32) -> Result<RecipeOut, ApiError> {
+pub async fn recipe_out(state: &AppState, tenant: TenantId, recipe_id: i32) -> Result<RecipeOut, ApiError> {
     let row = RecipeRepository::new(&state.pool).get(tenant, recipe_id).await?.ok_or_else(recipe_not_found)?;
     let tags = tags_by_recipe(&state.pool, tenant, &[recipe_id]).await?.remove(&recipe_id).unwrap_or_default();
     Ok(row.into_out(&state.config.api_public_prefix, tags))

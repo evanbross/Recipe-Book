@@ -8,8 +8,10 @@ mod error;
 mod extract;
 mod households;
 mod images;
+mod imaging;
 mod listener;
 mod origin;
+mod page_fetcher;
 mod recipes;
 mod search;
 mod slug;
@@ -90,7 +92,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let storage = storage::Storage::new(&settings.storage);
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
-    let state = AppState { pool, config: std::sync::Arc::new(settings.runtime), storage, claude };
+    let state = AppState {
+        pool,
+        config: std::sync::Arc::new(settings.runtime),
+        storage,
+        claude,
+        fetcher: page_fetcher::PageFetcher::new(),
+    };
 
     let listener = listener::bind_first_free(preferred_port).await?;
     let port = listener.local_addr()?.port();

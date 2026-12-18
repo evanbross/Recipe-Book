@@ -19,6 +19,7 @@ use sqlx::postgres::PgPoolOptions;
 
 use crate::claude::ClaudeClient;
 use crate::config::{ClaudeConfig, StorageConfig};
+use crate::page_fetcher::PageFetcher;
 use crate::storage::Storage;
 use tokio::sync::{Mutex, MutexGuard};
 use tower::ServiceExt;
@@ -291,8 +292,14 @@ impl TestDatabase {
         self.app_with(unreachable_storage(), claude)
     }
 
+    /// The router with storage on a test bucket and `fetcher` allowed to reach a stand-in
+    /// web server (see `PageFetcher::for_tests`).
+    pub fn app_with_fetcher(&self, storage: Storage, fetcher: PageFetcher) -> Router {
+        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage, unreachable_claude(), fetcher))
+    }
+
     fn app_with(&self, storage: Storage, claude: ClaudeClient) -> Router {
-        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage, claude))
+        crate::app::router(crate::app::AppState::for_tests(self.pool.clone(), storage, claude, PageFetcher::new()))
     }
 }
 
@@ -357,7 +364,7 @@ impl TestStorage {
     }
 }
 
-fn unreachable_storage() -> Storage {
+pub fn unreachable_storage() -> Storage {
     Storage::new(&StorageConfig {
         endpoint: "http://127.0.0.1:1".to_owned(),
         access_key: "unused".to_owned(),
@@ -415,4 +422,24 @@ pub async fn fake_api(replies: Vec<(u16, Value)>) -> (String, Seen) {
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (format!("http://{address}"), seen)
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// Serves `routes` on a free loopback port, standing in for a website; returns the port.
+pub async fn serve(routes: Router) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    port
+}
+
+/// An encoded image of `width` x `height` in `format`.
+pub fn encoded_image(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    let canvas = DynamicImage::ImageRgba8(RgbaImage::from_pixel(width, height, Rgba([200, 80, 40, 255])));
+    let canvas = if format == image::ImageFormat::Jpeg { DynamicImage::ImageRgb8(canvas.to_rgb8()) } else { canvas };
+    let mut out = std::io::Cursor::new(Vec::new());
+    canvas.write_to(&mut out, format).unwrap();
+    out.into_inner()
 }

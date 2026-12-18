@@ -1,11 +1,13 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
 use aws_sdk_s3::Client;
+use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::retry::RetryConfig;
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
-use aws_sdk_s3::types::{Delete, ObjectIdentifier};
+use aws_sdk_s3::types::{Delete, ObjectIdentifier, Tag, Tagging};
 
 use crate::config::StorageConfig;
 
@@ -30,6 +32,12 @@ impl fmt::Display for StorageError {
 }
 
 impl std::error::Error for StorageError {}
+
+/// Where `upload_image` put the original and its thumbnail.
+pub struct StoredImages {
+    pub image_key: String,
+    pub thumbnail_key: String,
+}
 
 /// One stored object.
 pub struct StoredObject {
@@ -123,6 +131,90 @@ impl Storage {
         Ok(())
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-18
+    /// Writes one object, with `metadata` as S3 object metadata (sanitised to ASCII first).
+    async fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        content_type: &str,
+        metadata: &BTreeMap<String, String>,
+    ) -> Result<(), StorageError> {
+        let mut request = self
+            .client
+            .put_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .content_type(content_type)
+            .body(ByteStream::from(bytes));
+        for (name, value) in metadata {
+            request = request.metadata(name, value);
+        }
+        request.send().await.map_err(|error| StorageError(describe(&error)))?;
+        Ok(())
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-18
+    /// Stores an image and its thumbnail under `tenants/<tenant_id>/`, like the Python
+    /// `upload_image`: keys are random, so what is under one never changes; both objects
+    /// carry the same `object-group-id` (and `tenant-id`) metadata so they can be linked
+    /// without parsing keys. If the thumbnail can't be written the original is removed
+    /// again, so a failed upload leaves nothing behind.
+    pub async fn upload_image(
+        &self,
+        tenant_id: i32,
+        original: Vec<u8>,
+        media_type: &str,
+        thumbnail: Vec<u8>,
+        metadata: &[(&str, &str)],
+    ) -> Result<StoredImages, StorageError> {
+        let group_id = uuid::Uuid::new_v4().simple().to_string();
+        let mut merged: BTreeMap<String, String> =
+            metadata.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        merged.insert("object-group-id".to_owned(), group_id.clone());
+        merged.insert("tenant-id".to_owned(), tenant_id.to_string());
+        let merged = sanitize_metadata(&merged);
+
+        let extension = media_type.rsplit('/').next().unwrap_or_default().replace("jpeg", "jpg");
+        let image_key = format!("tenants/{tenant_id}/originals/{group_id}.{extension}");
+        let thumbnail_key = format!("tenants/{tenant_id}/thumbnails/{group_id}.jpg");
+
+        self.put(&image_key, original, media_type, &merged).await?;
+        if let Err(error) = self.put(&thumbnail_key, thumbnail, "image/jpeg", &merged).await {
+            if let Err(cleanup) = self.delete(&[&image_key]).await {
+                tracing::warn!("[storage] orphaned {image_key} after a failed thumbnail upload: {cleanup}");
+            }
+            return Err(error);
+        }
+        Ok(StoredImages { image_key, thumbnail_key })
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-18
+    /// Tags the objects `recipe-id=<id>`, which unlike metadata can change without a
+    /// re-upload. Never fatal, as in Python: the recipe row is already committed, so a
+    /// failure is logged and the image is still served.
+    pub async fn tag_with_recipe_id(&self, keys: &[&str], recipe_id: i32) {
+        let tagging = match Tag::builder()
+            .key("recipe-id")
+            .value(recipe_id.to_string())
+            .build()
+            .and_then(|tag| Tagging::builder().tag_set(tag).build())
+        {
+            Ok(tagging) => tagging,
+            Err(error) => {
+                tracing::warn!("[storage] could not build the recipe-id tag: {error}");
+                return;
+            }
+        };
+        for key in keys {
+            let result =
+                self.client.put_object_tagging().bucket(&self.bucket).key(*key).tagging(tagging.clone()).send().await;
+            if let Err(error) = result {
+                tracing::warn!("[storage] failed to tag '{key}' with recipe-id={recipe_id}: {}", describe(&error));
+            }
+        }
+    }
+
     /// Test seam: the raw client, to seed and inspect a throwaway bucket.
     #[cfg(test)]
     pub fn client(&self) -> &Client {
@@ -135,6 +227,19 @@ impl Storage {
     }
 }
 
+/// S3 metadata travels in HTTP headers, so anything outside printable ASCII is dropped from
+/// names and values (Python's `_sanitize_metadata`; it also lets a recipe title with an
+/// accent or an emoji through without failing the upload). An entry whose name empties out
+/// is dropped.
+fn sanitize_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let keep = |text: &str| -> String { text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect() };
+    metadata
+        .iter()
+        .map(|(name, value)| (keep(name), keep(value)))
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
+}
+
 /// An SDK error with its cause chain, which the top-level message ("service error") lacks.
 fn describe(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
@@ -145,4 +250,26 @@ fn describe(error: &dyn std::error::Error) -> String {
         source = cause.source();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::sanitize_metadata;
+
+    #[test]
+    fn metadata_keeps_printable_ascii_only_and_drops_entries_with_no_name_left() {
+        let metadata = BTreeMap::from([
+            ("recipe-title".to_owned(), "Crème brûlée 🍮\r\n".to_owned()),
+            ("café".to_owned(), "x".to_owned()),
+            ("日本".to_owned(), "gone".to_owned()),
+        ]);
+
+        let cleaned = sanitize_metadata(&metadata);
+
+        assert_eq!(cleaned["recipe-title"], "Crme brle ");
+        assert_eq!(cleaned["caf"], "x");
+        assert_eq!(cleaned.len(), 2, "an entry with no name left is dropped");
+    }
 }
