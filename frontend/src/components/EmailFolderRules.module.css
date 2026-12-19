@@ -1,0 +1,54 @@
+.rules { display: flex; flex-direction: column; gap: 1.1rem; flex: 1; }
+
+.heading { margin: 0 0 0.25rem; font-size: 0.9rem; }
+
+.hint { margin: 0 0 0.5rem; font-size: 0.78rem; color: var(--color-text-muted); }
+
+.folderList, .ruleList { list-style: none; margin: 0 0 0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; max-height: 18rem; overflow-y: auto; }
+
+.folderRow, .ruleRow { display: flex; align-items: center; gap: 0.6rem; font-size: 0.85rem; }
+
+.folderName { min-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.choiceGroup { display: inline-flex; border: 1px solid var(--color-border); border-radius: 6px; overflow: hidden; }
+
+.choice {
+  background: none; border: none; padding: 0.15rem 0.6rem; font-size: 0.78rem; cursor: pointer;
+  color: var(--color-text); font-family: inherit;
+}
+.choice + .choice { border-left: 1px solid var(--color-border); }
+.choice:hover { background: var(--color-surface-alt); }
+.choiceScan { background: #dcfce7; color: #166534; }
+.choiceIgnore { background: #fee2e2; color: #991b1b; }
+
+.effect { font-size: 0.75rem; color: var(--color-text-muted); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 0.25rem; background: var(--color-surface-alt);
+  border: 1px solid var(--color-border); border-radius: 999px; padding: 0.15rem 0.5rem 0.15rem 0.75rem;
+  font-size: 0.82rem; color: var(--color-text);
+}
+
+.missing { color: var(--color-text-muted); font-size: 0.75rem; }
+
+.chipRemove {
+  background: none; border: none; cursor: pointer; color: var(--color-text-muted); padding: 0 0.1rem;
+  line-height: 1; font-size: 1.1rem;
+}
+.chipRemove:hover { color: #dc2626; }
+
+.rulePattern { min-width: 12rem; font-family: var(--font-mono, monospace); font-size: 0.82rem; }
+
+.ruleMode { font-size: 0.82rem; padding: 0.2rem 0.4rem; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); color: var(--color-text); }
+
+.addRow { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+
+.addInput { max-width: 260px; }
+
+.addBtn {
+  background: none; border: 1px solid var(--color-border); border-radius: 6px; padding: 0.28rem 0.65rem;
+  font-size: 0.82rem; color: var(--color-text); cursor: pointer; font-family: inherit; white-space: nowrap;
+}
+.addBtn:hover { background: var(--color-surface-alt); }

@@ -11,7 +11,7 @@ import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  getEmailAuthStatus, getEmailScanStatus, getEmailSettings, startEmailScan,
+  getEmailAuthStatus, getEmailScanReport, getEmailScanStatus, getEmailSettings, startEmailScan, updateEmailSettings,
 } from '../api/client'
 import { renderWithProviders } from '../test/render'
 import EmailScanTab from './EmailScanTab'
@@ -61,6 +61,43 @@ describe('EmailScanTab', () => {
     await user.click(scanButton)
 
     expect(await screen.findByRole('heading', { name: 'Scanning Gmail…' })).toBeInTheDocument()
+  })
+
+  // ai: claude-sonnet-5-5 | 2026-12-19
+  it('lets a sender be always or never scanned from the scan report, and shows the rule it has', async () => {
+    getEmailSettings.mockResolvedValue({
+      auto_import: true, labels: ['Cooking'], scan_inbox: false,
+      sender_rules: [{ pattern: 'promo.example.com', mode: 'never' }],
+    })
+    getEmailScanStatus.mockResolvedValue({ ...IDLE, total: 2, processed: 2 })
+    startEmailScan.mockResolvedValue({ status: 'started' })
+    updateEmailSettings.mockResolvedValue({})
+    getEmailScanReport.mockResolvedValue({
+      completed_at: '2026-12-19T12:00:00Z', total_processed: 2, imported: 0, no_recipe: 2, error_count: 0, already_scanned: 0,
+      entries: [
+        { result: 'no_recipe', sender: 'Serious Eats <hi@mail.seriouseats.com>', subject: 'Pasta', folder: 'Cooking', title: null, reason: 'x' },
+        { result: 'no_recipe', sender: 'Deals <deals@promo.example.com>', subject: 'Sale', folder: 'Cooking', title: null, reason: 'x' },
+        { result: 'error', sender: '(unknown)', subject: '(message ID: 9)', folder: 'Cooking', title: null, reason: 'x' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<EmailScanTab />)
+
+    await user.click(await screen.findByRole('button', { name: /Scan Now/ }))
+    await user.click(await screen.findByRole('button', { name: /View Report/ }))
+
+    expect(await screen.findByText('Never scan')).toBeInTheDocument()
+    const select = await screen.findByLabelText('Sender rule for Serious Eats <hi@mail.seriouseats.com>')
+    expect(screen.queryByLabelText('Sender rule for (unknown)')).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Always scan everything from mail.seriouseats.com' })).toBeInTheDocument()
+    await user.selectOptions(select, 'always|mail.seriouseats.com')
+
+    expect(updateEmailSettings).toHaveBeenCalledWith({
+      sender_rules: [{ pattern: 'promo.example.com', mode: 'never' }, { pattern: 'mail.seriouseats.com', mode: 'always' }],
+    })
+    const promo = screen.getByLabelText('Sender rule for Deals <deals@promo.example.com>')
+    await user.selectOptions(promo, 'remove|promo.example.com')
+    expect(updateEmailSettings).toHaveBeenLastCalledWith({ sender_rules: [] })
   })
 
   it('ticks the elapsed time while a scan runs', async () => {

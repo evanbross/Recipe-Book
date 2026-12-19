@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event'
 import toast from 'react-hot-toast'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  getEmailAuthStatus, getEmailSettings, getHousehold, getMe, getWatchedSites, updateEmailSettings,
+  getEmailAuthStatus, getEmailFolders, getEmailSettings, getHousehold, getMe, getWatchedSites, updateEmailSettings,
 } from '../api/client'
 import { renderWithProviders } from '../test/render'
 import Settings from './Settings'
@@ -26,6 +26,8 @@ const SAVED = {
   scan_inbox: true,
   inbox_lookback_days: 14,
   max_per_folder: 25,
+  ignored_labels: ['Newsletters'],
+  sender_rules: [{ pattern: 'seriouseats.com', mode: 'always' }],
 }
 
 // ai: claude-opus-5-5 | 2026-11-17
@@ -46,6 +48,7 @@ describe('Settings — email scan form', () => {
   beforeEach(() => {
     getEmailAuthStatus.mockResolvedValue({ authenticated: true })
     getEmailSettings.mockResolvedValue(SAVED)
+    getEmailFolders.mockRejectedValue(new Error('offline'))
     getWatchedSites.mockResolvedValue([])
     getMe.mockResolvedValue(ME)  // ai: claude-opus-5-5 | 2026-11-17
     getHousehold.mockResolvedValue(HOUSEHOLD)
@@ -74,6 +77,42 @@ describe('Settings — email scan form', () => {
     await user.click(screen.getByRole('button', { name: /Save Settings/ }))
 
     await waitFor(() => expect(updatePayloads()).toEqual([{ ...SAVED, labels: ['Dinner'], inbox_lookback_days: 7 }]))
+  })
+
+  // ai: claude-sonnet-5-5 | 2026-12-19
+  it('shows the saved sender rules and ignored folders, and saves a changed set', async () => {
+    getEmailFolders.mockReset()
+    getEmailFolders.mockResolvedValue([{ id: 'L1', name: 'Dinner' }, { id: 'L2', name: 'Newsletters' }])
+    const user = userEvent.setup()
+    renderWithProviders(<Settings />)
+
+    expect(await screen.findByLabelText('Rule for seriouseats.com')).toHaveValue('always')
+    expect(await screen.findByRole('button', { name: 'Ignore Newsletters' })).toHaveAttribute('aria-pressed', 'true')
+    await user.type(screen.getByLabelText('Sender address or domain'), 'promo.example.com')
+    await user.selectOptions(screen.getByLabelText('New rule'), 'never')
+    await user.click(screen.getByRole('button', { name: 'Add sender rule' }))
+    await user.click(screen.getByRole('button', { name: 'Ignore Dinner' }))
+    await user.click(screen.getByRole('button', { name: /Save Settings/ }))
+
+    await waitFor(() => expect(updatePayloads()).toEqual([{
+      ...SAVED,
+      labels: ['Baking'],
+      ignored_labels: ['Newsletters', 'Dinner'],
+      sender_rules: [{ pattern: 'seriouseats.com', mode: 'always' }, { pattern: 'promo.example.com', mode: 'never' }],
+    }]))
+  })
+
+  // ai: claude-sonnet-5-5 | 2026-12-19
+  it("tells the user why a sender rule was refused, in the server's words", async () => {
+    updateEmailSettings.mockRejectedValue({
+      response: { data: { detail: [{ loc: ['body', 'sender_rules'], msg: 'Enter an email address or a domain.' }] } },
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<Settings />)
+
+    await user.click(await screen.findByRole('button', { name: /Save Settings/ }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('sender_rules: Enter an email address or a domain.'))
   })
 
   it('rejects an empty lookback without saving', async () => {

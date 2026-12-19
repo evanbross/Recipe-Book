@@ -111,6 +111,7 @@ export const startEmailScan = () => api.post('/email/scan').then(r => r.data)
 export const getEmailScanStatus = () => api.get('/email/scan/status').then(r => r.data)
 export const getEmailScanReport = () => api.get('/email/scan/report').then(r => r.data)
 
+export const getEmailFolders = () => api.get('/email/folders').then(r => r.data)
 export const getEmailSettings = () => api.get('/email/settings').then(r => r.data)
 export const updateEmailSettings = (data) => api.patch('/email/settings', data).then(r => r.data)
 

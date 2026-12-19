@@ -10,6 +10,7 @@ mod claude_json;
 mod config;
 mod email_links;
 mod email_parser;
+mod email_rules;
 mod email_scan;
 mod error;
 mod extract;

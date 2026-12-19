@@ -32,6 +32,7 @@ use crate::email_parser::{parse_recipe_from_email, parse_recipe_from_page};
 use crate::error::ApiError;
 use crate::extract::{ValidJson, ValidPath, ValidQuery};
 use crate::extraction::{CaptureResult, extract_from_jsonld};
+use crate::email_rules::{self, RuleMode, SenderRule};
 use crate::gmail::{self, GmailClient, GmailError};
 use crate::google_oauth::{ClientSecrets, GoogleError, PendingStore};
 use crate::image_candidates::{gather_candidates, maybe_auto_apply, store_candidates};
@@ -55,6 +56,9 @@ const KEY_LABELS: &str = "email_scan_labels";
 const KEY_SCAN_INBOX: &str = "email_scan_inbox";
 const KEY_LOOKBACK_DAYS: &str = "email_inbox_lookback_days";
 const KEY_MAX_PER_FOLDER: &str = "email_scan_max_per_folder";
+/// The two lists are saved as JSON: a label name may hold a comma, and a rule is two fields.
+const KEY_IGNORED_LABELS: &str = "email_scan_ignored_labels";
+const KEY_SENDER_RULES: &str = "email_scan_sender_rules";
 const DEFAULT_LABEL: &str = "Cooking";
 
 /// Column widths in `scanned_emails` / `email_recipe_candidates`. A longer subject or sender
@@ -351,6 +355,19 @@ pub struct EmailSettings {
     scan_inbox: bool,
     inbox_lookback_days: i64,
     max_per_folder: i64,
+    /// Labels (and their sublabels) never scanned, even when `labels` or a rule would reach
+    /// their mail.
+    ignored_labels: Vec<String>,
+    /// Senders to always or never scan.
+    sender_rules: Vec<SenderRule>,
+}
+
+/// A saved list, or empty when what is stored isn't one.
+fn saved_list<T: serde::de::DeserializeOwned>(text: &str, key: &str) -> Vec<T> {
+    serde_json::from_str(text).unwrap_or_else(|error| {
+        tracing::warn!("The saved setting {key} is not a list ({error}); using none.");
+        Vec::new()
+    })
 }
 
 /// A saved whole number, or the default when what is stored isn't one.
@@ -379,6 +396,8 @@ async fn load_settings(state: &AppState, tenant: TenantId) -> Result<EmailSettin
             defaults.max_per_folder,
             KEY_MAX_PER_FOLDER,
         ),
+        ignored_labels: saved_list(&get_setting(&state.pool, tenant, KEY_IGNORED_LABELS, "[]").await?, KEY_IGNORED_LABELS),
+        sender_rules: saved_list(&get_setting(&state.pool, tenant, KEY_SENDER_RULES, "[]").await?, KEY_SENDER_RULES),
     })
 }
 
@@ -394,6 +413,8 @@ pub struct EmailSettingsUpdate {
     scan_inbox: Option<bool>,
     inbox_lookback_days: Option<i64>,
     max_per_folder: Option<i64>,
+    ignored_labels: Option<Vec<String>>,
+    sender_rules: Option<Vec<SenderRule>>,
 }
 
 /// `PATCH /email/settings`: only the fields sent change.
@@ -408,6 +429,10 @@ pub async fn update_settings(
     if payload.max_per_folder.is_some_and(|limit| limit < 0) {
         return Err(ApiError::invalid_field("max_per_folder", "Input should be greater than or equal to 0"));
     }
+    let sender_rules = match payload.sender_rules.clone().map(email_rules::normalize_rules).transpose() {
+        Ok(rules) => rules,
+        Err(message) => return Err(ApiError::invalid_field("sender_rules", message)),
+    };
     let flag = |value: bool| if value { "true" } else { "false" };
     let mut transaction = state.pool.begin().await?;
     if let Some(value) = payload.auto_import {
@@ -425,11 +450,46 @@ pub async fn update_settings(
     if let Some(limit) = payload.max_per_folder {
         set_setting(&mut transaction, auth.tenant_id, KEY_MAX_PER_FOLDER, &limit.to_string()).await?;
     }
+    if let Some(names) = &payload.ignored_labels {
+        let names = serde_json::to_string(&email_rules::normalize_names(names)).expect("names are JSON");
+        set_setting(&mut transaction, auth.tenant_id, KEY_IGNORED_LABELS, &names).await?;
+    }
+    if let Some(rules) = &sender_rules {
+        set_setting(&mut transaction, auth.tenant_id, KEY_SENDER_RULES, &serde_json::to_string(rules).expect("rules are JSON")).await?;
+    }
     transaction.commit().await?;
     Ok(Json(load_settings(&state, auth.tenant_id).await?))
 }
 
 // ── Scan control ──────────────────────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+pub struct FolderOut {
+    id: String,
+    name: String,
+}
+
+/// What a person is told when Gmail can't be read for them; the detail goes to the log.
+fn gmail_unavailable(error: GmailError) -> ApiError {
+    match error {
+        GmailError::NotAuthenticated(message) => ApiError::Detail(StatusCode::UNAUTHORIZED, message),
+        other => {
+            tracing::warn!("Could not read the Gmail folders: {other}");
+            ApiError::Detail(StatusCode::BAD_GATEWAY, "Gmail could not be reached. Try again in a moment.".to_owned())
+        }
+    }
+}
+
+/// `GET /email/folders`: the Gmail folders (labels) the account made, for choosing which to
+/// scan and which to ignore. Names are slash-separated, so `Cooking/Italian` is under `Cooking`.
+pub async fn folder_list(State(state): State<AppState>, _auth: AuthContext) -> Result<Json<Vec<FolderOut>>, ApiError> {
+    if !state.config.email_scan.token_file.exists() {
+        return Err(ApiError::Detail(StatusCode::UNAUTHORIZED, "Not authenticated with Gmail.".to_owned()));
+    }
+    let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
+    let labels = gmail.list_user_labels().await.map_err(gmail_unavailable)?;
+    Ok(Json(labels.into_iter().map(|(id, name)| FolderOut { id, name }).collect()))
+}
 
 /// `POST /email/scan`: starts a scan in the background (202); progress is polled.
 pub async fn start_scan(State(state): State<AppState>, auth: AuthContext) -> Result<(StatusCode, Json<Value>), ApiError> {
@@ -717,48 +777,77 @@ struct Folders {
     names: HashMap<String, String>,
 }
 
-/// Lists each requested label (and its sublabels) and optionally the recent inbox.
-async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSettings) -> Folders {
+/// Adds a folder's messages to what is listed, and to each message's folder names.
+fn add_folder(folders: &mut Folders, name: String, ids: Vec<String>, joiner: &str) {
+    for id in &ids {
+        let named = match folders.names.get(id) {
+            Some(known) => format!("{known}{joiner}{name}"),
+            None => name.clone(),
+        };
+        folders.names.insert(id.clone(), named);
+    }
+    folders.listed.push((name, ids));
+}
+
+/// Every message carrying an ignored label (or a sublabel of one). Left out of every folder,
+/// so a message that is in a scanned folder and an ignored one is not scanned.
+async fn ignored_messages(gmail: &GmailClient, settings: &EmailSettings) -> Result<HashSet<String>, GmailError> {
+    let mut blocked = HashSet::new();
+    if settings.ignored_labels.is_empty() {
+        return Ok(blocked);
+    }
+    for (label_name, label_id) in gmail.resolve_labels_with_sublabels(&settings.ignored_labels).await? {
+        blocked.extend(gmail.list_messages_by_label_id(&label_id, &label_name, "").await?);
+    }
+    Ok(blocked)
+}
+
+/// Lists each requested label (and its sublabels), each "always" sender's mail from the whole
+/// mailbox, and optionally the recent inbox. Ignored labels and "never" senders are left out.
+/// Fails, listing nothing, if the ignored labels can't be read: scanning without knowing
+/// what to leave out would read mail the user said not to.
+async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSettings) -> Result<Folders, GmailError> {
     let in_folder = |name: String| state.email_scan.update(|status| status.current_folder = Some(name));
     let mut folders = Folders { listed: Vec::new(), names: HashMap::new() };
+    let exclude = email_rules::never_exclusion(&settings.sender_rules);
 
     in_folder("Resolving labels…".to_owned());
+    let blocked = ignored_messages(gmail, settings).await?;
+    let without_blocked = |mut ids: Vec<String>| {
+        ids.retain(|id| !blocked.contains(id));
+        ids
+    };
     let resolved = gmail.resolve_labels_with_sublabels(&settings.labels).await.unwrap_or_else(|error| {
         tracing::warn!("Email scan: failed to resolve labels {:?}: {error}", settings.labels);
         Vec::new()
     });
-    for (label_name, label_id) in resolved {
+    for (label_name, label_id) in resolved.into_iter().filter(|(name, _)| !email_rules::is_ignored(name, &settings.ignored_labels)) {
         in_folder(format!("Listing: {label_name}"));
-        let ids = gmail.list_messages_by_label_id(&label_id, &label_name).await.unwrap_or_else(|error| {
+        let ids = gmail.list_messages_by_label_id(&label_id, &label_name, &exclude).await.unwrap_or_else(|error| {
             tracing::warn!("Email scan: failed to list label {label_name:?}: {error}");
             Vec::new()
         });
-        for id in &ids {
-            let named = match folders.names.get(id) {
-                Some(known) => format!("{known}, {label_name}"),
-                None => label_name.clone(),
-            };
-            folders.names.insert(id.clone(), named);
-        }
-        folders.listed.push((label_name, ids));
+        add_folder(&mut folders, label_name, without_blocked(ids), ", ");
+    }
+
+    for rule in settings.sender_rules.iter().filter(|rule| rule.mode == RuleMode::Always) {
+        in_folder(format!("Listing: from {}", rule.pattern));
+        let ids = gmail.list_messages_from(&rule.pattern, &exclude).await.unwrap_or_else(|error| {
+            tracing::warn!("Email scan: failed to list mail from {:?}: {error}", rule.pattern);
+            Vec::new()
+        });
+        add_folder(&mut folders, format!("From {}", rule.pattern), without_blocked(ids), ", ");
     }
 
     if settings.scan_inbox {
         in_folder("Listing: Inbox".to_owned());
-        let ids = gmail.list_inbox_messages(settings.inbox_lookback_days).await.unwrap_or_else(|error| {
+        let ids = gmail.list_inbox_messages(settings.inbox_lookback_days, &exclude).await.unwrap_or_else(|error| {
             tracing::warn!("Email scan: failed to list inbox: {error}");
             Vec::new()
         });
-        for id in &ids {
-            let named = match folders.names.get(id) {
-                Some(known) => format!("{known} + Inbox"),
-                None => "Inbox".to_owned(),
-            };
-            folders.names.insert(id.clone(), named);
-        }
-        folders.listed.push(("Inbox".to_owned(), ids));
+        add_folder(&mut folders, "Inbox".to_owned(), without_blocked(ids), " + ");
     }
-    folders
+    Ok(folders)
 }
 
 /// The unscanned messages to process: each folder's unscanned ones, at most `max_per_folder`
@@ -781,7 +870,14 @@ fn choose_messages(listed: &[(String, Vec<String>)], already_scanned: &HashSet<S
 }
 
 async fn scan_folders(state: &AppState, gmail: &GmailClient, tenant: TenantId, settings: &EmailSettings) {
-    let folders = list_folders(state, gmail, settings).await;
+    let folders = match list_folders(state, gmail, settings).await {
+        Ok(folders) => folders,
+        Err(error) => {
+            tracing::error!("Email scan: could not read the ignored labels: {error}");
+            state.email_scan.update(|status| status.errors.push("Could not read the ignored folders from Gmail, so nothing was scanned.".to_owned()));
+            return;
+        }
+    };
     let total_found = folders.names.len();
 
     let already_scanned: HashSet<String> = match sqlx::query_scalar("SELECT gmail_message_id FROM scanned_emails WHERE tenant_id = $1")
@@ -1146,6 +1242,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/email/scan", post(start_scan))
         .route("/email/scan/status", get(scan_status))
         .route("/email/scan/report", get(scan_report))
+        .route("/email/folders", get(folder_list))
         .route("/email/settings", get(get_settings).patch(update_settings))
         .route("/email/admin/reset-scan-history", delete(reset_scan_history))
         .route("/email/candidates", get(list_candidates))
@@ -1423,13 +1520,13 @@ mod tests {
     async fn settings_start_at_the_servers_defaults_change_one_field_at_a_time_and_belong_to_the_household() {
         let world = world("settings", vec![]).await;
         let other = world.db.signed_in("joneses", true).await;
-        let defaults = json!({"auto_import": true, "labels": ["Cooking"], "scan_inbox": false, "inbox_lookback_days": 30, "max_per_folder": 50});
+        let defaults = json!({"auto_import": true, "labels": ["Cooking"], "scan_inbox": false, "inbox_lookback_days": 30, "max_per_folder": 50, "ignored_labels": [], "sender_rules": []});
         assert_eq!(world.call(Method::GET, "/email/settings").await, (StatusCode::OK, defaults));
 
         let (status, saved) = world.patch_settings(json!({"labels": [" Dinner ", "Cooking/Italian"], "scan_inbox": true, "max_per_folder": 0})).await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(saved, json!({"auto_import": true, "labels": ["Dinner", "Cooking/Italian"], "scan_inbox": true, "inbox_lookback_days": 30, "max_per_folder": 0}));
+        assert_eq!(saved, json!({"auto_import": true, "labels": ["Dinner", "Cooking/Italian"], "scan_inbox": true, "inbox_lookback_days": 30, "max_per_folder": 0, "ignored_labels": [], "sender_rules": []}));
         let (_, more) = world.patch_settings(json!({"auto_import": false, "inbox_lookback_days": 7})).await;
         assert_eq!((&more["auto_import"], &more["inbox_lookback_days"], &more["scan_inbox"]), (&json!(false), &json!(7), &json!(true)));
         let (_, theirs) = send(&world.app, Method::GET, "/email/settings", Some(&other.token), None, None).await;
@@ -1453,6 +1550,185 @@ mod tests {
         assert_eq!(body["detail"][0]["loc"], json!(["body", "inbox_lookback_days"]));
         assert_eq!(world.call(Method::GET, "/email/settings").await.1["scan_inbox"], false, "the valid field was not applied either");
         assert_eq!(world.count("app_settings").await, 0);
+    }
+
+
+    // ── Folder choices and sender rules ──
+
+    fn rules(list: Value) -> Value {
+        json!({"sender_rules": list})
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn ignored_folders_and_sender_rules_are_saved_tidied_and_belong_to_the_household() {
+        let world = world("rulesettings", vec![]).await;
+        let other = world.db.signed_in("joneses", true).await;
+
+        let (status, saved) = world
+            .patch_settings(json!({
+                "ignored_labels": [" Newsletters ", "", "Newsletters", "Cook, Eat"],
+                "sender_rules": [
+                    {"pattern": " @SeriousEats.com ", "mode": "always"},
+                    {"pattern": "spam@promo.example.com", "mode": "never"},
+                    {"pattern": "seriouseats.com", "mode": "never"},
+                ],
+            }))
+            .await;
+
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["ignored_labels"], json!(["Newsletters", "Cook, Eat"]), "tidied; a comma in a name is kept");
+        assert_eq!(
+            saved["sender_rules"],
+            json!([{"pattern": "spam@promo.example.com", "mode": "never"}, {"pattern": "seriouseats.com", "mode": "never"}]),
+            "one rule per sender, the last one sent wins"
+        );
+        assert_eq!(world.call(Method::GET, "/email/settings").await.1, saved, "and they were saved");
+        let (_, theirs) = send(&world.app, Method::GET, "/email/settings", Some(&other.token), None, None).await;
+        assert_eq!((&theirs["ignored_labels"], &theirs["sender_rules"]), (&json!([]), &json!([])));
+        let (_, kept) = world.patch_settings(json!({"scan_inbox": true})).await;
+        assert_eq!(kept["sender_rules"], saved["sender_rules"], "a request that leaves them out leaves them alone");
+        let (_, cleared) = world.patch_settings(json!({"ignored_labels": [], "sender_rules": []})).await;
+        assert_eq!((&cleared["ignored_labels"], &cleared["sender_rules"]), (&json!([]), &json!([])));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_sender_rule_that_is_not_an_address_or_domain_is_refused_and_nothing_is_saved() {
+        let world = world("badrules", vec![]).await;
+
+        for body in [
+            rules(json!([{"pattern": "not a domain", "mode": "always"}])),
+            rules(json!([{"pattern": "a.com OR b.com", "mode": "never"}])),
+            rules(json!([{"pattern": "", "mode": "never"}])),
+            rules(json!([{"pattern": "a.com", "mode": "sometimes"}])),
+            rules(json!([{"pattern": "a.com"}])),
+            rules(json!("a.com")),
+        ] {
+            let (status, answer) = world.patch_settings(body.clone()).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {answer}");
+        }
+        let (status, answer) = world.patch_settings(json!({"scan_inbox": true, "sender_rules": [{"pattern": "bad pattern", "mode": "never"}]})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(answer["detail"][0]["loc"], json!(["body", "sender_rules"]));
+        assert_eq!(world.count("app_settings").await, 0, "the valid field was not applied either");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_list_that_was_saved_wrongly_reads_as_empty_instead_of_breaking_the_settings() {
+        let world = world("brokenrules", vec![]).await;
+        sqlx::query("INSERT INTO app_settings (tenant_id, key, value) VALUES ($1, $2, 'not json')")
+            .bind(world.me.tenant_id)
+            .bind(KEY_SENDER_RULES)
+            .execute(&world.db.pool)
+            .await
+            .unwrap();
+
+        let (status, settings) = world.call(Method::GET, "/email/settings").await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(settings["sender_rules"], json!([]));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn the_folder_list_is_the_accounts_own_labels_and_needs_gmail_connected() {
+        let world = world("folderlist", vec![]).await;
+        std::fs::remove_file(&world.token_path).unwrap();
+        let (status, body) = world.call(Method::GET, "/email/folders").await;
+        assert_eq!((status, body["detail"].as_str()), (StatusCode::UNAUTHORIZED, Some("Not authenticated with Gmail.")));
+
+        world.gmail.write_token(&world.token_path, Some(&an_hour_from_now_text()), Some("t"));
+        world.gmail.mailbox.lock().unwrap().labels = vec![
+            ("INBOX".to_owned(), "INBOX".to_owned()),
+            ("Label_2".to_owned(), "Newsletters".to_owned()),
+            ("Label_1".to_owned(), "Cooking".to_owned()),
+        ];
+        let (status, body) = world.call(Method::GET, "/email/folders").await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!([{"id": "Label_1", "name": "Cooking"}, {"id": "Label_2", "name": "Newsletters"}]));
+    }
+
+    /// Gmail labels `Cooking` (L0), `Cooking/Dessert` (L1) and `Newsletters` (L2), and mail in them.
+    fn labelled_mailbox(world: &World) {
+        let mut mailbox = world.gmail.mailbox.lock().unwrap();
+        mailbox.labels = vec![
+            ("L0".to_owned(), "Cooking".to_owned()),
+            ("L1".to_owned(), "Cooking/Dessert".to_owned()),
+            ("L2".to_owned(), "Newsletters".to_owned()),
+        ];
+        for id in ["a", "b", "c", "d", "e"] {
+            mailbox.messages.insert(id.to_owned(), message(id, "x@y.com", vec![part("text/plain", "hello")]));
+        }
+        mailbox.by_label.insert("L0".to_owned(), vec!["a".to_owned(), "b".to_owned()]);
+        mailbox.by_label.insert("L1".to_owned(), vec!["c".to_owned()]);
+        mailbox.by_label.insert("L2".to_owned(), vec!["b".to_owned(), "d".to_owned()]);
+    }
+
+    /// The subjects of the last scan's report, in order.
+    async fn scanned_subjects(world: &World) -> Vec<String> {
+        let (_, report) = world.call(Method::GET, "/email/scan/report").await;
+        report["entries"].as_array().unwrap().iter().map(|entry| entry["subject"].as_str().unwrap().to_owned()).collect()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn an_ignored_folder_and_its_sublabels_are_not_scanned_even_for_mail_that_is_also_in_a_scanned_folder() {
+        let world = world("ignorelabels", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
+        labelled_mailbox(&world);
+        // Cooking and Newsletters are scanned; Cooking/Dessert is ignored, and so is whatever
+        // else carries Newsletters, so b (in Cooking and Newsletters) is not read.
+        world.patch_settings(json!({"labels": ["Cooking", "Newsletters"], "ignored_labels": ["Cooking/Dessert", "Newsletters"]})).await;
+
+        let status = world.scan().await;
+
+        assert_eq!(scanned_subjects(&world).await, ["a"], "{status}");
+        assert_eq!(world.claude_calls(), 1, "c (in the ignored sublabel) and b and d (in the ignored Newsletters) were not read");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_scan_that_cannot_read_the_ignored_folders_scans_nothing() {
+        let world = world("ignorefails", vec![]).await;
+        labelled_mailbox(&world);
+        world.patch_settings(json!({"labels": ["Cooking"], "ignored_labels": ["Newsletters"]})).await;
+        world.gmail.mailbox.lock().unwrap().broken_listings.push("L2".to_owned());
+
+        let status = world.scan().await;
+
+        assert_eq!(scanned_subjects(&world).await, Vec::<String>::new());
+        assert_eq!(world.claude_calls(), 0, "mail the user said to ignore must not be read just because the list failed");
+        assert_eq!(status["errors"], json!(["Could not read the ignored folders from Gmail, so nothing was scanned."]));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn an_always_sender_is_scanned_from_the_whole_mailbox_and_never_senders_are_left_out_of_every_search() {
+        let world = world("senderrules", vec![claude_says(NO_RECIPE); 5]).await;
+        labelled_mailbox(&world);
+        {
+            let mut mailbox = world.gmail.mailbox.lock().unwrap();
+            for id in ["s1", "s2"] {
+                mailbox.messages.insert(id.to_owned(), message(id, "Serious Eats <hi@seriouseats.com>", vec![part("text/plain", "hello")]));
+            }
+            mailbox.by_query.insert("from:seriouseats.com -from:(promo.example.com)".to_owned(), vec!["s1".to_owned(), "s2".to_owned(), "a".to_owned()]);
+        }
+        world.patch_settings(rules(json!([{"pattern": "seriouseats.com", "mode": "always"}, {"pattern": "promo.example.com", "mode": "never"}]))).await;
+        world.patch_settings(json!({"labels": ["Cooking"], "scan_inbox": false})).await;
+
+        let status = world.scan().await;
+
+        // Cooking's a and b, its sublabel's c, then the sender's s1 and s2 (a is already queued).
+        assert_eq!(scanned_subjects(&world).await, ["a", "b", "c", "s1", "s2"], "{status}");
+        let (_, report) = world.call(Method::GET, "/email/scan/report").await;
+        let folders: Vec<&str> = report["entries"].as_array().unwrap().iter().map(|entry| entry["folder"].as_str().unwrap()).collect();
+        assert_eq!(folders, ["Cooking, From seriouseats.com", "Cooking", "Cooking/Dessert", "From seriouseats.com", "From seriouseats.com"]);
+        let requests = world.gmail.mailbox.lock().unwrap().requests.clone();
+        let searches: Vec<String> = requests.iter().filter_map(|(path, query, _)| (path == "messages").then(|| query.get("q").cloned()).flatten()).collect();
+        assert!(searches.contains(&"-from:(promo.example.com)".to_owned()), "the label listing leaves the never sender out: {searches:?}");
+        assert!(searches.contains(&"from:seriouseats.com -from:(promo.example.com)".to_owned()), "and so does the sender listing: {searches:?}");
     }
 
     // ── Scanning ──

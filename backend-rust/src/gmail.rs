@@ -105,6 +105,9 @@ struct Label {
     id: String,
     #[serde(default)]
     name: String,
+    /// `user` for labels the account made, `system` for INBOX, SENT and the like.
+    #[serde(default, rename = "type")]
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -255,23 +258,46 @@ impl GmailClient {
         }
     }
 
-    /// Message ids carrying a label (no date filter), newest first.
-    pub async fn list_messages_by_label_id(&self, label_id: &str, label_name: &str) -> Result<Vec<String>, GmailError> {
-        let ids = self.list_ids(&[("labelIds", label_id)], LABEL_PAGE_SIZE).await?;
+    /// Message ids carrying a label (no date filter), newest first, leaving out what the
+    /// Gmail search `exclude` matches (`""`: nothing).
+    pub async fn list_messages_by_label_id(&self, label_id: &str, label_name: &str, exclude: &str) -> Result<Vec<String>, GmailError> {
+        let mut query = vec![("labelIds", label_id)];
+        if !exclude.is_empty() {
+            query.push(("q", exclude));
+        }
+        let ids = self.list_ids(&query, LABEL_PAGE_SIZE).await?;
         tracing::info!("Found {} messages in label {label_name:?}.", ids.len());
         Ok(ids)
     }
 
-    /// Recent unread inbox messages within the lookback window.
-    pub async fn list_inbox_messages(&self, lookback_days: i64) -> Result<Vec<String>, GmailError> {
-        let query = format!("in:inbox is:unread newer_than:{lookback_days}d");
+    /// Recent unread inbox messages within the lookback window, leaving out what `exclude` matches.
+    pub async fn list_inbox_messages(&self, lookback_days: i64, exclude: &str) -> Result<Vec<String>, GmailError> {
+        let query = join_search(&format!("in:inbox is:unread newer_than:{lookback_days}d"), exclude);
         tracing::info!("Gmail inbox query: {query}");
         self.list_ids(&[("q", &query)], INBOX_PAGE_SIZE).await
+    }
+
+    /// Every message from a sender (an address or a domain) anywhere in the mailbox, newest
+    /// first, leaving out what `exclude` matches. `pattern` must already be a checked
+    /// pattern (`email_rules::normalize_pattern`): it goes into the search as it is.
+    pub async fn list_messages_from(&self, pattern: &str, exclude: &str) -> Result<Vec<String>, GmailError> {
+        let query = join_search(&format!("from:{pattern}"), exclude);
+        tracing::info!("Gmail sender query: {query}");
+        self.list_ids(&[("q", &query)], LABEL_PAGE_SIZE).await
     }
 
     /// The full message: headers and every part's body.
     pub async fn get_message(&self, message_id: &str) -> Result<Value, GmailError> {
         self.get(&format!("messages/{message_id}"), &[("format", "full")]).await
+    }
+
+    /// `(id, name)` of each label the account made, by name. Gmail's own (INBOX, SENT, …)
+    /// are left out: the inbox has its own setting, and the rest hold no recipes to choose.
+    pub async fn list_user_labels(&self) -> Result<Vec<(String, String)>, GmailError> {
+        let list: LabelList = self.get("labels", &[]).await?;
+        let mut labels: Vec<(String, String)> = list.labels.into_iter().filter(|label| label.kind == "user").map(|label| (label.id, label.name)).collect();
+        labels.sort_by(|left, right| left.1.to_lowercase().cmp(&right.1.to_lowercase()).then_with(|| left.1.cmp(&right.1)));
+        Ok(labels)
     }
 
     /// `(name, id)` of every label the account has.
@@ -299,6 +325,11 @@ impl GmailClient {
         }
         Ok(resolved)
     }
+}
+
+/// A Gmail search with `exclude` (a search of its own, or "") added to it.
+fn join_search(search: &str, exclude: &str) -> String {
+    if exclude.is_empty() { search.to_owned() } else { format!("{search} {exclude}") }
 }
 
 /// The saved token, or why there isn't a usable one.
@@ -512,10 +543,14 @@ pub mod fake {
         pub labels: Vec<(String, String)>,
         /// Label id → message ids, newest first.
         pub by_label: HashMap<String, Vec<String>>,
+        /// A search (`q`) → message ids, newest first; any other search answers with `inbox`.
+        pub by_query: HashMap<String, Vec<String>>,
         pub inbox: Vec<String>,
         pub messages: HashMap<String, Value>,
         /// Ids whose `get` answers 500.
         pub broken: Vec<String>,
+        /// Label ids whose message listing answers 500.
+        pub broken_listings: Vec<String>,
         /// Every request: path, query, and the Authorization header.
         pub requests: Vec<(String, HashMap<String, String>, String)>,
         /// The status the token endpoint answers; 200 gives a fresh token.
@@ -551,7 +586,7 @@ pub mod fake {
                 get(|State(mailbox): State<Shared>, headers: HeaderMap| async move {
                     let mut mailbox = mailbox.lock().unwrap();
                     record(&mut mailbox, "labels", HashMap::new(), &headers);
-                    Json(json!({"labels": mailbox.labels.iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>()}))
+                    Json(json!({"labels": mailbox.labels.iter().map(|(id, name)| json!({"id": id, "name": name, "type": label_type(id)})).collect::<Vec<_>>()}))
                 }),
             )
             .route(
@@ -560,9 +595,13 @@ pub mod fake {
                     let mut mailbox = mailbox.lock().unwrap();
                     record(&mut mailbox, "messages", query.clone(), &headers);
                     mailbox.page_size_seen.push(query.get("maxResults").cloned().unwrap_or_default());
-                    let ids: Vec<String> = match query.get("labelIds") {
-                        Some(label) => mailbox.by_label.get(label).cloned().unwrap_or_default(),
-                        None => mailbox.inbox.clone(),
+                    if query.get("labelIds").is_some_and(|label| mailbox.broken_listings.contains(label)) {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "backend error"}})));
+                    }
+                    let ids: Vec<String> = match (query.get("labelIds"), query.get("q")) {
+                        (Some(label), _) => mailbox.by_label.get(label).cloned().unwrap_or_default(),
+                        (None, Some(search)) if mailbox.by_query.contains_key(search) => mailbox.by_query[search].clone(),
+                        (None, _) => mailbox.inbox.clone(),
                     };
                     // Two ids a page, to make the client follow nextPageToken.
                     let start: usize = query.get("pageToken").and_then(|token| token.parse().ok()).unwrap_or(0);
@@ -574,7 +613,7 @@ pub mod fake {
                     if start + 2 < ids.len() {
                         body["nextPageToken"] = json!((start + 2).to_string());
                     }
-                    Json(body)
+                    (StatusCode::OK, Json(body))
                 }),
             )
             .route(
@@ -594,6 +633,11 @@ pub mod fake {
             .with_state(mailbox.clone());
         let port = serve(routes).await;
         FakeGmail { base: format!("http://127.0.0.1:{port}"), mailbox }
+    }
+
+    /// Gmail's own labels have all-capital ids (`INBOX`, `CATEGORY_UPDATES`); the account's have not.
+    fn label_type(id: &str) -> &'static str {
+        if id.chars().all(|character| character.is_ascii_uppercase() || character == '_') { "system" } else { "user" }
     }
 
     fn record(mailbox: &mut Mailbox, path: &str, query: HashMap<String, String>, headers: &HeaderMap) {
@@ -793,8 +837,8 @@ mod tests {
         gmail.write_token(&path, Some(&in_an_hour()), Some("t"));
         let client = GmailClient::open(&gmail.config(&path)).await.unwrap();
 
-        let labelled = client.list_messages_by_label_id("L0", "Cooking").await.unwrap();
-        let inbox = client.list_inbox_messages(7).await.unwrap();
+        let labelled = client.list_messages_by_label_id("L0", "Cooking", "").await.unwrap();
+        let inbox = client.list_inbox_messages(7, "").await.unwrap();
 
         assert_eq!(labelled, ["m1", "m2", "m3", "m4", "m5"]);
         assert_eq!(inbox, ["i1", "i2", "i3"]);
@@ -803,6 +847,51 @@ mod tests {
         assert_eq!(inbox_query.1["q"], "in:inbox is:unread newer_than:7d");
         assert_eq!(&mailbox.page_size_seen[..3], ["500", "500", "500"]);
         assert_eq!(&mailbox.page_size_seen[3..], ["100", "100"]);
+    }
+
+    #[tokio::test]
+    async fn a_listing_adds_the_exclusion_to_its_search_and_a_sender_listing_searches_the_whole_mailbox() {
+        let gmail = fake_gmail().await;
+        {
+            let mut mailbox = gmail.mailbox.lock().unwrap();
+            mailbox.by_label.insert("L0".to_owned(), vec!["m1".to_owned()]);
+            mailbox.by_query.insert("from:seriouseats.com -from:(spam.com)".to_owned(), vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()]);
+        }
+        let path = scratch_token_path("exclusion");
+        gmail.write_token(&path, Some(&in_an_hour()), Some("t"));
+        let client = GmailClient::open(&gmail.config(&path)).await.unwrap();
+
+        let labelled = client.list_messages_by_label_id("L0", "Cooking", "-from:(spam.com)").await.unwrap();
+        let senders = client.list_messages_from("seriouseats.com", "-from:(spam.com)").await.unwrap();
+        client.list_inbox_messages(7, "-from:(spam.com)").await.unwrap();
+
+        assert_eq!(labelled, ["m1"]);
+        assert_eq!(senders, ["s1", "s2", "s3"], "every page of the sender's mail");
+        let mailbox = gmail.mailbox.lock().unwrap();
+        let searches: Vec<(Option<&String>, Option<&String>)> = mailbox.requests.iter().filter(|(path, _, _)| path == "messages").map(|(_, query, _)| (query.get("labelIds"), query.get("q"))).collect();
+        assert_eq!(searches[0], (Some(&"L0".to_owned()), Some(&"-from:(spam.com)".to_owned())), "the label is still by id");
+        assert!(searches.iter().any(|(label, search)| label.is_none() && search.is_some_and(|search| search == "in:inbox is:unread newer_than:7d -from:(spam.com)")));
+    }
+
+    #[tokio::test]
+    async fn the_account_s_own_labels_are_listed_by_name_without_gmails_system_labels() {
+        let gmail = fake_gmail().await;
+        gmail.mailbox.lock().unwrap().labels = vec![
+            ("INBOX".to_owned(), "INBOX".to_owned()),
+            ("Label_2".to_owned(), "dinner".to_owned()),
+            ("CATEGORY_UPDATES".to_owned(), "CATEGORY_UPDATES".to_owned()),
+            ("Label_1".to_owned(), "Cooking/Italian".to_owned()),
+            ("Label_3".to_owned(), "Cooking".to_owned()),
+        ];
+        let path = scratch_token_path("userlabels");
+        gmail.write_token(&path, Some(&in_an_hour()), Some("t"));
+        let client = GmailClient::open(&gmail.config(&path)).await.unwrap();
+
+        let labels = client.list_user_labels().await.unwrap();
+
+        let names: Vec<&str> = labels.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["Cooking", "Cooking/Italian", "dinner"], "by name, ignoring case");
+        assert_eq!(labels[0].0, "Label_3", "with its id");
     }
 
     #[tokio::test]

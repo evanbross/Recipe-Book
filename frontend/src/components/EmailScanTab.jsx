@@ -36,10 +36,12 @@ import {
   getEmailScanStatus,
   getEmailScanReport,
   getEmailSettings,
+  updateEmailSettings,
   getEmailCandidates,
   importEmailCandidate,
   discardEmailCandidate,
 } from '../api/client'
+import { MODE_LABELS, ruleFor, senderAddress, senderDomain, withRule, withoutRule } from '../utils/senderRules'  // ai: claude-sonnet-5-5 | 2026-12-19
 import styles from './EmailScanTab.module.css'
 
 export default function EmailScanTab({ onRecipeImported }) {
@@ -441,8 +443,44 @@ function buildTxt(report) {
   return lines.join('\n')
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+// What can be done about a sender from the report: always or never scan its address or its whole
+// domain, or drop a rule that is already set for either. Values are `mode|pattern`, or `remove|pattern`.
+function senderRuleOptions(sender, rules) {
+  const address = senderAddress(sender)
+  if (!address) return []
+  const domain = senderDomain(sender)
+  const options = []
+  for (const mode of ['always', 'never']) {
+    options.push({ value: `${mode}|${address}`, label: `${MODE_LABELS[mode]} ${address}` })
+    options.push({ value: `${mode}|${domain}`, label: `${MODE_LABELS[mode]} everything from ${domain}` })
+  }
+  for (const pattern of [address, domain]) {
+    if (rules.some(rule => rule.pattern === pattern)) {
+      options.push({ value: `remove|${pattern}`, label: `Remove the rule for ${pattern}` })
+    }
+  }
+  return options
+}
+
 function ScanReportDialog({ onClose }) {
+  const qc = useQueryClient()
   const [filter, setFilter] = useState('all')
+
+  const { data: settings } = useQuery({ queryKey: ['emailSettings'], queryFn: getEmailSettings })
+  const senderRules = settings?.sender_rules ?? []
+  const ruleMutation = useMutation({
+    mutationFn: (rules) => updateEmailSettings({ sender_rules: rules }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['emailSettings'] })
+      toast.success('Sender rule saved. It applies from the next scan.')
+    },
+    onError: (e) => toast.error(typeof e?.response?.data?.detail === 'string' ? e.response.data.detail : 'Could not save the sender rule'),
+  })
+  const applySenderRule = (choice) => {
+    const [mode, pattern] = choice.split('|')
+    ruleMutation.mutate(mode === 'remove' ? withoutRule(senderRules, pattern) : withRule(senderRules, pattern, mode))
+  }
 
   const { data: report, isLoading, isError } = useQuery({
     queryKey: ['emailScanReport'],
@@ -545,7 +583,26 @@ function ScanReportDialog({ onClose }) {
                         {RESULT_LABELS[e.result] ?? e.result}
                       </span>
                     </td>
-                    <td className={styles.tdSender} title={e.sender}>{e.sender}</td>
+                    <td className={styles.tdSender} title={e.sender}>
+                      {e.sender}
+                      {ruleFor(e.sender, senderRules) && (
+                        <span className={styles.senderRulePill}>{MODE_LABELS[ruleFor(e.sender, senderRules).mode]}</span>
+                      )}
+                      {senderRuleOptions(e.sender, senderRules).length > 0 && (
+                        <select
+                          className={styles.senderRuleSelect}
+                          aria-label={`Sender rule for ${e.sender}`}
+                          value=""
+                          disabled={ruleMutation.isPending}
+                          onChange={(event) => applySenderRule(event.target.value)}
+                        >
+                          <option value="">Sender rule…</option>
+                          {senderRuleOptions(e.sender, senderRules).map(option => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
                     <td className={styles.tdSubject} title={e.subject}>{e.subject}</td>
                     <td className={styles.tdFolder} title={e.folder || ''}>{e.folder || '—'}</td>
                     <td className={styles.tdDetail} title={e.title || e.reason || ''}>

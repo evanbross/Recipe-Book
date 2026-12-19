@@ -41,10 +41,21 @@ import {
   deleteWatchedSite,
   purgeAllRecipes,
 } from '../api/client'
+import EmailFolderRules from '../components/EmailFolderRules'  // ai: claude-sonnet-5-5 | 2026-12-19
 import HouseholdSection from './HouseholdSection'  // ai: claude-opus-5-5 | 2026-11-17
 import SignInMethodsSection from './SignInMethodsSection'  // ai: claude-opus-5-5 | 2026-11-19
 import SmtpSettingsSection from './SmtpSettingsSection'  // ai: gpt-5 | 2026-11-21
 import styles from './Settings.module.css'
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+// What a failed save says: the server's own words when it gave any (a refused sender rule, say).
+function settingsError(error) {
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  const issue = Array.isArray(detail) ? detail[0] : null
+  if (issue?.msg) return `${issue.loc?.at(-1) ?? 'Setting'}: ${issue.msg}`
+  return 'Failed to save settings'
+}
 
 export default function Settings() {
   const qc = useQueryClient()
@@ -65,7 +76,8 @@ export default function Settings() {
   // ── Local form state (synced from loaded settings) ────────────────────────
   const [autoImport, setAutoImport] = useState(true)
   const [labels, setLabels] = useState(['Cooking'])
-  const [labelInput, setLabelInput] = useState('')
+  const [ignoredLabels, setIgnoredLabels] = useState([])  // ai: claude-sonnet-5-5 | 2026-12-19
+  const [senderRules, setSenderRules] = useState([])
   const [scanInbox, setScanInbox] = useState(false)
   const [lookback, setLookback] = useState('30')
   const [maxPerFolder, setMaxPerFolder] = useState('50')
@@ -80,6 +92,8 @@ export default function Settings() {
     setSyncedSettings(emailSettings)
     setAutoImport(emailSettings.auto_import)
     setLabels(emailSettings.labels?.length > 0 ? emailSettings.labels : ['Cooking'])
+    setIgnoredLabels(emailSettings.ignored_labels ?? [])
+    setSenderRules(emailSettings.sender_rules ?? [])
     setScanInbox(emailSettings.scan_inbox ?? false)
     setLookback(String(emailSettings.inbox_lookback_days))
     setMaxPerFolder(String(emailSettings.max_per_folder ?? 50))
@@ -114,7 +128,7 @@ export default function Settings() {
       clearTimeout(savedTimerRef.current)
       savedTimerRef.current = setTimeout(() => setSettingsSaved(false), 2000)
     },
-    onError: () => toast.error('Failed to save settings'),
+    onError: (e) => toast.error(settingsError(e)),
   })
 
   const resetMutation = useMutation({
@@ -127,17 +141,6 @@ export default function Settings() {
   })
 
   // ── Handlers ──────────────────────────────────────────────────────────────
-  const handleAddLabel = () => {
-    const trimmed = labelInput.trim()
-    if (!trimmed || labels.includes(trimmed)) return
-    setLabels(prev => [...prev, trimmed])
-    setLabelInput('')
-  }
-
-  const handleRemoveLabel = (name) => {
-    setLabels(prev => prev.filter(l => l !== name))
-  }
-
   const handleSaveSettings = (e) => {
     e.preventDefault()
     const days = parseInt(lookback, 10)
@@ -153,6 +156,8 @@ export default function Settings() {
     settingsMutation.mutate({
       auto_import: autoImport,
       labels: labels.length > 0 ? labels : ['Cooking'],
+      ignored_labels: ignoredLabels,
+      sender_rules: senderRules,
       scan_inbox: scanInbox,
       inbox_lookback_days: days,
       max_per_folder: cap,
@@ -317,38 +322,14 @@ export default function Settings() {
                 </span>
               </label>
 
-              <div className={`${styles.fieldRow} ${styles.fieldRowTop}`}>
-                <label className={styles.fieldLabel}>Gmail labels to scan</label>
-                <div className={styles.labelChipArea}>
-                  <div className={styles.labelChips}>
-                    {labels.map(l => (
-                      <span key={l} className={styles.labelChip}>
-                        {l}
-                        <button
-                          type="button"
-                          className={styles.labelChipRemove}
-                          onClick={() => handleRemoveLabel(l)}
-                          aria-label={`Remove ${l}`}
-                        >×</button>
-                      </span>
-                    ))}
-                  </div>
-                  <div className={styles.labelAddRow}>
-                    <input
-                      className={`input ${styles.labelAddInput}`}
-                      type="text"
-                      placeholder="Add label…"
-                      value={labelInput}
-                      onChange={e => setLabelInput(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddLabel() } }}
-                    />
-                    <button type="button" className={styles.labelAddBtn} onClick={handleAddLabel}>
-                      Add
-                    </button>
-                  </div>
-                  <p className={styles.labelHint}>Sublabels (e.g. Cooking/Italian) are included automatically.</p>
-                </div>
-              </div>
+              <EmailFolderRules
+                labels={labels}
+                ignoredLabels={ignoredLabels}
+                senderRules={senderRules}
+                onLabelsChange={setLabels}
+                onIgnoredLabelsChange={setIgnoredLabels}
+                onSenderRulesChange={setSenderRules}
+              />
 
               <label className={styles.checkRow}>
                 <input

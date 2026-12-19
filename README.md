@@ -443,6 +443,11 @@ The email scan (`/email/*`) is in `email_scan.rs`: connecting Gmail (`gmail.rs`,
 settings. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
 `image_candidates.rs`. Every route is ported, so everything works under `RECIPE_BACKEND=rust`. `main.py` passes it
 `GOOGLE_TOKEN_FILE` and the `EMAIL_SCAN_*` defaults.
+Which mail is scanned is chosen in Settings, under the Gmail connection (Rust API only): `GET /email/folders` lists the
+account's own labels, each of which can be set to scan or ignore (ignoring wins, and both cover sublabels), and sender
+rules (`email_rules.rs`) name an address or a domain to always scan, from the whole mailbox, or never scan. The rules
+are saved per household in `app_settings` and become part of the Gmail searches the scan sends. The scan report has a
+"Sender rule…" menu on each row to add one from an email.
 `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
 it too): it runs `cargo build`, starts the API on the free port it picked, and registers
