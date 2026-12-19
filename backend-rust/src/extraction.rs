@@ -221,6 +221,21 @@ pub async fn extract_from_image(claude: &ClaudeClient, image: &[u8], media_type:
     Ok(result)
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// Reads a recipe from a PDF: the document goes to Claude directly, which reads its text and
+/// its page images alike (so a scanned recipe card works too).
+pub async fn extract_from_pdf(claude: &ClaudeClient, pdf: &[u8]) -> Result<CaptureResult, ExtractionError> {
+    tracing::info!("[extraction] Calling Claude for a PDF ({} bytes)", pdf.len());
+    let content = json!([
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": STANDARD.encode(pdf)}},
+        {"type": "text", "text": EXTRACTION_PROMPT},
+    ]);
+    let reply = claude.request_text(content).await.map_err(ExtractionError::Claude)?;
+    let result = parse_claude_response(&reply)?;
+    tracing::info!("[extraction] Claude PDF extraction successful: {}", result.title);
+    Ok(result)
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// Reads a recipe from a page's text (its first 8000 characters).
 pub async fn extract_from_text(claude: &ClaudeClient, page_text: &str) -> Result<CaptureResult, ExtractionError> {

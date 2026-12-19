@@ -99,6 +99,16 @@ export const captureFromImage = (file, tagIds = []) => {
   }).then(r => r.data)
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+export const captureFromFile = (file, tagIds = []) => {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('tag_ids', tagIds.join(','))
+  return api.post('/capture/file', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }).then(r => r.data)
+}
+
 // ── Search ─────────────────────────────────────────────────────────────────
 export const searchRecipes = (params) => api.get('/search', { params }).then(r => r.data)
 

@@ -420,10 +420,13 @@ fn parse_tag_ids(field: &str) -> Vec<i32> {
         .collect()
 }
 
-/// The multipart form of `/capture/image`.
-struct ImageUpload {
+/// The multipart form of `/capture/image` and `/capture/file`.
+struct Upload {
     bytes: Vec<u8>,
-    media_type: String,
+    /// The file part's `Content-Type`, when the browser sent one.
+    media_type: Option<String>,
+    /// The file's name as the browser gave it.
+    file_name: Option<String>,
     tag_ids: Vec<i32>,
 }
 
@@ -431,21 +434,22 @@ fn bad_form(error: axum::extract::multipart::MultipartError) -> ApiError {
     ApiError::Validation(vec![FieldIssue::new("body", error.body_text())])
 }
 
-async fn read_upload(mut form: Multipart) -> Result<ImageUpload, ApiError> {
-    let mut file: Option<(Vec<u8>, String)> = None;
+async fn read_upload(mut form: Multipart) -> Result<Upload, ApiError> {
+    let mut file: Option<(Vec<u8>, Option<String>, Option<String>)> = None;
     let mut tag_ids = Vec::new();
     while let Some(field) = form.next_field().await.map_err(bad_form)? {
         match field.name() {
             Some("file") => {
-                let media_type = field.content_type().map(str::to_owned).filter(|kind| !kind.is_empty()).unwrap_or_else(|| "image/jpeg".to_owned());
-                file = Some((field.bytes().await.map_err(bad_form)?.to_vec(), media_type));
+                let media_type = field.content_type().map(str::to_owned).filter(|kind| !kind.is_empty());
+                let file_name = field.file_name().map(str::to_owned).filter(|name| !name.is_empty());
+                file = Some((field.bytes().await.map_err(bad_form)?.to_vec(), media_type, file_name));
             }
             Some("tag_ids") => tag_ids = parse_tag_ids(&field.text().await.map_err(bad_form)?),
             _ => {}
         }
     }
-    let (bytes, media_type) = file.ok_or_else(|| ApiError::invalid_field("file", "Field required"))?;
-    Ok(ImageUpload { bytes, media_type, tag_ids })
+    let (bytes, media_type, file_name) = file.ok_or_else(|| ApiError::invalid_field("file", "Field required"))?;
+    Ok(Upload { bytes, media_type, file_name, tag_ids })
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -456,11 +460,13 @@ pub async fn capture_from_image(
     form: Multipart,
 ) -> Result<Json<RecipeOut>, ApiError> {
     let upload = read_upload(form).await?;
-    if !SUPPORTED_IMAGE_MEDIA_TYPES.contains(&upload.media_type.as_str()) {
-        return Err(ApiError::Detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("Unsupported media type: {}", upload.media_type)));
+    // A part with no type is taken for a JPEG, as the Python route does.
+    let media_type = upload.media_type.clone().unwrap_or_else(|| "image/jpeg".to_owned());
+    if !SUPPORTED_IMAGE_MEDIA_TYPES.contains(&media_type.as_str()) {
+        return Err(ApiError::Detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("Unsupported media type: {media_type}")));
     }
 
-    let extracted = extraction::extract_from_image(&state.claude, &upload.bytes, &upload.media_type).await.map_err(|error| {
+    let extracted = extraction::extract_from_image(&state.claude, &upload.bytes, &media_type).await.map_err(|error| {
         tracing::warn!("[capture:image] Claude extraction failed: {error}");
         ApiError::from(CaptureError::Extraction)
     })?;
@@ -468,13 +474,101 @@ pub async fn capture_from_image(
     let title = clipped(&extracted.title, METADATA_TITLE_CHARS);
     let captured_at = Utc::now().to_rfc3339();
     let metadata = [("recipe-title", title.as_str()), ("source-type", "image"), ("captured-at", captured_at.as_str()), ("app-name", "recipe-box")];
-    let stored = store_image(&state, auth.tenant_id, upload.bytes, &upload.media_type, &metadata)
+    let stored = store_image(&state, auth.tenant_id, upload.bytes, &media_type, &metadata)
         .await
         .map_err(|error: StoreImageError| error.into_api_error("image capture"))?;
 
     let recipe = new_recipe(extracted, None, "image", None);
     let recipe_id = save(&state, auth.tenant_id, recipe, None, &upload.tag_ids, Some(&stored)).await?;
     finish(&state, auth.tenant_id, recipe_id, Some(&stored)).await
+}
+
+/// What kind of document an uploaded file is.
+#[derive(Debug, PartialEq, Eq)]
+enum FileKind {
+    Pdf,
+    Text,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// A PDF or a text file, by the type the browser sent, or by the file's extension when it sent
+/// none (browsers often send nothing, or `application/octet-stream`, for `.md`). `None` for
+/// anything else, including photos: those go to `/capture/image`.
+fn file_kind(media_type: Option<&str>, file_name: Option<&str>) -> Option<FileKind> {
+    let media_type = media_type.map(|kind| kind.split(';').next().unwrap_or(kind).trim().to_ascii_lowercase());
+    match media_type.as_deref() {
+        Some("application/pdf") => return Some(FileKind::Pdf),
+        Some("text/plain" | "text/markdown") => return Some(FileKind::Text),
+        Some("" | "application/octet-stream") | None => {}
+        Some(_) => return None,
+    }
+    let extension = file_name?.rsplit_once('.')?.1.to_ascii_lowercase();
+    match extension.as_str() {
+        "pdf" => Some(FileKind::Pdf),
+        "txt" | "md" | "markdown" => Some(FileKind::Text),
+        _ => None,
+    }
+}
+
+/// Claude takes a PDF up to 32 MB in a request, and the file travels base64-encoded (a third larger).
+const MAX_PDF_BYTES: usize = 20 * 1024 * 1024;
+/// How much of a file's name the card shows as the recipe's originator.
+const ORIGINATOR_CHARS: usize = 100;
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// A file's name as a source name: no folders, no extension (`C:\recipes\Grandma's soup.pdf`
+/// gives `Grandma's soup`). `None` when nothing is left.
+fn file_originator(file_name: &str) -> Option<String> {
+    let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem).trim();
+    let name = clipped(stem, ORIGINATOR_CHARS);
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// `POST /capture/file`: a PDF (sent to Claude as a document) or a text file (read as text) is
+/// saved as a recipe whose source is the file, named by its file name. The file itself is not
+/// kept, only the recipe read from it.
+pub async fn capture_from_file(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    form: Multipart,
+) -> Result<Json<RecipeOut>, ApiError> {
+    let upload = read_upload(form).await?;
+    let Some(kind) = file_kind(upload.media_type.as_deref(), upload.file_name.as_deref()) else {
+        return Err(ApiError::Detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported file type. Use a PDF or a text file.".to_owned()));
+    };
+    if upload.bytes.is_empty() {
+        return Err(unprocessable("The file is empty."));
+    }
+
+    let outcome = match kind {
+        FileKind::Pdf => {
+            if upload.bytes.len() > MAX_PDF_BYTES {
+                return Err(ApiError::Detail(StatusCode::PAYLOAD_TOO_LARGE, "That PDF is over 20 MB.".to_owned()));
+            }
+            extraction::extract_from_pdf(&state.claude, &upload.bytes).await
+        }
+        FileKind::Text => {
+            let Ok(text) = String::from_utf8(upload.bytes) else {
+                return Err(unprocessable("The file is not UTF-8 text."));
+            };
+            if text.trim().is_empty() {
+                return Err(unprocessable("The file is empty."));
+            }
+            extraction::extract_from_text(&state.claude, &text).await
+        }
+    };
+    let extracted = outcome.map_err(|error| {
+        tracing::warn!("[capture:file] Claude extraction failed: {error}");
+        ApiError::from(CaptureError::Extraction)
+    })?;
+
+    let originator = upload.file_name.as_deref().and_then(file_originator);
+    let recipe = new_recipe(extracted, None, "file", originator);
+    let recipe_id = save(&state, auth.tenant_id, recipe, None, &upload.tag_ids, None).await?;
+    finish(&state, auth.tenant_id, recipe_id, None).await
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -487,6 +581,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/capture/html", sized(post(capture_from_html), MAX_REQUEST_BYTES))
         .route("/capture/scan", sized(post(scan_for_links), MAX_REQUEST_BYTES))
         .route("/capture/image", sized(post(capture_from_image), MAX_UPLOAD_BYTES + 1024 * 1024))
+        .route("/capture/file", sized(post(capture_from_file), MAX_UPLOAD_BYTES + 1024 * 1024))
 }
 
 #[cfg(test)]
@@ -881,6 +976,131 @@ mod tests {
         bucket.cleanup().await;
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[test]
+    fn a_file_is_a_pdf_or_text_by_its_type_or_failing_that_its_extension() {
+        use super::{FileKind::{Pdf, Text}, file_kind};
+        for (media_type, name, kind) in [
+            (Some("application/pdf"), Some("a.bin"), Some(Pdf)),
+            (Some("Application/PDF; x=y"), None, Some(Pdf)),
+            (Some("text/plain"), Some("a.pdf"), Some(Text)),
+            (Some("text/plain; charset=utf-8"), Some("notes.txt"), Some(Text)),
+            (Some("text/markdown"), None, Some(Text)),
+            (Some("application/octet-stream"), Some("Soup.MD"), Some(Text)),
+            (None, Some("soup.markdown"), Some(Text)),
+            (Some(""), Some("scan.PDF"), Some(Pdf)),
+            (None, Some("soup"), None),
+            (None, None, None),
+            (Some("application/zip"), Some("a.pdf"), None),
+            (Some("image/png"), Some("a.png"), None),
+            (Some("text/html"), Some("a.txt"), None),
+            (Some("application/octet-stream"), Some("a.docx"), None),
+        ] {
+            assert_eq!(file_kind(media_type, name), kind, "{media_type:?} {name:?}");
+        }
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[test]
+    fn a_file_name_is_shown_without_its_folders_or_extension() {
+        use super::file_originator;
+        assert_eq!(file_originator("Grandma's soup.pdf").as_deref(), Some("Grandma's soup"));
+        assert_eq!(file_originator("C:\\recipes\\Pie.v2.txt").as_deref(), Some("Pie.v2"));
+        assert_eq!(file_originator("/home/me/stew.md").as_deref(), Some("stew"));
+        assert_eq!(file_originator("noextension").as_deref(), Some("noextension"));
+        assert_eq!(file_originator(".pdf"), None);
+        assert_eq!(file_originator("   .txt"), None);
+        assert_eq!(file_originator("").as_deref(), None);
+        assert_eq!(file_originator(&format!("{}.pdf", "x".repeat(300))).unwrap().chars().count(), 100);
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    async fn captures_a_pdf_through_claude_and_a_text_file_as_text_each_named_by_its_file() {
+        let database = TestDatabase::fresh().await;
+        let bucket = TestStorage::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let mine = database.tag(me.tenant_id, None, "Dinner", "dinner").await;
+        let foreign = database.tag(other.tenant_id, None, "Foreign", "foreign").await;
+        let (claude_url, seen) = fake_api(vec![
+            claude_says(r#"{"title": "Grandma Soup", "ingredients": "water", "instructions": "simmer"}"#),
+            claude_says(r#"{"title": "Plain Stew", "ingredients": "beef", "instructions": "braise"}"#),
+        ])
+        .await;
+        let app = app_for(&database, &bucket, Some(&claude_url), 0);
+        let token = Some(me.token.as_str());
+        let tags = format!("{mine},{foreign}");
+
+        let (status, soup) = send_form(
+            &app, "/capture/file", token,
+            &[("file", Some(("C:\\recipes\\Grandma's soup.pdf", "application/pdf")), b"%PDF-1.4 fake"), ("tag_ids", None, tags.as_bytes())],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{soup}");
+        assert_eq!((soup["title"].as_str(), soup["source_type"].as_str()), (Some("Grandma Soup"), Some("file")));
+        assert_eq!(soup["source_originator"], "Grandma's soup", "named by the file, without folders or extension");
+        assert!(soup["source_url"].is_null() && soup["image_url"].is_null() && soup["notes"].is_null());
+        assert_eq!(tag_names(&soup), ["Dinner"], "the household's tag, not another household's");
+
+        let (status, stew) = send_form(
+            &app, "/capture/file", token,
+            &[("file", Some(("stew.md", "application/octet-stream")), "# Stew\nBeef, braised.".as_bytes())],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{stew}");
+        assert_eq!((stew["title"].as_str(), stew["source_originator"].as_str()), (Some("Plain Stew"), Some("stew")));
+
+        assert!(bucket.keys().await.is_empty(), "the files themselves are not stored");
+        {
+            let sent = seen.lock().unwrap();
+            let pdf_part = &sent[0].1["messages"][0]["content"][0];
+            assert_eq!(pdf_part["type"], "document");
+            assert_eq!(pdf_part["source"]["media_type"], "application/pdf");
+            assert_eq!(pdf_part["source"]["data"], "JVBERi0xLjQgZmFrZQ==", "the PDF's own bytes, base64");
+            assert!(sent[1].1["messages"][0]["content"].as_str().unwrap().contains("# Stew\nBeef, braised."), "the text file is sent as text");
+        }
+        bucket.cleanup().await;
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    async fn a_refused_file_upload_saves_nothing_and_says_why() {
+        let database = TestDatabase::fresh().await;
+        let bucket = TestStorage::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let (failing, _) = fake_api(vec![(500, json!({"error": {"message": "overloaded"}}))]).await;
+        let (working_url, seen) = fake_api(vec![claude_says(r#"{"title": "X"}"#)]).await;
+        let working = app_for(&database, &bucket, Some(&working_url), 0);
+        let broken = database.app_with_all(bucket.storage.clone(), claude_at(&failing), PageFetcher::new());
+        let token = Some(me.token.as_str());
+        let too_big = vec![b'x'; 20 * 1024 * 1024 + 1];
+
+        let unsupported = json!({"detail": "Unsupported file type. Use a PDF or a text file."});
+        for (name, kind) in [("photo.png", "image/png"), ("a.zip", "application/zip"), ("a.docx", "application/octet-stream")] {
+            let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some((name, kind)), b"data")]).await;
+            assert_eq!((status, &body), (StatusCode::UNSUPPORTED_MEDIA_TYPE, &unsupported), "{name}");
+        }
+        let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("a.pdf", "application/pdf")), b"")]).await;
+        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The file is empty."})));
+        let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("a.txt", "text/plain")), b"  \n ")]).await;
+        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The file is empty."})));
+        let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("a.txt", "text/plain")), &[0xff, 0xfe, 0x41])]).await;
+        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The file is not UTF-8 text."})));
+        let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("big.pdf", "application/pdf")), &too_big)]).await;
+        assert_eq!((status, body), (StatusCode::PAYLOAD_TOO_LARGE, json!({"detail": "That PDF is over 20 MB."})));
+        let (status, _) = send_form(&working, "/capture/file", token, &[("tag_ids", None, b"1")]).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no file part");
+        assert!(seen.lock().unwrap().is_empty(), "none of those reached Claude");
+
+        let (status, body) = send_form(&broken, "/capture/file", token, &[("file", Some(("a.pdf", "application/pdf")), b"%PDF")]).await;
+        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "Claude extraction failed."})));
+        assert_eq!(recipe_count(&database).await, 0);
+        bucket.cleanup().await;
+    }
+
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL and uv"]
     async fn every_capture_route_needs_a_session() {
@@ -892,6 +1112,8 @@ mod tests {
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
         }
         let (status, _) = send_form(&app, "/capture/image", None, &[("file", Some(("a.png", "image/png")), b"x")]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = send_form(&app, "/capture/file", None, &[("file", Some(("a.pdf", "application/pdf")), b"x")]).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let (status, _) = get(&app, "/capture/url", None).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);

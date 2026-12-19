@@ -323,6 +323,7 @@ signed-in session cookie; without one the API answers 401.
 | POST | /capture/html | Capture from page HTML the browser already loaded (for sites that block server fetches) |
 | GET | /images/{key} | A stored recipe image, served only to the household that owns it |
 | POST | /capture/image | Extract from image/scan (multipart upload) |
+| POST | /capture/file | Extract from a PDF or text file (multipart upload; Rust backend only). Saved with source `file`, named by the file |
 | POST | /capture/scan | List links on a page for bulk capture |
 | GET | /tags | List tags (optional `category_id`) |
 | POST | /tags | Create tag |
@@ -428,7 +429,8 @@ API, since there is no Rust SDK). Fetching a user-supplied URL goes through `pag
 non-http(s) URLs and any host that resolves to a loopback, private, link-local or other non-public address, checks
 every redirect hop again, and connects only to the addresses it validated (no second DNS lookup, no proxies).
 Recipe capture is ported too: `/capture/url` (fetches the page), `/capture/html` (the browser extension's
-route), `/capture/scan` (links on a page) and `/capture/image` (a photo, read by Claude vision). Pages are parsed
+route), `/capture/scan` (links on a page), `/capture/image` (a photo, read by Claude vision) and `/capture/file`
+(a PDF, sent to Claude as a document, or a text file; the Python backend has no such route). Pages are parsed
 with `scraper` (`page_parser.rs`), a complete JSON-LD recipe is used as is and anything else goes to Claude
 (`extraction.rs`), and the site's "Source" tag is created on demand (`sources.rs`).
 Sign-in is ported too: Google (`auth_routes.rs`, `google_oauth.rs`; it verifies Google's ID token against
