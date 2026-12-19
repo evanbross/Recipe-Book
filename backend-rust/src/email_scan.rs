@@ -39,6 +39,7 @@ use crate::image_candidates::{gather_candidates, maybe_auto_apply, store_candida
 use crate::images::{METADATA_TITLE_CHARS, SUPPORTED_IMAGE_MEDIA_TYPES, clipped, store_image};
 use crate::page_parser::parse_page_html;
 use crate::recipes::{NewRecipe, RecipeOut, RecipeRepository, recipe_out};
+use crate::sources;
 use crate::storage::StoredImages;
 use crate::wire::naive_timestamp;
 
@@ -637,6 +638,7 @@ pub async fn import_candidate(
         cook_time: locked.cook_time.clone(),
         source_url: None,
         source_type: "email".to_owned(),
+        source_originator: sources::originator_from_sender(&sender),
         image_key: None,
         thumbnail_key: None,
         image_url: None,
@@ -1015,7 +1017,7 @@ async fn process_one_message(
         let scanned_id = insert_scanned_email(&mut transaction, tenant, message_id, &subject, &sender, disposition(auto_import)).await?;
         let mut saved_recipe = None;
         if auto_import {
-            let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &new_recipe(extracted, None, "email"), &[]).await?;
+            let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &new_recipe(extracted, None, "email", sources::originator_from_sender(&sender)), &[]).await?;
             if store_candidates(&mut transaction, tenant, recipe_id, &sender, scored).await? {
                 RecipeRepository::mark_image_pending(&mut transaction, tenant, recipe_id).await?;
                 saved_recipe = Some(recipe_id);
@@ -1194,7 +1196,7 @@ async fn save_linked_recipes(
         let mut recipe_ids = Vec::new();
         for recipe in &linked {
             if auto_import {
-                let mut new = new_recipe(recipe.extracted.clone(), Some(recipe.final_url.clone()), "email");
+                let mut new = new_recipe(recipe.extracted.clone(), Some(recipe.final_url.clone()), "email", sources::originator_from_sender(sender));
                 match &recipe.stored {
                     Some(stored) => {
                         new.image_key = Some(stored.image_key.clone());
@@ -1762,6 +1764,9 @@ mod tests {
         let (title, source_type, source_url, pending): (String, String, Option<String>, bool) =
             sqlx::query_as("SELECT title, source_type, source_url, image_pending FROM recipes WHERE title = 'Pancakes'").fetch_one(&world.db.pool).await.unwrap();
         assert_eq!((title.as_str(), source_type.as_str(), source_url, pending), ("Pancakes", "email", None, true));
+        let originators: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT source_originator FROM recipes WHERE title IN ('Pancakes', 'Linked Soup') ORDER BY title").fetch_all(&world.db.pool).await.unwrap();
+        assert_eq!(originators, [Some("Chef".to_owned()), Some("Chef".to_owned())], "the sender's name, for a recipe in the text and one from a link");
         let candidates: Vec<(String, i32, i32, Option<String>)> =
             sqlx::query_as("SELECT image_url, score, rank, sender_domain FROM recipe_image_candidates ORDER BY rank").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(candidates, [("https://img.example.com/hero.jpg".to_owned(), 30 + 30 + 18 + 12, 0, Some("news.example.com".to_owned()))]);
@@ -1822,6 +1827,7 @@ mod tests {
         let (code, recipe) = world.call(Method::POST, &format!("/email/candidates/{pancakes}/import")).await;
         assert_eq!(code, StatusCode::CREATED, "{recipe}");
         assert_eq!((recipe["title"].as_str(), recipe["source_type"].as_str(), recipe["image_pending"].as_bool()), (Some("Pancakes"), Some("email"), Some(true)));
+        assert_eq!(recipe["source_originator"], "Chef", "a candidate imported later still names who sent it");
         assert_eq!(recipe["ingredients"], "flour\neggs");
         // The picture candidates came from the email, read from Gmail again.
         let offered: Vec<String> = sqlx::query_scalar("SELECT image_url FROM recipe_image_candidates").fetch_all(&world.db.pool).await.unwrap();

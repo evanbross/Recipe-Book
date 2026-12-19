@@ -92,6 +92,8 @@ class Recipe(TenantScoped, Base):
     cook_time: Mapped[str | None] = mapped_column(Text)
     source_url: Mapped[str | None] = mapped_column(Text)    # original web URL if captured from web
     source_type: Mapped[str] = mapped_column(Text, default="manual")  # web | image | manual | email
+    # ai: claude-sonnet-5-5 | 2026-12-19
+    source_originator: Mapped[str | None] = mapped_column(Text)  # who it came from: a site or sender name
 
     # MinIO references
     image_key: Mapped[str | None] = mapped_column(Text)

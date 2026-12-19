@@ -1,27 +1,17 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Clock, Globe, Camera, FileText, Mail, ImagePlus } from 'lucide-react'
+import { Clock, Globe, Camera, FileText, Mail, Pencil, ImagePlus } from 'lucide-react'
 import ImagePickerDialog from './ImagePickerDialog'
+import { sourceDescription, sourceLabel } from '../utils/recipeSource'  // ai: claude-sonnet-5-5 | 2026-12-19
 import styles from './RecipeCard.module.css'
 
+// ai: claude-sonnet-5-5 | 2026-12-19
 const SOURCE_ICON = {
   web: Globe,
   image: Camera,
-  manual: FileText,
+  file: FileText,
+  manual: Pencil,
   email: Mail,
-}
-
-function sourceName(recipe) {
-  if (recipe.source_type === 'email') return 'Email'
-  if (recipe.source_type === 'image') return 'Photo'
-  if (recipe.source_url) {
-    try {
-      return new URL(recipe.source_url).hostname.replace(/^www\./, '')
-    } catch {
-      return null
-    }
-  }
-  return null
 }
 
 export default function RecipeCard({ recipe }) {
@@ -29,7 +19,7 @@ export default function RecipeCard({ recipe }) {
 
   const Icon = SOURCE_ICON[recipe.source_type] || FileText
   const displayImage = recipe.thumbnail_url || recipe.image_url
-  const label = sourceName(recipe)
+  const label = sourceLabel(recipe)
   const isPending = recipe.image_pending && !displayImage
 
   const handlePickerClick = (e) => {
@@ -60,9 +50,9 @@ export default function RecipeCard({ recipe }) {
             </button>
           )}
 
-          <span className={`${styles.sourceTag} ${label ? styles.sourceTagLabel : ''}`} title={recipe.source_type}>
-            <Icon size={12} />
-            {label && <span>{label}</span>}
+          <span className={`${styles.sourceTag} ${styles.sourceTagLabel}`} title={sourceDescription(recipe)} aria-label={`Source: ${sourceDescription(recipe)}`}>
+            <Icon size={12} aria-hidden="true" />
+            <span>{label}</span>
           </span>
         </div>
 

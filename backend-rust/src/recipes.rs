@@ -33,6 +33,7 @@ pub struct RecipeRow {
     cook_time: Option<String>,
     source_url: Option<String>,
     source_type: String,
+    source_originator: Option<String>,
     image_key: Option<String>,
     image_url: Option<String>,
     thumbnail_key: Option<String>,
@@ -43,7 +44,7 @@ pub struct RecipeRow {
 }
 
 pub const RECIPE_COLUMNS: &str = "id, title, description, ingredients, instructions, servings, prep_time, \
-    cook_time, source_url, source_type, image_key, image_url, thumbnail_key, thumbnail_url, \
+    cook_time, source_url, source_type, source_originator, image_key, image_url, thumbnail_key, thumbnail_url, \
     image_pending, created_at, updated_at";
 
 /// `_ServesStoredImages`: a stored image (key present) is always served through the API; the
@@ -70,6 +71,7 @@ pub struct RecipeOut {
     cook_time: Option<String>,
     source_url: Option<String>,
     source_type: String,
+    source_originator: Option<String>,
     id: i32,
     image_pending: bool,
     tags: Vec<TagOut>,
@@ -91,6 +93,7 @@ pub struct RecipeListOut {
     image_pending: bool,
     source_url: Option<String>,
     source_type: String,
+    source_originator: Option<String>,
     tags: Vec<TagOut>,
     #[serde(serialize_with = "naive_timestamp")]
     created_at: NaiveDateTime,
@@ -110,6 +113,7 @@ impl RecipeRow {
             cook_time: self.cook_time,
             source_url: self.source_url,
             source_type: self.source_type,
+            source_originator: self.source_originator,
             id: self.id,
             image_pending: self.image_pending,
             tags,
@@ -128,6 +132,7 @@ impl RecipeRow {
             image_pending: self.image_pending,
             source_url: self.source_url,
             source_type: self.source_type,
+            source_originator: self.source_originator,
             tags,
             created_at: self.created_at,
         }
@@ -164,6 +169,8 @@ pub struct NewRecipe {
     pub cook_time: Option<String>,
     pub source_url: Option<String>,
     pub source_type: String,
+    /// Who it came from (a site or a sender), as the dashboard card names it.
+    pub source_originator: Option<String>,
     /// A stored image (original and thumbnail keys), or an external `image_url` to link when
     /// nothing was stored. The API's create route sets none of them.
     pub image_key: Option<String>,
@@ -228,9 +235,9 @@ impl<'a> RecipeRepository<'a> {
         // `created_at`, `updated_at` and `image_pending` have Python-side defaults only.
         let (recipe_id,): (i32,) = sqlx::query_as(
             "INSERT INTO recipes (tenant_id, title, description, ingredients, instructions, servings, \
-             prep_time, cook_time, source_url, source_type, image_key, thumbnail_key, image_url, \
+             prep_time, cook_time, source_url, source_type, source_originator, image_key, thumbnail_key, image_url, \
              image_pending, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, false, \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, false, \
              now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC') RETURNING id",
         )
         .bind(tenant.0)
@@ -243,6 +250,7 @@ impl<'a> RecipeRepository<'a> {
         .bind(&new.cook_time)
         .bind(&new.source_url)
         .bind(&new.source_type)
+        .bind(&new.source_originator)
         .bind(&new.image_key)
         .bind(&new.thumbnail_key)
         .bind(&new.image_url)
@@ -564,6 +572,7 @@ pub struct RecipeCreate {
     source_url: Option<String>,
     #[serde(default = "default_source_type")]
     source_type: String,
+    source_originator: Option<String>,
     #[serde(default)]
     tag_ids: Vec<i32>,
 }
@@ -588,6 +597,7 @@ pub async fn create_recipe(
         cook_time: payload.cook_time,
         source_url: payload.source_url,
         source_type: payload.source_type,
+        source_originator: payload.source_originator,
         image_key: None,
         thumbnail_key: None,
         image_url: None,
@@ -707,6 +717,7 @@ mod tests {
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(created["title"], "Lasagne");
         assert_eq!(created["source_type"], "manual", "default");
+        assert_eq!(created["source_originator"], json!(null), "default");
         assert_eq!(created["image_pending"], false);
         assert_eq!((&created["image_url"], &created["description"]), (&json!(null), &json!(null)));
         assert_eq!(names(&created["tags"]), [json!("Italian")], "another household's tag is dropped");

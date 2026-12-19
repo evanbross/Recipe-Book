@@ -184,7 +184,7 @@ async fn discard_image(state: &AppState, stored: &StoredImages) {
     }
 }
 
-pub(crate) fn new_recipe(extracted: CaptureResult, source_url: Option<String>, source_type: &str) -> NewRecipe {
+pub(crate) fn new_recipe(extracted: CaptureResult, source_url: Option<String>, source_type: &str, source_originator: Option<String>) -> NewRecipe {
     NewRecipe {
         title: extracted.title,
         description: extracted.description,
@@ -195,6 +195,7 @@ pub(crate) fn new_recipe(extracted: CaptureResult, source_url: Option<String>, s
         cook_time: extracted.cook_time,
         source_url,
         source_type: source_type.to_owned(),
+        source_originator,
         image_key: None,
         thumbnail_key: None,
         image_url: None,
@@ -267,7 +268,7 @@ async fn capture_page(
         None => None,
     };
 
-    let mut recipe = new_recipe(extracted, Some(source_url.to_owned()), "web");
+    let mut recipe = new_recipe(extracted, Some(source_url.to_owned()), "web", source_name.clone().filter(|name| !name.is_empty()));
     if stored.is_none() {
         recipe.image_url = image_url;
     }
@@ -470,7 +471,7 @@ pub async fn capture_from_image(
         .await
         .map_err(|error: StoreImageError| error.into_api_error("image capture"))?;
 
-    let recipe = new_recipe(extracted, None, "image");
+    let recipe = new_recipe(extracted, None, "image", None);
     let recipe_id = save(&state, auth.tenant_id, recipe, None, &upload.tag_ids, Some(&stored)).await?;
     finish(&state, auth.tenant_id, recipe_id, Some(&stored)).await
 }
@@ -563,6 +564,7 @@ mod tests {
         assert_eq!(recipe["instructions"], "1. Mix.\n2. Bake.");
         assert_eq!((recipe["servings"].as_str(), recipe["prep_time"].as_str(), recipe["cook_time"].as_str()), (Some("8"), Some("15 minutes"), Some("1 hour")));
         assert_eq!((recipe["source_type"].as_str(), recipe["source_url"].as_str()), (Some("web"), Some(source_url.as_str())));
+        assert_eq!(recipe["source_originator"], "The Blog Co", "the card names the site the way its source tag does");
         assert_eq!(tag_names(&recipe), ["Dinner", "The Blog Co"], "the household's tag, the source tag, not another household's");
         assert!(claude_seen.lock().unwrap().is_empty(), "complete JSON-LD needs no Claude call");
         assert_eq!(*requested.lock().unwrap(), ["/recipe", "/pie.png"]);
@@ -839,6 +841,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{recipe}");
         assert_eq!((recipe["title"].as_str(), recipe["source_type"].as_str()), (Some("Photo Pie"), Some("image")));
         assert!(recipe["source_url"].is_null());
+        assert!(recipe["source_originator"].is_null(), "a photo has no originator");
         assert_eq!(tag_names(&recipe), ["Dinner", "Quick"]);
         assert!(recipe["image_url"].as_str().unwrap().contains("/originals/"));
         assert_eq!(bucket.keys().await.len(), 2);

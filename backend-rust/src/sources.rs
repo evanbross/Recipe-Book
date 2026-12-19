@@ -88,6 +88,41 @@ fn prettify_domain(domain: &str) -> String {
     name.split_whitespace().map(capitalize).collect::<Vec<_>>().join(" ")
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// The name for a site we know, trying the domain and then each parent of it, so
+/// `mail.seriouseats.com` is Serious Eats too.
+fn known_source(domain: &str) -> Option<&'static str> {
+    let mut rest = domain;
+    loop {
+        if let Some((_, name)) = KNOWN_SOURCES.iter().find(|(known, _)| *known == rest) {
+            return Some(name);
+        }
+        rest = rest.split_once('.')?.1;
+    }
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// Who an email is from, as a name to show: the site's usual name when the sender's domain is
+/// one we know ("Serious Eats"), else the display name in the From header, else the domain
+/// made readable. `None` when the header holds no name and no address.
+pub fn originator_from_sender(sender: &str) -> Option<String> {
+    let sender = sender.trim();
+    let (display, address) = match (sender.rfind('<'), sender.rfind('>')) {
+        (Some(open), Some(close)) if open < close => (sender[..open].trim(), sender[open + 1..close].trim()),
+        _ => ("", sender),
+    };
+    let domain = address.rsplit_once('@').map(|(_, domain)| domain.trim().to_lowercase()).filter(|domain| !domain.is_empty());
+    if let Some(name) = domain.as_deref().and_then(known_source) {
+        return Some(name.to_owned());
+    }
+    let display = display.trim_matches(['"', '\'']).trim();
+    if !display.is_empty() {
+        return Some(display.to_owned());
+    }
+    let pretty = prettify_domain(&domain?);
+    (!pretty.is_empty()).then_some(pretty)
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// A human-readable source name for a page: a site we know, else the recipe's JSON-LD
 /// publisher or author, else the domain made readable. `None` if there is nothing to name.
@@ -196,6 +231,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_email_is_named_by_the_site_it_is_from_else_by_its_sender() {
+        for (sender, name) in [
+            ("Serious Eats <newsletter@seriouseats.com>", Some("Serious Eats")),
+            ("\"Eats Weekly\" <hi@mail.seriouseats.com>", Some("Serious Eats")),
+            ("Grandma Ruth <ruth@example.com>", Some("Grandma Ruth")),
+            ("\"Chef, The\" <chef@news.example.com>", Some("Chef, The")),
+            ("<hello@thefoodlab.co.uk>", Some("Thefoodlab")),
+            ("pat@example.org", Some("Example")),
+            ("  Milk Street <HELLO@MILKSTREET.COM> ", Some("Milk Street")),
+            ("(unknown)", None),
+            ("", None),
+            ("<>", None),
+        ] {
+            assert_eq!(originator_from_sender(sender).as_deref(), name, "{sender}");
+        }
+    }
+
+    #[test]
+    fn a_lookalike_domain_is_not_a_known_site() {
+        assert_eq!(known_source("notseriouseats.com"), None);
+        assert_eq!(known_source("seriouseats.com.evil.example"), None);
+        assert_eq!(known_source("a.b.seriouseats.com"), Some("Serious Eats"));
+    }
 
     #[test]
     fn known_sites_win_over_everything_and_ignore_www() {

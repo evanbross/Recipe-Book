@@ -81,6 +81,7 @@ class RecipeBase(BaseModel):
     cook_time: Optional[str] = None
     source_url: Optional[str] = None
     source_type: str = "manual"
+    source_originator: Optional[str] = None  # ai: claude-sonnet-5-5 | 2026-12-19
 
 class RecipeCreate(RecipeBase):
     tag_ids: list[int] = []
@@ -110,6 +111,7 @@ class RecipeListOut(_ServesStoredImages):  # ai: claude-opus-5-5 | 2026-11-16
     image_pending: bool = False
     source_url: Optional[str] = None
     source_type: str
+    source_originator: Optional[str] = None  # ai: claude-sonnet-5-5 | 2026-12-19
     tags: list[TagOut] = []
     created_at: datetime
     model_config = {"from_attributes": True}
