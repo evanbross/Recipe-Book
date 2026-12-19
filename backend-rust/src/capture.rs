@@ -184,7 +184,7 @@ async fn discard_image(state: &AppState, stored: &StoredImages) {
     }
 }
 
-fn new_recipe(extracted: CaptureResult, source_url: Option<String>, source_type: &str) -> NewRecipe {
+pub(crate) fn new_recipe(extracted: CaptureResult, source_url: Option<String>, source_type: &str) -> NewRecipe {
     NewRecipe {
         title: extracted.title,
         description: extracted.description,

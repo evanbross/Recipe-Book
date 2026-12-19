@@ -189,7 +189,7 @@ def caddy_deregister() -> None:
 
 # ai: claude-sonnet-5-5 | 2026-12-17
 _RUST_SETTINGS_SCRIPT = (
-    "import json; from app.config import settings, GOOGLE_CREDENTIALS_FILE; "
+    "import json; from app.config import settings, GOOGLE_CREDENTIALS_FILE, GOOGLE_TOKEN_FILE; "
     "print(json.dumps({'DATABASE_URL': settings.database_url, 'APP_PUBLIC_URL': settings.public_url, "
     "'CORS_ORIGINS': settings.cors_origins, 'API_PUBLIC_PREFIX': settings.api_public_prefix, "
     "'MINIO_ENDPOINT': settings.minio_endpoint, 'MINIO_ACCESS_KEY': settings.minio_access_key, "
@@ -198,7 +198,7 @@ _RUST_SETTINGS_SCRIPT = (
     "'SESSION_LIFETIME_DAYS': settings.session_lifetime_days, 'REAUTH_WINDOW_MINUTES': settings.reauth_window_minutes, "
     "'AUTH_ALLOWED_EMAILS': settings.auth_allowed_emails, 'AUTH_ADMIN_EMAILS': settings.auth_admin_emails, "
     "'DEFAULT_TENANT_SLUG': settings.default_tenant_slug, 'GOOGLE_CREDENTIALS_FILE': str(GOOGLE_CREDENTIALS_FILE), 'SECRET_KEY': settings.secret_key, "
-    "'SMTP_HOST': settings.smtp_host, 'SMTP_PORT': settings.smtp_port, 'SMTP_USER': settings.smtp_user, 'SMTP_PASSWORD': settings.smtp_password, 'SMTP_USE_TLS': settings.smtp_use_tls, 'SMTP_FROM_ADDRESS': settings.smtp_from_address}))"
+    "'SMTP_HOST': settings.smtp_host, 'SMTP_PORT': settings.smtp_port, 'SMTP_USER': settings.smtp_user, 'SMTP_PASSWORD': settings.smtp_password, 'SMTP_USE_TLS': settings.smtp_use_tls, 'SMTP_FROM_ADDRESS': settings.smtp_from_address, 'GOOGLE_TOKEN_FILE': str(GOOGLE_TOKEN_FILE), 'EMAIL_SCAN_LABELS': settings.email_scan_labels, 'EMAIL_SCAN_INBOX_LOOKBACK_DAYS': settings.email_scan_inbox_lookback_days, 'EMAIL_SCAN_MAX_PER_FOLDER': settings.email_scan_max_per_folder}))"
 )
 
 

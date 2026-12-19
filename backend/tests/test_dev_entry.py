@@ -28,7 +28,7 @@ from types import ModuleType
 import pytest
 from zt_common import caddy_registry
 
-from app.config import GOOGLE_CREDENTIALS_FILE
+from app.config import GOOGLE_CREDENTIALS_FILE, GOOGLE_TOKEN_FILE
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _API = ["/api", "/api/*"]
@@ -173,6 +173,9 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
     monkeypatch.setenv("SMTP_PASSWORD", "mail-secret")
     monkeypatch.setenv("SMTP_USE_TLS", "true")
     monkeypatch.setenv("SMTP_FROM_ADDRESS", "from@example.com")
+    monkeypatch.setenv("EMAIL_SCAN_LABELS", "Cooking,Dinner")
+    monkeypatch.setenv("EMAIL_SCAN_INBOX_LOOKBACK_DAYS", "12")
+    monkeypatch.setenv("EMAIL_SCAN_MAX_PER_FOLDER", "0")
 
     settings = dev_main._rust_settings()
 
@@ -202,4 +205,9 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
         "SMTP_PASSWORD": "mail-secret",
         "SMTP_USE_TLS": "True",
         "SMTP_FROM_ADDRESS": "from@example.com",
+        # The email scan's defaults and the Gmail token file Python's OAuth callback writes.
+        "GOOGLE_TOKEN_FILE": str(GOOGLE_TOKEN_FILE),
+        "EMAIL_SCAN_LABELS": "Cooking,Dinner",
+        "EMAIL_SCAN_INBOX_LOOKBACK_DAYS": "12",
+        "EMAIL_SCAN_MAX_PER_FOLDER": "0",
     }

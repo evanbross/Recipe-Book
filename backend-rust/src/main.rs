@@ -8,11 +8,16 @@ mod capture;
 mod claude;
 mod claude_json;
 mod config;
+mod email_links;
+mod email_parser;
+mod email_scan;
 mod error;
 mod extract;
 mod extraction;
+mod gmail;
 mod google_oauth;
 mod households;
+mod image_candidates;
 mod images;
 mod imaging;
 mod listener;
@@ -121,6 +126,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         google: google_oauth::GoogleOAuth::new()?,
         api_port: port,
         passkey_flows: std::sync::Arc::new(google_oauth::PendingStore::new(passkey_routes::FLOW_TTL)),
+        email_scan: std::sync::Arc::new(email_scan::EmailScanState::new()),
     };
 
     // Registered after binding, from the port that was really bound, so Caddy can

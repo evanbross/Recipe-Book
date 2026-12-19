@@ -87,6 +87,25 @@ impl fmt::Debug for MailConfig {
     }
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// The email scan's settings: where Gmail's saved token is, and the defaults the Settings
+/// page's own saved values (in `app_settings`) override.
+#[derive(Clone, Debug)]
+pub struct EmailScanConfig {
+    /// `gmail_token.json`, written when Gmail is connected (the Python backend's file).
+    pub token_file: PathBuf,
+    /// Comma-separated Gmail label names to scan (`EMAIL_SCAN_LABELS`).
+    pub labels: String,
+    pub inbox_lookback_days: i64,
+    /// How many new messages one scan takes per folder; 0 means no limit.
+    pub max_per_folder: i64,
+    /// Where Gmail's API is. Only tests point it anywhere else.
+    pub gmail_api_base: String,
+}
+
+/// Where the real Gmail API is.
+const GMAIL_API_URL: &str = "https://gmail.googleapis.com";
+
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// What handlers read at request time (the database URL is kept out: it holds the password).
 #[derive(Clone, Debug)]
@@ -97,18 +116,26 @@ pub struct RuntimeConfig {
     pub api_public_prefix: String,
     pub auth: AuthConfig,
     pub mail: MailConfig,
+    pub email_scan: EmailScanConfig,
 }
 
 impl RuntimeConfig {
     /// `public_url` and `cors_origins` as the Python `Settings` hold them. Trailing slashes
     /// are dropped and blanks ignored, like `_TRUSTED_ORIGINS` in backend/app/main.py.
-    fn new(public_url: &str, cors_origins: &str, api_public_prefix: String, auth: AuthConfig, mail: MailConfig) -> Self {
+    fn new(
+        public_url: &str,
+        cors_origins: &str,
+        api_public_prefix: String,
+        auth: AuthConfig,
+        mail: MailConfig,
+        email_scan: EmailScanConfig,
+    ) -> Self {
         let trusted_origins = std::iter::once(public_url)
             .chain(cors_origins.split(','))
             .map(|origin| origin.trim().trim_end_matches('/').to_owned())
             .filter(|origin| !origin.is_empty())
             .collect();
-        Self { trusted_origins, api_public_prefix, auth, mail }
+        Self { trusted_origins, api_public_prefix, auth, mail, email_scan }
     }
 }
 
@@ -233,6 +260,13 @@ impl Settings {
                     },
                     required("SECRET_KEY")?,
                 ),
+                EmailScanConfig {
+                    token_file: PathBuf::from(required("GOOGLE_TOKEN_FILE")?),
+                    labels: required("EMAIL_SCAN_LABELS")?,
+                    inbox_lookback_days: number("EMAIL_SCAN_INBOX_LOOKBACK_DAYS")?,
+                    max_per_folder: number("EMAIL_SCAN_MAX_PER_FOLDER")?,
+                    gmail_api_base: GMAIL_API_URL.to_owned(),
+                },
             ),
         })
     }
@@ -251,6 +285,17 @@ pub fn test_mail() -> MailConfig {
         },
         "test-secret-key".to_owned(),
     )
+}
+
+#[cfg(test)]
+pub fn test_email_scan() -> EmailScanConfig {
+    EmailScanConfig {
+        token_file: std::env::temp_dir().join(format!("rbx-gmail-token-{}.json", std::process::id())),
+        labels: "Cooking".to_owned(),
+        inbox_lookback_days: 30,
+        max_per_folder: 50,
+        gmail_api_base: GMAIL_API_URL.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +329,7 @@ mod tests {
             "/api".to_owned(),
             test_auth(),
             test_mail(),
+            test_email_scan(),
         );
 
         assert_eq!(
@@ -312,7 +358,7 @@ mod redaction_tests {
                 model: "claude-sonnet-5-5".to_owned(),
                 base_url: "https://api.anthropic.com".to_owned(),
             },
-            runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned(), auth: test_auth(), mail: test_mail() },
+            runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned(), auth: test_auth(), mail: test_mail(), email_scan: test_email_scan() },
         };
 
         let shown = format!("{settings:?}");

@@ -34,7 +34,7 @@ const UNTITLED: &str = "Untitled Recipe";
 
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// A recipe as read from a page or photo (`CaptureResult` in schemas.py).
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CaptureResult {
     pub title: String,
     pub description: Option<String>,

@@ -174,6 +174,11 @@ struct RawSecrets {
 }
 
 impl ClientSecrets {
+    /// The client's secret, for the token file that lets the saved token be refreshed later.
+    pub fn client_secret(&self) -> &str {
+        &self.client_secret
+    }
+
     // ai: claude-sonnet-5-5 | 2026-12-18
     /// Reads the credentials file (an `installed` or `web` client).
     pub fn load(path: &Path) -> Result<Self, GoogleError> {
@@ -211,9 +216,17 @@ struct CertCache {
     keys: Vec<Jwk>,
 }
 
-#[derive(Deserialize)]
-struct TokenReply {
-    id_token: Option<String>,
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// What Google's token endpoint hands back for an authorization code.
+#[derive(Clone, Deserialize)]
+pub struct TokenGrant {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    /// Seconds the access token lives.
+    pub expires_in: Option<i64>,
+    /// The scopes actually granted, space-separated.
+    pub scope: Option<String>,
+    pub id_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -254,8 +267,15 @@ impl GoogleOAuth {
 
     // ai: claude-sonnet-5-5 | 2026-12-18
     /// The URL to send the browser to, with a fresh state and PKCE verifier: `(url, state,
-    /// code_verifier)`. `extra` are the flow's own parameters (`prompt`, `max_age`).
-    pub fn authorization_url(&self, client: &ClientSecrets, redirect_uri: &str, extra: &[(&str, &str)]) -> Result<(String, String, String), GoogleError> {
+    /// code_verifier)`. `scopes` is what is asked for; `extra` are the flow's own parameters
+    /// (`prompt`, `max_age`).
+    pub fn authorization_url(
+        &self,
+        client: &ClientSecrets,
+        redirect_uri: &str,
+        scopes: &[&str],
+        extra: &[(&str, &str)],
+    ) -> Result<(String, String, String), GoogleError> {
         let verifier = random_token(64);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let state = random_token(24);
@@ -267,7 +287,7 @@ impl GoogleOAuth {
                 .append_pair("response_type", "code")
                 .append_pair("client_id", &client.client_id)
                 .append_pair("redirect_uri", redirect_uri)
-                .append_pair("scope", &SIGN_IN_SCOPES.join(" "))
+                .append_pair("scope", &scopes.join(" "))
                 .append_pair("state", &state)
                 .append_pair("code_challenge", &challenge)
                 .append_pair("code_challenge_method", "S256")
@@ -279,9 +299,9 @@ impl GoogleOAuth {
         Ok((url.to_string(), state, verifier))
     }
 
-    // ai: claude-sonnet-5-5 | 2026-12-18
-    /// Trades the authorization code for tokens and returns the verified identity.
-    pub async fn identity_from_code(&self, client: &ClientSecrets, redirect_uri: &str, code: &str, verifier: &str) -> Result<GoogleIdentity, GoogleError> {
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    /// Trades the authorization code (and PKCE verifier) for tokens.
+    pub async fn exchange_code(&self, client: &ClientSecrets, redirect_uri: &str, code: &str, verifier: &str) -> Result<TokenGrant, GoogleError> {
         let response = self
             .http
             .post(&client.token_uri)
@@ -302,11 +322,14 @@ impl GoogleOAuth {
             let body = response.text().await.unwrap_or_default();
             return Err(GoogleError::Exchange(format!("Google's token endpoint answered {status}: {body}")));
         }
-        let reply: TokenReply = response
-            .json()
-            .await
-            .map_err(|error| GoogleError::Exchange(format!("unreadable token response: {error}")))?;
-        let raw = reply
+        response.json().await.map_err(|error| GoogleError::Exchange(format!("unreadable token response: {error}")))
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-18
+    /// Trades the authorization code for tokens and returns the verified identity.
+    pub async fn identity_from_code(&self, client: &ClientSecrets, redirect_uri: &str, code: &str, verifier: &str) -> Result<GoogleIdentity, GoogleError> {
+        let grant = self.exchange_code(client, redirect_uri, code, verifier).await?;
+        let raw = grant
             .id_token
             .ok_or_else(|| GoogleError::InvalidToken("Google returned no ID token; was the openid scope requested?".to_owned()))?;
         self.verify_id_token(&raw, &client.client_id).await
@@ -410,7 +433,7 @@ mod tests {
         let google = GoogleOAuth::new().unwrap();
 
         let (url, state, verifier) = google
-            .authorization_url(&client, "http://localhost:8001/auth/callback", &[("prompt", "login"), ("max_age", "0")])
+            .authorization_url(&client, "http://localhost:8001/auth/callback", &SIGN_IN_SCOPES, &[("prompt", "login"), ("max_age", "0")])
             .unwrap();
 
         let parsed = Url::parse(&url).unwrap();
@@ -527,7 +550,14 @@ pub mod fake {
                     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
                     inner.forms.lock().unwrap().push(form);
                     let claims = inner.claims.lock().unwrap().clone();
-                    Json(json!({"id_token": id_token(claims), "access_token": "unused", "token_type": "Bearer"}))
+                    Json(json!({
+                        "id_token": id_token(claims),
+                        "access_token": "fake-access-token",
+                        "refresh_token": "fake-refresh-token",
+                        "expires_in": 3599,
+                        "scope": "https://www.googleapis.com/auth/gmail.readonly",
+                        "token_type": "Bearer"
+                    }))
                 }),
             )
             .route(

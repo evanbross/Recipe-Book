@@ -539,3 +539,38 @@ pub async fn send_form(app: &Router, path: &str, session_token: Option<&str>, pa
     let bytes = response.into_body().collect().await.expect("read body").to_bytes();
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// Runs `script` in the Python backend's own environment (`uv run --frozen python`), with the
+/// app's settings stubbed so its modules import without a database, and returns the JSON the
+/// script's last line prints. `input` reaches it as `json.load(sys.stdin)`. `None` when `uv`
+/// isn't installed (the caller skips); a script that fails is a test failure, not a skip.
+pub fn ask_python(script: &str, input: &Value) -> Option<Value> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let backend = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
+    // `-I` ignores the working directory, so the backend's `app` package is put on the path.
+    let program = format!("import sys, json; sys.path.insert(0, '.')\n{script}");
+    let mut child = Command::new("uv")
+        .args(["run", "--frozen", "python", "-I", "-c", &program])
+        .current_dir(backend)
+        .env("DATABASE_URL", "postgresql://u:p@localhost:1/x")
+        .env("MINIO_ENDPOINT", "http://localhost:1")
+        .env("MINIO_ACCESS_KEY", "a")
+        .env("MINIO_SECRET_KEY", "b")
+        .env("MINIO_BUCKET_NAME", "c")
+        .env("ANTHROPIC_API_KEY", "k")
+        .env("SECRET_KEY", "s")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    child.stdin.take().expect("piped stdin").write_all(input.to_string().as_bytes()).expect("send the input");
+    let output = child.wait_with_output().expect("wait for python");
+    assert!(output.status.success(), "python failed: {}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let last = stdout.lines().last().unwrap_or_default();
+    Some(serde_json::from_str(last).unwrap_or_else(|error| panic!("python printed no JSON ({error}): {stdout}")))
+}

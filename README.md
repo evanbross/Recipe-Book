@@ -411,7 +411,7 @@ recipe-box/
 │   │   └── utils/
 │   └── package.json
 ├── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
-└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (everything but the email scan ported)
+└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (every route ported)
 ```
 
 ## Rust backend
@@ -438,8 +438,11 @@ argon2id hashes are the ones argon2-cffi wrote, in both directions), and passkey
 in the tests). Account email goes through `mail.rs` (the SMTP relay settings an admin saves in Settings, encrypted
 with the same Fernet key derivation as Python, in `system_settings.rs`), and the admin routes (`/admin/smtp`,
 `/admin/purge-recipes`) are in `admin.rs`.
-**Not ported yet:** the email scan (`/email/*`: connecting Gmail, scanning, candidates). Everything else works under
-`RECIPE_BACKEND=rust`; the Settings page's email-scan section does not, so keep `RECIPE_BACKEND=python` if you use it.
+The email scan (`/email/*`) is in `email_scan.rs`: connecting Gmail (`gmail.rs`, which reads and refreshes the same
+`backend/credentials/gmail_token.json` the Python API writes), the one-at-a-time background scan, candidates and the
+settings. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
+`image_candidates.rs`. Every route is ported, so everything works under `RECIPE_BACKEND=rust`. `main.py` passes it
+`GOOGLE_TOKEN_FILE` and the `EMAIL_SCAN_*` defaults.
 `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
 it too): it runs `cargo build`, starts the API on the free port it picked, and registers

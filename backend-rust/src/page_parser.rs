@@ -245,7 +245,7 @@ pub fn parse_page_html(html: &str, final_url: &str) -> ParsedPage {
 
 /// Python's `str.title()` on text made of ASCII-ish words: the first letter of each run of
 /// letters upper, the rest lower.
-fn title_case(text: &str) -> String {
+pub fn title_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_word = false;
     for character in text.chars() {

@@ -107,15 +107,24 @@ impl ClaudeClient {
     }
 
     /// Sends one user message (a string, or a list of content blocks such as images) and
-    /// returns the reply's text. Thinking blocks are skipped; text blocks are joined. (The
-    /// Python version also takes an `effort`; add it with the first caller that needs one.)
+    /// returns the reply's text. Thinking blocks are skipped; text blocks are joined.
     pub async fn request_text(&self, content: Value) -> Result<String, ClaudeError> {
-        let body = json!({
+        self.request_text_with_effort(content, None).await
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    /// `request_text` with an `effort` ("low" ... "max") that trades thinking depth for speed
+    /// and cost; `None` keeps the model's default. Bulk callers such as the email scan pass "low".
+    pub async fn request_text_with_effort(&self, content: Value, effort: Option<&str>) -> Result<String, ClaudeError> {
+        let mut body = json!({
             "model": self.model,
             "max_tokens": MAX_TOKENS,
             "fallbacks": "default",
             "messages": [{"role": "user", "content": content}],
         });
+        if let Some(effort) = effort {
+            body["output_config"] = json!({"effort": effort});
+        }
         let reply = self.send_with_retries(&body).await?;
 
         if reply.stop_reason.as_deref() == Some("refusal") {
@@ -235,6 +244,20 @@ mod tests {
                 "messages": [{"role": "user", "content": "Say hi"}]
             })
         );
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    async fn an_effort_is_sent_as_output_config_and_left_out_when_none_is_given() {
+        let (url, seen) = fake_api(vec![ok("a"), ok("b")]).await;
+        let claude = client(&url);
+
+        claude.request_text_with_effort(json!("hi"), Some("low")).await.unwrap();
+        claude.request_text(json!("hi")).await.unwrap();
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].1["output_config"], json!({"effort": "low"}));
+        assert!(seen[1].1.get("output_config").is_none());
     }
 
     #[tokio::test]

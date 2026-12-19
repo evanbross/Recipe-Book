@@ -446,6 +446,22 @@ impl<'a> RecipeRepository<'a> {
         Ok(result.rows_affected() > 0)
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    /// Marks the recipe as waiting for the user to pick one of its image candidates, inside the
+    /// caller's transaction (the email scan sets it in the same commit as the candidates).
+    pub async fn mark_image_pending(
+        transaction: &mut sqlx::Transaction<'_, Postgres>,
+        tenant: TenantId,
+        recipe_id: i32,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE recipes SET image_pending = true WHERE id = $1 AND tenant_id = $2")
+            .bind(recipe_id)
+            .bind(tenant.0)
+            .execute(&mut **transaction)
+            .await?;
+        Ok(())
+    }
+
     /// Deletes the recipe row; its tag links and image candidates go with it. False if the
     /// household has no such recipe.
     pub async fn delete(&self, tenant: TenantId, recipe_id: i32) -> Result<bool, sqlx::Error> {
@@ -478,7 +494,7 @@ async fn link_tags(
 
 /// Python's `urlparse(url).netloc.lower()` for the image's host, without any credentials the
 /// URL carried. Empty when the URL has no host.
-fn url_domain(picked_url: &str) -> String {
+pub(crate) fn url_domain(picked_url: &str) -> String {
     let Ok(parsed) = reqwest::Url::parse(picked_url) else {
         return String::new();
     };

@@ -7,6 +7,7 @@ use sqlx::PgPool;
 
 use crate::claude::ClaudeClient;
 use crate::config::RuntimeConfig;
+use crate::email_scan::{self, EmailScanState};
 use crate::google_oauth::{GoogleOAuth, PendingStore};
 use crate::passkey_routes::PasskeyFlow;
 use crate::storage::Storage;
@@ -38,6 +39,8 @@ pub struct AppState {
     pub api_port: u16,
     /// Passkey ceremonies in progress, by flow id.
     pub passkey_flows: Arc<PendingStore<PasskeyFlow>>,
+    /// The email scan's progress (one scan at a time) and the Gmail consent flows in progress.
+    pub email_scan: Arc<EmailScanState>,
 }
 
 #[cfg(test)]
@@ -49,6 +52,7 @@ impl AppState {
             api_public_prefix: "/api".to_owned(),
             auth: crate::config::test_auth(),
             mail: crate::config::test_mail(),
+            email_scan: crate::config::test_email_scan(),
         };
         Self {
             pool,
@@ -59,6 +63,7 @@ impl AppState {
             google: GoogleOAuth::new().expect("build the Google client"),
             api_port: 8001,
             passkey_flows: Arc::new(PendingStore::new(crate::passkey_routes::FLOW_TTL)),
+            email_scan: Arc::new(EmailScanState::new()),
         }
     }
 }
@@ -111,6 +116,7 @@ pub fn router(state: AppState) -> Router {
         .merge(password_routes::routes())
         .merge(passkey_routes::routes())
         .merge(admin::routes())
+        .merge(email_scan::routes())
         .layer(middleware::from_fn_with_state(state.clone(), refuse_foreign_writes))
         .with_state(state)
 }

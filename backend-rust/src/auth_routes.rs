@@ -22,7 +22,7 @@ use crate::auth::{
 };
 use crate::error::ApiError;
 use crate::extract::{ValidPath, ValidQuery};
-use crate::google_oauth::{ClientSecrets, FlowState, GoogleIdentity, Purpose, Ticket};
+use crate::google_oauth::{ClientSecrets, FlowState, GoogleIdentity, Purpose, SIGN_IN_SCOPES, Ticket};
 use crate::sign_in::{self, LinkError, SignInError, SignInMethodsOut};
 
 /// Re-auth only counts if the user typed their Google password this recently.
@@ -66,7 +66,7 @@ fn start_google(
             return on_error;
         }
     };
-    match state.google.authorization_url(&client, &callback_uri(state), extra) {
+    match state.google.authorization_url(&client, &callback_uri(state), &SIGN_IN_SCOPES, extra) {
         Ok((url, oauth_state, code_verifier)) => {
             state.google.flows.add(
                 oauth_state,
