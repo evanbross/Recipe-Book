@@ -1,0 +1,30 @@
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 2px solid var(--color-accent-light);
+  margin-bottom: 0.75rem;
+}
+
+.heading {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  padding-bottom: 0.4rem;
+}
+
+.notes {
+  white-space: pre-wrap;
+  background: var(--color-surface-alt);
+  border-left: 3px solid var(--color-accent-light);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin: 0;
+}
+
+.form { display: flex; flex-direction: column; gap: 0.6rem; }
+
+.textarea { width: 100%; resize: vertical; font-family: inherit; }
+
+.buttons { display: flex; gap: 0.5rem; }
+
+.addBtn { align-self: flex-start; }

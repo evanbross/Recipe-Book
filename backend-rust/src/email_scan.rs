@@ -639,6 +639,7 @@ pub async fn import_candidate(
         source_url: None,
         source_type: "email".to_owned(),
         source_originator: sources::originator_from_sender(&sender),
+        notes: None,
         image_key: None,
         thumbnail_key: None,
         image_url: None,

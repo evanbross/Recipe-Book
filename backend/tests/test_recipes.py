@@ -138,3 +138,20 @@ def test_delete_recipe_not_found(client):
     response = client.delete("/recipes/99999")
 
     assert response.status_code == 404
+
+
+# ai: claude-sonnet-5-5 | 2026-12-19
+def test_notes_can_be_written_read_and_cleared_but_stay_out_of_the_list(client, make_recipe):
+    recipe = make_recipe(title="Stew")
+
+    assert client.get(f"/recipes/{recipe.id}").json()["notes"] is None
+    written = client.patch(f"/recipes/{recipe.id}", json={"notes": "Grandma's recipe.\nUse less vinegar."})
+    assert written.status_code == 200
+    assert written.json()["notes"] == "Grandma's recipe.\nUse less vinegar."
+    assert client.get(f"/recipes/{recipe.id}").json()["notes"] == "Grandma's recipe.\nUse less vinegar."
+    assert "notes" not in client.get("/recipes").json()[0]
+
+    kept = client.patch(f"/recipes/{recipe.id}", json={"servings": "4"})
+    assert kept.json()["notes"] == "Grandma's recipe.\nUse less vinegar."
+    cleared = client.patch(f"/recipes/{recipe.id}", json={"notes": None})
+    assert cleared.json()["notes"] is None

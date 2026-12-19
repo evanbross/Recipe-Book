@@ -82,6 +82,7 @@ class RecipeBase(BaseModel):
     source_url: Optional[str] = None
     source_type: str = "manual"
     source_originator: Optional[str] = None  # ai: claude-sonnet-5-5 | 2026-12-19
+    notes: Optional[str] = None  # ai: claude-sonnet-5-5 | 2026-12-19
 
 class RecipeCreate(RecipeBase):
     tag_ids: list[int] = []
@@ -94,6 +95,7 @@ class RecipeUpdate(BaseModel):
     servings: Optional[str] = None
     prep_time: Optional[str] = None
     cook_time: Optional[str] = None
+    notes: Optional[str] = None  # ai: claude-sonnet-5-5 | 2026-12-19
     tag_ids: Optional[list[int]] = None
 
 class RecipeOut(_ServesStoredImages, RecipeBase):  # ai: claude-opus-5-5 | 2026-11-16

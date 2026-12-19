@@ -30,6 +30,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { ArrowLeft, Clock, Users, Globe, Trash2, Tag } from 'lucide-react'
 import { getRecipe, deleteRecipe, updateRecipe } from '../api/client'
+import RecipeNotes from '../components/RecipeNotes'  // ai: claude-sonnet-5-5 | 2026-12-19
 import TagCategorizeDialog from '../components/TagCategorizeDialog'
 import styles from './RecipeDetail.module.css'
 
@@ -134,6 +135,8 @@ export default function RecipeDetail() {
                 </ol>
               </section>
             )}
+
+            <RecipeNotes recipe={recipe} />
           </div>
         </div>
 

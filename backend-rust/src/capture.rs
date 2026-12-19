@@ -196,6 +196,7 @@ pub(crate) fn new_recipe(extracted: CaptureResult, source_url: Option<String>, s
         source_url,
         source_type: source_type.to_owned(),
         source_originator,
+        notes: None,
         image_key: None,
         thumbnail_key: None,
         image_url: None,

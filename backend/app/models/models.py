@@ -94,6 +94,8 @@ class Recipe(TenantScoped, Base):
     source_type: Mapped[str] = mapped_column(Text, default="manual")  # web | image | manual | email
     # ai: claude-sonnet-5-5 | 2026-12-19
     source_originator: Mapped[str | None] = mapped_column(Text)  # who it came from: a site or sender name
+    # ai: claude-sonnet-5-5 | 2026-12-19
+    notes: Mapped[str | None] = mapped_column(Text)  # the household's own notes ("Grandma's", "use less vinegar")
 
     # MinIO references
     image_key: Mapped[str | None] = mapped_column(Text)

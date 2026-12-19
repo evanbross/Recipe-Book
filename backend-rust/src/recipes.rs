@@ -34,6 +34,7 @@ pub struct RecipeRow {
     source_url: Option<String>,
     source_type: String,
     source_originator: Option<String>,
+    notes: Option<String>,
     image_key: Option<String>,
     image_url: Option<String>,
     thumbnail_key: Option<String>,
@@ -44,7 +45,7 @@ pub struct RecipeRow {
 }
 
 pub const RECIPE_COLUMNS: &str = "id, title, description, ingredients, instructions, servings, prep_time, \
-    cook_time, source_url, source_type, source_originator, image_key, image_url, thumbnail_key, thumbnail_url, \
+    cook_time, source_url, source_type, source_originator, notes, image_key, image_url, thumbnail_key, thumbnail_url, \
     image_pending, created_at, updated_at";
 
 /// `_ServesStoredImages`: a stored image (key present) is always served through the API; the
@@ -72,6 +73,7 @@ pub struct RecipeOut {
     source_url: Option<String>,
     source_type: String,
     source_originator: Option<String>,
+    notes: Option<String>,
     id: i32,
     image_pending: bool,
     tags: Vec<TagOut>,
@@ -114,6 +116,7 @@ impl RecipeRow {
             source_url: self.source_url,
             source_type: self.source_type,
             source_originator: self.source_originator,
+            notes: self.notes,
             id: self.id,
             image_pending: self.image_pending,
             tags,
@@ -171,6 +174,8 @@ pub struct NewRecipe {
     pub source_type: String,
     /// Who it came from (a site or a sender), as the dashboard card names it.
     pub source_originator: Option<String>,
+    /// The household's own notes on the recipe.
+    pub notes: Option<String>,
     /// A stored image (original and thumbnail keys), or an external `image_url` to link when
     /// nothing was stored. The API's create route sets none of them.
     pub image_key: Option<String>,
@@ -188,6 +193,7 @@ pub struct RecipeChanges {
     pub servings: Option<Option<String>>,
     pub prep_time: Option<Option<String>>,
     pub cook_time: Option<Option<String>>,
+    pub notes: Option<Option<String>>,
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -235,9 +241,9 @@ impl<'a> RecipeRepository<'a> {
         // `created_at`, `updated_at` and `image_pending` have Python-side defaults only.
         let (recipe_id,): (i32,) = sqlx::query_as(
             "INSERT INTO recipes (tenant_id, title, description, ingredients, instructions, servings, \
-             prep_time, cook_time, source_url, source_type, source_originator, image_key, thumbnail_key, image_url, \
+             prep_time, cook_time, source_url, source_type, source_originator, notes, image_key, thumbnail_key, image_url, \
              image_pending, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, false, \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, false, \
              now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC') RETURNING id",
         )
         .bind(tenant.0)
@@ -251,6 +257,7 @@ impl<'a> RecipeRepository<'a> {
         .bind(&new.source_url)
         .bind(&new.source_type)
         .bind(&new.source_originator)
+        .bind(&new.notes)
         .bind(&new.image_key)
         .bind(&new.thumbnail_key)
         .bind(&new.image_url)
@@ -279,7 +286,7 @@ impl<'a> RecipeRepository<'a> {
         if !exists {
             return Ok(false);
         }
-        let columns: [(&str, Option<Option<&str>>); 7] = [
+        let columns: [(&str, Option<Option<&str>>); 8] = [
             ("title", changes.title.as_deref().map(Some)),
             ("description", changes.description.as_ref().map(|v| v.as_deref())),
             ("ingredients", changes.ingredients.as_ref().map(|v| v.as_deref())),
@@ -287,6 +294,7 @@ impl<'a> RecipeRepository<'a> {
             ("servings", changes.servings.as_ref().map(|v| v.as_deref())),
             ("prep_time", changes.prep_time.as_ref().map(|v| v.as_deref())),
             ("cook_time", changes.cook_time.as_ref().map(|v| v.as_deref())),
+            ("notes", changes.notes.as_ref().map(|v| v.as_deref())),
         ];
         let sent: Vec<(&str, Option<&str>)> =
             columns.into_iter().filter_map(|(name, value)| value.map(|value| (name, value))).collect();
@@ -573,6 +581,7 @@ pub struct RecipeCreate {
     #[serde(default = "default_source_type")]
     source_type: String,
     source_originator: Option<String>,
+    notes: Option<String>,
     #[serde(default)]
     tag_ids: Vec<i32>,
 }
@@ -598,6 +607,7 @@ pub async fn create_recipe(
         source_url: payload.source_url,
         source_type: payload.source_type,
         source_originator: payload.source_originator,
+        notes: payload.notes,
         image_key: None,
         thumbnail_key: None,
         image_url: None,
@@ -623,6 +633,8 @@ pub struct RecipeUpdate {
     prep_time: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     cook_time: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    notes: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     tag_ids: Option<Option<Vec<i32>>>,
 }
@@ -654,6 +666,7 @@ pub async fn update_recipe(
         servings: payload.servings,
         prep_time: payload.prep_time,
         cook_time: payload.cook_time,
+        notes: payload.notes,
     };
     if !RecipeRepository::new(&state.pool).update(auth.tenant_id, recipe_id, &changes, tag_ids.as_deref()).await? {
         return Err(recipe_not_found());
@@ -827,6 +840,43 @@ mod tests {
         }
         let (status, missing) = send(&app, Method::PATCH, "/recipes/999999", token, None, Some(json!({}))).await;
         assert_eq!((status, missing), (StatusCode::NOT_FOUND, json!({"detail": "Recipe not found"})));
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn a_household_keeps_its_own_notes_on_a_recipe_and_they_do_not_reach_the_list_or_another_household() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let app = database.app();
+        let token = Some(me.token.as_str());
+
+        let (status, created) =
+            send(&app, Method::POST, "/recipes", token, None, Some(json!({"title": "Stew", "notes": "Grandma's recipe"}))).await;
+        assert_eq!((status, &created["notes"]), (StatusCode::CREATED, &json!("Grandma's recipe")));
+        let id = created["id"].as_i64().unwrap();
+        let path = format!("/recipes/{id}");
+        let (_, fresh) = send(&app, Method::POST, "/recipes", token, None, Some(json!({"title": "Plain"}))).await;
+        assert_eq!(fresh["notes"], json!(null), "no notes until one is written");
+
+        let (status, edited) = send(&app, Method::PATCH, &path, token, None, Some(json!({"notes": "Use less vinegar.\nAdd a pinch of MSG."}))).await;
+        assert_eq!((status, &edited["notes"]), (StatusCode::OK, &json!("Use less vinegar.\nAdd a pinch of MSG.")), "lines are kept");
+        let (_, untouched) = send(&app, Method::PATCH, &path, token, None, Some(json!({"servings": "4"}))).await;
+        assert_eq!(untouched["notes"], edited["notes"], "a patch that leaves notes out leaves them alone");
+        let (_, read) = get(&app, &path, token).await;
+        assert_eq!(read["notes"], edited["notes"], "and they are read back");
+
+        let (_, list) = get(&app, "/recipes", token).await;
+        let listed = list.as_array().unwrap().iter().find(|recipe| recipe["id"] == id).unwrap();
+        assert!(listed.get("notes").is_none(), "the dashboard list does not carry them");
+        let (status, _) = send(&app, Method::PATCH, &path, Some(other.token.as_str()), None, Some(json!({"notes": "Not yours"}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "another household cannot write them");
+
+        let (_, cleared) = send(&app, Method::PATCH, &path, token, None, Some(json!({"notes": null}))).await;
+        assert_eq!(cleared["notes"], json!(null), "null clears them");
+        let (status, _) = send(&app, Method::PATCH, &path, token, None, Some(json!({"notes": 5}))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a number is not a note");
     }
 
     #[tokio::test]
