@@ -28,6 +28,8 @@ from types import ModuleType
 import pytest
 from zt_common import caddy_registry
 
+from app.config import GOOGLE_CREDENTIALS_FILE
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _API = ["/api", "/api/*"]
 
@@ -160,6 +162,17 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
     monkeypatch.setenv("MINIO_BUCKET_NAME", "bucket")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("CLAUDE_MODEL", "claude-test-model")
+    monkeypatch.setenv("SECRET_KEY", "a-test-secret-key")
+    monkeypatch.setenv("SESSION_LIFETIME_DAYS", "14")
+    monkeypatch.setenv("REAUTH_WINDOW_MINUTES", "7")
+    monkeypatch.setenv("AUTH_ALLOWED_EMAILS", "Cook@Example.com, other@example.com")
+    monkeypatch.setenv("AUTH_ADMIN_EMAILS", "admin@example.com")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example")
+    monkeypatch.setenv("SMTP_PORT", "2525")
+    monkeypatch.setenv("SMTP_USER", "mailer")
+    monkeypatch.setenv("SMTP_PASSWORD", "mail-secret")
+    monkeypatch.setenv("SMTP_USE_TLS", "true")
+    monkeypatch.setenv("SMTP_FROM_ADDRESS", "from@example.com")
 
     settings = dev_main._rust_settings()
 
@@ -174,4 +187,19 @@ def test_rust_settings_come_from_the_backend_settings_the_python_api_uses(
         "MINIO_BUCKET_NAME": "bucket",
         "ANTHROPIC_API_KEY": "sk-ant-test",
         "CLAUDE_MODEL": "claude-test-model",
+        # Sign-in and mail (backend-rust/src/config.rs reads each of these). The lists go through
+        # as typed: the Rust side trims and lower-cases them like Settings.allowed_emails does.
+        "SECRET_KEY": "a-test-secret-key",
+        "SESSION_LIFETIME_DAYS": "14",
+        "REAUTH_WINDOW_MINUTES": "7",
+        "AUTH_ALLOWED_EMAILS": "Cook@Example.com, other@example.com",
+        "AUTH_ADMIN_EMAILS": "admin@example.com",
+        "DEFAULT_TENANT_SLUG": "default",
+        "GOOGLE_CREDENTIALS_FILE": str(GOOGLE_CREDENTIALS_FILE),
+        "SMTP_HOST": "smtp.example",
+        "SMTP_PORT": "2525",
+        "SMTP_USER": "mailer",
+        "SMTP_PASSWORD": "mail-secret",
+        "SMTP_USE_TLS": "True",
+        "SMTP_FROM_ADDRESS": "from@example.com",
     }

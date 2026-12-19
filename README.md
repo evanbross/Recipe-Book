@@ -411,7 +411,7 @@ recipe-box/
 │   │   └── utils/
 │   └── package.json
 ├── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
-└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (database-only endpoints ported)
+└── backend-rust/            # Rust (Axum) API: finds a free port, registers with Caddy (everything but the email scan ported)
 ```
 
 ## Rust backend
@@ -431,9 +431,16 @@ Recipe capture is ported too: `/capture/url` (fetches the page), `/capture/html`
 route), `/capture/scan` (links on a page) and `/capture/image` (a photo, read by Claude vision). Pages are parsed
 with `scraper` (`page_parser.rs`), a complete JSON-LD recipe is used as is and anything else goes to Claude
 (`extraction.rs`), and the site's "Source" tag is created on demand (`sources.rs`).
-**Not ported yet:** sign-in (password, passkeys, Google), the email scan and the admin/SMTP
-settings. So it can't run the app yet, and `RECIPE_BACKEND=rust` is for checking the ported
-endpoints, not for daily use (the UI breaks at the first unported call). `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
+Sign-in is ported too: Google (`auth_routes.rs`, `google_oauth.rs`; it verifies Google's ID token against
+Google's published keys), password sign-in with email verification and reset (`password_routes.rs`, `passwords.rs`;
+argon2id hashes are the ones argon2-cffi wrote, in both directions), and passkeys (`passkey_routes.rs`,
+`webauthn.rs`; ES256, EdDSA and RS256 against the COSE keys py_webauthn stored, checked against py_webauthn itself
+in the tests). Account email goes through `mail.rs` (the SMTP relay settings an admin saves in Settings, encrypted
+with the same Fernet key derivation as Python, in `system_settings.rs`), and the admin routes (`/admin/smtp`,
+`/admin/purge-recipes`) are in `admin.rs`.
+**Not ported yet:** the email scan (`/email/*`: connecting Gmail, scanning, candidates). Everything else works under
+`RECIPE_BACKEND=rust`; the Settings page's email-scan section does not, so keep `RECIPE_BACKEND=python` if you use it.
+`main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
 it too): it runs `cargo build`, starts the API on the free port it picked, and registers
 only the frontend route itself. You can also run it alone from the repository root with
@@ -454,13 +461,14 @@ Every ported endpoint except `/health` needs a signed-in session and answers wha
 does, status codes and `{"detail": ...}` bodies included (validation failures are 422 with
 the same `{"detail": [{loc, msg, type}]}` shape; not signed in is 401
 `{"detail":"Not signed in."}`; household owner-only changes are 403). Writes from an
-untrusted `Origin` are refused with 403, as in `main.py`. It reads the `recipe_session` cookie the Python
-backend sets at sign-in and looks it up in the same database, so sign-in itself is still
-Python-only for now (sign in under `RECIPE_BACKEND=python`; that cookie keeps working
-after switching until it expires). It connects to the database `main.py` resolves from
+untrusted `Origin` are refused with 403, as in `main.py`. It sets and reads the same `recipe_session` cookie in the same
+database, so sessions started under either backend keep working after switching. It connects to the database `main.py` resolves from
 `backend/.env`; run standalone, export `DATABASE_URL`, `APP_PUBLIC_URL`, `CORS_ORIGINS` and
 `API_PUBLIC_PREFIX`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`,
-`ANTHROPIC_API_KEY` and `CLAUDE_MODEL` yourself (`main.py` passes them all, resolved by the Python `Settings`). The database enforces no
+`ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `SECRET_KEY`, the `SMTP_*` settings and the sign-in settings (`SESSION_LIFETIME_DAYS`,
+`REAUTH_WINDOW_MINUTES`, `AUTH_ALLOWED_EMAILS`, `AUTH_ADMIN_EMAILS`, `DEFAULT_TENANT_SLUG`, `GOOGLE_CREDENTIALS_FILE`) yourself
+(`main.py` passes them all, resolved by the Python `Settings`; Google redirects to the port it actually bound, so it
+needs no setting). The database enforces no
 household scoping (the Python ORM adds it), so every Rust query on a household-owned
 table takes a `TenantId` and filters on it. It claims
 the same Caddy route id as the Python backend (`app-<name>-api`), so run one

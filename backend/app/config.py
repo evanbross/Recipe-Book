@@ -104,8 +104,8 @@ AUTH_ALLOWED_EMAILS=
 # /api/* and /* go to free ports chosen at each startup (FastAPI, Vite).
 CADDY_APP_NAME=recipe-box
 
-# Which API main.py starts: python (FastAPI, the default) or rust (backend-rust/, a health
-# check only so far; it registers its own /api route with Caddy). Also read from the
+# Which API main.py starts: python (FastAPI, the default) or rust (backend-rust/, which
+# has everything except the email scan so far; it registers its own /api route with Caddy). Also read from the
 # process environment, which wins. Never run both against the same hostname.
 #RECIPE_BACKEND=python
 """

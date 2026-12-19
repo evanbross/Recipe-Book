@@ -7,9 +7,15 @@ use sqlx::PgPool;
 
 use crate::claude::ClaudeClient;
 use crate::config::RuntimeConfig;
+use crate::google_oauth::{GoogleOAuth, PendingStore};
+use crate::passkey_routes::PasskeyFlow;
 use crate::storage::Storage;
 use crate::origin::refuse_foreign_writes;
 use crate::page_fetcher::PageFetcher;
+use crate::passkey_routes;
+use crate::password_routes;
+use crate::admin;
+use crate::auth_routes;
 use crate::capture;
 use crate::households;
 use crate::images;
@@ -27,6 +33,11 @@ pub struct AppState {
     pub storage: Storage,
     pub claude: ClaudeClient,
     pub fetcher: PageFetcher,
+    pub google: GoogleOAuth,
+    /// The port this process really bound: Google redirects to `http://localhost:<it>/auth/callback`.
+    pub api_port: u16,
+    /// Passkey ceremonies in progress, by flow id.
+    pub passkey_flows: Arc<PendingStore<PasskeyFlow>>,
 }
 
 #[cfg(test)]
@@ -36,8 +47,19 @@ impl AppState {
         let config = RuntimeConfig {
             trusted_origins: vec!["http://recipe-box.localhost".to_owned()],
             api_public_prefix: "/api".to_owned(),
+            auth: crate::config::test_auth(),
+            mail: crate::config::test_mail(),
         };
-        Self { pool, config: Arc::new(config), storage, claude, fetcher }
+        Self {
+            pool,
+            config: Arc::new(config),
+            storage,
+            claude,
+            fetcher,
+            google: GoogleOAuth::new().expect("build the Google client"),
+            api_port: 8001,
+            passkey_flows: Arc::new(PendingStore::new(crate::passkey_routes::FLOW_TTL)),
+        }
     }
 }
 
@@ -85,6 +107,10 @@ pub fn router(state: AppState) -> Router {
         .route("/household/invites/{invite_id}", delete(households::revoke_invite))
         .route("/household/members/{user_id}", delete(households::remove_member))
         .merge(capture::routes())
+        .merge(auth_routes::routes())
+        .merge(password_routes::routes())
+        .merge(passkey_routes::routes())
+        .merge(admin::routes())
         .layer(middleware::from_fn_with_state(state.clone(), refuse_foreign_writes))
         .with_state(state)
 }

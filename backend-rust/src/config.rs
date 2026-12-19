@@ -1,12 +1,17 @@
+use std::collections::HashSet;
 use std::env::{self, VarError};
 use std::error::Error;
 use std::fmt;
+use std::path::PathBuf;
+
+use crate::mail::SmtpSettings;
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 #[derive(Debug)]
 pub enum ConfigError {
     Missing(&'static str),
     NotUnicode(&'static str),
+    NotANumber(&'static str),
 }
 
 impl fmt::Display for ConfigError {
@@ -18,11 +23,69 @@ impl fmt::Display for ConfigError {
                  when running backend-rust directly, export it yourself"
             ),
             Self::NotUnicode(name) => write!(formatter, "{name} is not valid unicode"),
+            Self::NotANumber(name) => write!(formatter, "{name} is not a whole number"),
         }
     }
 }
 
 impl Error for ConfigError {}
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// Sign-in settings, as the Python `Settings` resolve them (main.py passes them down).
+#[derive(Clone, Debug)]
+pub struct AuthConfig {
+    /// Where the browser reaches the app, no trailing slash (`settings.public_url`).
+    pub public_url: String,
+    pub session_lifetime_days: i64,
+    /// Minutes after signing in (or re-confirming) during which sign-in methods can be changed.
+    pub reauth_window_minutes: i64,
+    /// Lower-cased emails that may sign in without an invite.
+    pub allowed_emails: HashSet<String>,
+    /// Lower-cased emails of server administrators.
+    pub admin_emails: HashSet<String>,
+    pub default_tenant_slug: String,
+    pub google_credentials_file: PathBuf,
+}
+
+impl AuthConfig {
+    /// The passkey relying-party id: the public URL's host. Derived, so passkeys and the
+    /// session cookie can never end up on different hosts. `None` if the URL has no host.
+    pub fn webauthn_rp_id(&self) -> Option<String> {
+        reqwest::Url::parse(&self.public_url).ok()?.host_str().map(str::to_owned)
+    }
+}
+
+/// `Settings.allowed_emails` / `.admin_emails`: comma-separated, trimmed, lower-cased, blanks dropped.
+fn email_set(list: &str) -> HashSet<String> {
+    list.split(',').map(|email| email.trim().to_lowercase()).filter(|email| !email.is_empty()).collect()
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-18
+/// Outbound mail and the key that protects settings stored in the database. Both are
+/// credentials, so `Debug` shows neither.
+#[derive(Clone)]
+pub struct MailConfig {
+    /// The relay from the environment, used until an admin saves one.
+    pub smtp_defaults: SmtpSettings,
+    secret_key: String,
+}
+
+impl MailConfig {
+    pub fn new(smtp_defaults: SmtpSettings, secret_key: String) -> Self {
+        Self { smtp_defaults, secret_key }
+    }
+
+    /// `SECRET_KEY`: the key database-stored secrets are encrypted under.
+    pub fn secret_key(&self) -> &str {
+        &self.secret_key
+    }
+}
+
+impl fmt::Debug for MailConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("MailConfig").field("smtp_defaults", &self.smtp_defaults).finish_non_exhaustive()
+    }
+}
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// What handlers read at request time (the database URL is kept out: it holds the password).
@@ -32,18 +95,20 @@ pub struct RuntimeConfig {
     pub trusted_origins: Vec<String>,
     /// Where the browser reaches this API through Caddy (`/api`); stored images live under it.
     pub api_public_prefix: String,
+    pub auth: AuthConfig,
+    pub mail: MailConfig,
 }
 
 impl RuntimeConfig {
     /// `public_url` and `cors_origins` as the Python `Settings` hold them. Trailing slashes
     /// are dropped and blanks ignored, like `_TRUSTED_ORIGINS` in backend/app/main.py.
-    fn new(public_url: &str, cors_origins: &str, api_public_prefix: String) -> Self {
+    fn new(public_url: &str, cors_origins: &str, api_public_prefix: String, auth: AuthConfig, mail: MailConfig) -> Self {
         let trusted_origins = std::iter::once(public_url)
             .chain(cors_origins.split(','))
             .map(|origin| origin.trim().trim_end_matches('/').to_owned())
             .filter(|origin| !origin.is_empty())
             .collect();
-        Self { trusted_origins, api_public_prefix }
+        Self { trusted_origins, api_public_prefix, auth, mail }
     }
 }
 
@@ -118,6 +183,10 @@ fn required(name: &'static str) -> Result<String, ConfigError> {
     }
 }
 
+fn number(name: &'static str) -> Result<i64, ConfigError> {
+    required(name)?.trim().parse().map_err(|_| ConfigError::NotANumber(name))
+}
+
 impl Settings {
     /// The values main.py resolves from the Python backend's `Settings` and passes down, so
     /// the rules for resolving them (`DATABASE_URL` or the `POSTGRES_*` parts, the public URL
@@ -144,8 +213,56 @@ impl Settings {
                 &required("APP_PUBLIC_URL")?,
                 &required("CORS_ORIGINS")?,
                 required("API_PUBLIC_PREFIX")?,
+                AuthConfig {
+                    public_url: required("APP_PUBLIC_URL")?.trim_end_matches('/').to_owned(),
+                    session_lifetime_days: number("SESSION_LIFETIME_DAYS")?,
+                    reauth_window_minutes: number("REAUTH_WINDOW_MINUTES")?,
+                    allowed_emails: email_set(&required("AUTH_ALLOWED_EMAILS")?),
+                    admin_emails: email_set(&required("AUTH_ADMIN_EMAILS")?),
+                    default_tenant_slug: required("DEFAULT_TENANT_SLUG")?,
+                    google_credentials_file: PathBuf::from(required("GOOGLE_CREDENTIALS_FILE")?),
+                },
+                MailConfig::new(
+                    SmtpSettings {
+                        host: required("SMTP_HOST")?,
+                        port: u16::try_from(number("SMTP_PORT")?).map_err(|_| ConfigError::NotANumber("SMTP_PORT"))?,
+                        user: required("SMTP_USER")?,
+                        password: required("SMTP_PASSWORD")?,
+                        use_tls: required("SMTP_USE_TLS")?.trim().eq_ignore_ascii_case("true"),
+                        from_address: required("SMTP_FROM_ADDRESS")?,
+                    },
+                    required("SECRET_KEY")?,
+                ),
             ),
         })
+    }
+}
+
+#[cfg(test)]
+pub fn test_mail() -> MailConfig {
+    MailConfig::new(
+        SmtpSettings {
+            host: "127.0.0.1".to_owned(),
+            port: 1,
+            user: String::new(),
+            password: String::new(),
+            use_tls: false,
+            from_address: "noreply@recipe-box.local".to_owned(),
+        },
+        "test-secret-key".to_owned(),
+    )
+}
+
+#[cfg(test)]
+pub fn test_auth() -> AuthConfig {
+    AuthConfig {
+        public_url: "http://recipe-box.localhost".to_owned(),
+        session_lifetime_days: 30,
+        reauth_window_minutes: 10,
+        allowed_emails: HashSet::new(),
+        admin_emails: HashSet::new(),
+        default_tenant_slug: "default".to_owned(),
+        google_credentials_file: PathBuf::from("google_credentials.json"),
     }
 }
 
@@ -154,11 +271,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn email_lists_are_trimmed_lower_cased_and_blanks_dropped() {
+        assert_eq!(email_set(""), HashSet::new());
+        assert_eq!(email_set(" A@x.com, ,b@Y.com,"), HashSet::from(["a@x.com".to_owned(), "b@y.com".to_owned()]));
+    }
+
+    #[test]
     fn trusts_the_public_url_and_each_cors_origin_without_trailing_slashes() {
         let config = RuntimeConfig::new(
             "http://recipe-box.localhost",
             " http://localhost:5173/ ,http://localhost:5174,, ",
             "/api".to_owned(),
+            test_auth(),
+            test_mail(),
         );
 
         assert_eq!(
@@ -187,7 +312,7 @@ mod redaction_tests {
                 model: "claude-sonnet-5-5".to_owned(),
                 base_url: "https://api.anthropic.com".to_owned(),
             },
-            runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned() },
+            runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned(), auth: test_auth(), mail: test_mail() },
         };
 
         let shown = format!("{settings:?}");

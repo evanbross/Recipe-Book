@@ -179,19 +179,23 @@ pub struct InviteCreate {
 }
 
 /// An email as `EmailAddress` normalizes and checks it: stripped, lower-cased, then at most
-/// 320 characters and matching the address pattern.
-fn normalized_email(raw: &str) -> Result<String, ApiError> {
+/// 320 characters and matching the address pattern. `field` names it in a 422.
+pub(crate) fn normalized_email_field(raw: &str, field: &str) -> Result<String, ApiError> {
     let email = raw.trim().to_lowercase();
     if email.chars().count() > EMAIL_MAX_CHARS {
-        return Err(ApiError::invalid_field("email", "String should have at most 320 characters"));
+        return Err(ApiError::invalid_field(field, "String should have at most 320 characters"));
     }
     if !EMAIL_REGEX.is_match(&email) {
         return Err(ApiError::Validation(vec![FieldIssue::body_field(
-            "email",
+            field,
             format!("String should match pattern '{EMAIL_PATTERN}'"),
         )]));
     }
     Ok(email)
+}
+
+pub(crate) fn normalized_email(raw: &str) -> Result<String, ApiError> {
+    normalized_email_field(raw, "email")
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17

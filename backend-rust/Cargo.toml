@@ -13,7 +13,7 @@ serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls", "chrono", "derive"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls", "chrono", "derive", "json"] }
 sha2 = "0.11.3"
 chrono = { version = "0.4.46", features = ["serde"] }
 unicode-normalization = "0.1.26"
@@ -25,7 +25,23 @@ url = "2.5.9"
 scraper = "0.29.0"
 encoding_rs = "0.8.44"
 base64 = "0.23.1"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto", "use_pem"] }
+rand = "0.10.5"
+argon2 = "0.6.0"
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
+ciborium = "0.2.2"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+ed25519-dalek = "3.0.0"
+rsa = "0.10.0"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+
+# argon2 is deliberately slow (64 MiB, 3 passes); unoptimised it makes every password test take
+# seconds. Optimising just this crate keeps the rest of the debug build fast to compile.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

@@ -1,5 +1,8 @@
+mod account_email;
+mod admin;
 mod app;
 mod auth;
+mod auth_routes;
 mod caddy;
 mod capture;
 mod claude;
@@ -8,21 +11,29 @@ mod config;
 mod error;
 mod extract;
 mod extraction;
+mod google_oauth;
 mod households;
 mod images;
 mod imaging;
 mod listener;
+mod mail;
 mod origin;
 mod page_fetcher;
 mod page_parser;
+mod passkey_routes;
+mod password_routes;
+mod passwords;
 mod recipes;
 mod search;
+mod sign_in;
 mod slug;
 mod sources;
 mod storage;
+mod system_settings;
 mod tagger;
 mod tags;
 mod watchlist;
+mod webauthn;
 mod wire;
 #[cfg(test)]
 mod test_support;
@@ -96,19 +107,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let storage = storage::Storage::new(&settings.storage);
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
+    let listener = listener::bind_first_free(preferred_port).await?;
+    let port = listener.local_addr()?.port();
+    if port != preferred_port {
+        tracing::info!("port {preferred_port} is unavailable; using {port}");
+    }
     let state = AppState {
         pool,
         config: std::sync::Arc::new(settings.runtime),
         storage,
         claude,
         fetcher: page_fetcher::PageFetcher::new(),
+        google: google_oauth::GoogleOAuth::new()?,
+        api_port: port,
+        passkey_flows: std::sync::Arc::new(google_oauth::PendingStore::new(passkey_routes::FLOW_TTL)),
     };
-
-    let listener = listener::bind_first_free(preferred_port).await?;
-    let port = listener.local_addr()?.port();
-    if port != preferred_port {
-        tracing::info!("port {preferred_port} is unavailable; using {port}");
-    }
 
     // Registered after binding, from the port that was really bound, so Caddy can
     // never be pointed at a port this process doesn't hold.

@@ -278,6 +278,12 @@ impl TestDatabase {
         recipe_id
     }
 
+    /// The state `app()` is built from, for tests that change part of it (the config, the
+    /// Google client) before building the router with `crate::app::router`.
+    pub fn state(&self) -> crate::app::AppState {
+        crate::app::AppState::for_tests(self.pool.clone(), unreachable_storage(), unreachable_claude(), PageFetcher::new())
+    }
+
     /// The router with image storage pointed at nothing: any call that reaches it fails
     /// fast (connection refused), which is what the "storage is down" tests want.
     pub fn app(&self) -> Router {

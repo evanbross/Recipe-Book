@@ -35,6 +35,8 @@ pub enum ApiError {
     /// `{"detail": "<message>"}` with this status.
     Detail(StatusCode, String),
     Validation(Vec<FieldIssue>),
+    /// 429 `too_many_attempts` with a `Retry-After` of this many seconds.
+    TooManyAttempts { retry_after_seconds: i64 },
     Database(sqlx::Error),
 }
 
@@ -84,6 +86,12 @@ impl IntoResponse for ApiError {
             Self::Validation(issues) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": issues}))).into_response()
             }
+            Self::TooManyAttempts { retry_after_seconds } => (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, retry_after_seconds.to_string())],
+                Json(json!({"detail": "too_many_attempts"})),
+            )
+                .into_response(),
             Self::Database(error) => {
                 // Logged here, never returned: a database error can name tables or hosts.
                 tracing::error!("database error: {error}");

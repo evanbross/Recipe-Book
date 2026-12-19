@@ -189,12 +189,16 @@ def caddy_deregister() -> None:
 
 # ai: claude-sonnet-5-5 | 2026-12-17
 _RUST_SETTINGS_SCRIPT = (
-    "import json; from app.config import settings; "
+    "import json; from app.config import settings, GOOGLE_CREDENTIALS_FILE; "
     "print(json.dumps({'DATABASE_URL': settings.database_url, 'APP_PUBLIC_URL': settings.public_url, "
     "'CORS_ORIGINS': settings.cors_origins, 'API_PUBLIC_PREFIX': settings.api_public_prefix, "
     "'MINIO_ENDPOINT': settings.minio_endpoint, 'MINIO_ACCESS_KEY': settings.minio_access_key, "
     "'MINIO_SECRET_KEY': settings.minio_secret_key, 'MINIO_BUCKET_NAME': settings.minio_bucket_name, "
-    "'ANTHROPIC_API_KEY': settings.anthropic_api_key, 'CLAUDE_MODEL': settings.claude_model}))"
+    "'ANTHROPIC_API_KEY': settings.anthropic_api_key, 'CLAUDE_MODEL': settings.claude_model, "
+    "'SESSION_LIFETIME_DAYS': settings.session_lifetime_days, 'REAUTH_WINDOW_MINUTES': settings.reauth_window_minutes, "
+    "'AUTH_ALLOWED_EMAILS': settings.auth_allowed_emails, 'AUTH_ADMIN_EMAILS': settings.auth_admin_emails, "
+    "'DEFAULT_TENANT_SLUG': settings.default_tenant_slug, 'GOOGLE_CREDENTIALS_FILE': str(GOOGLE_CREDENTIALS_FILE), 'SECRET_KEY': settings.secret_key, "
+    "'SMTP_HOST': settings.smtp_host, 'SMTP_PORT': settings.smtp_port, 'SMTP_USER': settings.smtp_user, 'SMTP_PASSWORD': settings.smtp_password, 'SMTP_USE_TLS': settings.smtp_use_tls, 'SMTP_FROM_ADDRESS': settings.smtp_from_address}))"
 )
 
 
