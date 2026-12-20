@@ -21,7 +21,7 @@ use axum::routing::{delete, get, post};
 use chrono::{NaiveDateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, TenantId};
@@ -89,6 +89,8 @@ pub struct ScanStatus {
     pub imported: usize,
     pub already_scanned: usize,
     pub no_recipe: usize,
+    /// Emails whose recipe is already in the book (same link or same ingredients).
+    pub duplicates: usize,
     pub errors: Vec<String>,
     pub current_folder: Option<String>,
     pub started_at: Option<String>,
@@ -102,7 +104,7 @@ pub struct ScanLogEntry {
     pub subject: String,
     /// The Gmail label, or "Inbox" ("Label + Inbox" if in both).
     pub folder: String,
-    /// `imported`, `candidate`, `no_recipe` or `error`.
+    /// `imported`, `candidate`, `no_recipe`, `duplicate` or `error`.
     pub result: String,
     pub title: Option<String>,
     pub reason: Option<String>,
@@ -119,6 +121,7 @@ struct ScanReport {
     already_scanned: usize,
     imported: usize,
     no_recipe: usize,
+    duplicates: usize,
     error_count: usize,
     entries: Vec<ScanLogEntry>,
 }
@@ -201,6 +204,7 @@ impl EmailScanState {
             already_scanned: status.already_scanned,
             imported: status.imported,
             no_recipe: status.no_recipe,
+            duplicates: status.duplicates,
             error_count: status.errors.len(),
             entries: inner.log.clone(),
         }
@@ -1006,6 +1010,45 @@ fn has_body(extracted: &CaptureResult) -> bool {
     extracted.ingredients.as_deref().is_some_and(|text| !text.is_empty()) || extracted.instructions.as_deref().is_some_and(|text| !text.is_empty())
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-20
+/// The ingredients list reduced to its letters and digits, lower-cased and single-spaced, so
+/// the same list typed with other punctuation, line breaks or capitals compares equal.
+/// Empty if there is nothing to compare. The database side
+/// (`btrim(regexp_replace(lower(ingredients), '[^a-z0-9]+', ' ', 'g'))`) must stay the same.
+fn ingredients_key(ingredients: Option<&str>) -> String {
+    let mut key = String::new();
+    for character in ingredients.unwrap_or_default().chars().flat_map(char::to_lowercase) {
+        if character.is_ascii_lowercase() || character.is_ascii_digit() {
+            key.push(character);
+        } else if !key.is_empty() && !key.ends_with(' ') {
+            key.push(' ');
+        }
+    }
+    key.truncate(key.trim_end().len());
+    key
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-20
+/// The title of a recipe in the book (or a candidate waiting in the review queue) with exactly
+/// these ingredients, if there is one. Title alone never counts: two sources can name
+/// different recipes alike.
+async fn known_recipe_with_ingredients(pool: &PgPool, tenant: TenantId, key: &str) -> Result<Option<String>, sqlx::Error> {
+    if key.is_empty() {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "SELECT title FROM recipes WHERE tenant_id = $1 AND btrim(regexp_replace(lower(ingredients), '[^a-z0-9]+', ' ', 'g')) = $2 \
+         UNION ALL \
+         SELECT title FROM email_recipe_candidates WHERE tenant_id = $1 AND status = 'pending' \
+           AND btrim(regexp_replace(lower(ingredients), '[^a-z0-9]+', ' ', 'g')) = $2 \
+         LIMIT 1",
+    )
+    .bind(tenant.0)
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+}
+
 fn disposition(auto_import: bool) -> &'static str {
     if auto_import { "imported" } else { "candidate" }
 }
@@ -1037,6 +1080,16 @@ async fn process_one_message(
         has_body(extracted)
     });
     if let Some(extracted) = extracted {
+        // The same recipe may already be in the book from another email or another site.
+        if let Some(existing) = known_recipe_with_ingredients(&state.pool, tenant, &ingredients_key(extracted.ingredients.as_deref())).await? {
+            entry.result = "duplicate".to_owned();
+            entry.title = Some(extracted.title.clone());
+            entry.reason = Some(format!("Already in your recipe book as \"{existing}\" (same ingredients)"));
+            let mut connection = state.pool.acquire().await?;
+            insert_scanned_email(&mut connection, tenant, message_id, &subject, &sender, "no_recipe").await?;
+            state.email_scan.update(|status| status.duplicates += 1);
+            return Ok(());
+        }
         entry.result = disposition(auto_import).to_owned();
         entry.title = Some(extracted.title.clone());
         // Pictures are looked up before the transaction: that needs the network.
@@ -1067,7 +1120,7 @@ async fn process_one_message(
     let urls = extract_recipe_links(&html_body);
     if !urls.is_empty() {
         tracing::info!("Email scan: no inline recipe for {subject:?}; following {} link(s)", urls.len());
-        let linked = read_linked_recipes(state, tenant, &urls, auto_import).await;
+        let (linked, duplicates) = read_linked_recipes(state, tenant, &urls, auto_import).await;
         let count = linked.len();
         let titles: Vec<String> = linked.iter().map(|recipe| recipe.extracted.title.clone()).collect();
         save_linked_recipes(state, tenant, message_id, &subject, &sender, linked, auto_import).await?;
@@ -1076,6 +1129,10 @@ async fn process_one_message(
             entry.result = disposition(auto_import).to_owned();
             entry.title = Some(format!("{plural}: {}", titles.join("; ")));
             state.email_scan.update(|status| status.imported += count);
+        } else if duplicates > 0 {
+            entry.result = "duplicate".to_owned();
+            entry.reason = Some(format!("Already in your recipe book ({duplicates} linked recipe{})", if duplicates > 1 { "s" } else { "" }));
+            state.email_scan.update(|status| status.duplicates += 1);
         } else {
             entry.result = "no_recipe".to_owned();
             entry.reason = Some(format!("Followed {} link(s) but found no recipe content", urls.len()));
@@ -1114,16 +1171,20 @@ async fn recipe_with_source_exists(state: &AppState, tenant: TenantId, url: &str
 
 // ai: claude-sonnet-5-5 | 2026-12-19
 /// Fetches each link and reads its recipe (JSON-LD when complete, else Claude). A link that
-/// can't be fetched or read is skipped, as is one whose recipe is already in the book. When
+/// can't be fetched or read is skipped, as is one whose recipe is already in the book: the same
+/// address, or the same ingredients. The second number counts those already-known ones. When
 /// auto-importing, each page's picture is downloaded and stored here, outside any transaction.
-async fn read_linked_recipes(state: &AppState, tenant: TenantId, urls: &[String], auto_import: bool) -> Vec<LinkedRecipe> {
+async fn read_linked_recipes(state: &AppState, tenant: TenantId, urls: &[String], auto_import: bool) -> (Vec<LinkedRecipe>, usize) {
     let mut found: Vec<LinkedRecipe> = Vec::new();
-    // Addresses taken by this email's own earlier links, which aren't saved yet.
+    let mut duplicates = 0;
+    // Addresses and ingredient lists taken by this email's own earlier links, not saved yet.
     let mut taken: HashSet<String> = HashSet::new();
+    let mut taken_ingredients: HashSet<String> = HashSet::new();
     for url in urls {
         // Cheap dedup first: tracking links that were already resolved and stored.
         if taken.contains(url) || recipe_with_source_exists(state, tenant, url).await {
             tracing::debug!("Email scan: {url} already in recipe book — skipping");
+            duplicates += 1;
             continue;
         }
         let fetched = match state.fetcher.fetch(url).await {
@@ -1144,6 +1205,7 @@ async fn read_linked_recipes(state: &AppState, tenant: TenantId, urls: &[String]
         let final_url = page.final_url.clone();
         if final_url != *url && (taken.contains(&final_url) || recipe_with_source_exists(state, tenant, &final_url).await) {
             tracing::debug!("Email scan: {url} (→ {final_url}) already in recipe book — skipping");
+            duplicates += 1;
             continue;
         }
 
@@ -1171,15 +1233,31 @@ async fn read_linked_recipes(state: &AppState, tenant: TenantId, urls: &[String]
             continue;
         }
 
+        // The same recipe under another address (or from another email) has the same ingredients.
+        let key = ingredients_key(extracted.ingredients.as_deref());
+        let known = match known_recipe_with_ingredients(&state.pool, tenant, &key).await {
+            Ok(known) => known.is_some(),
+            Err(error) => {
+                tracing::warn!("Email scan: could not compare {url} with the recipe book: {error}");
+                false
+            }
+        };
+        if known || (!key.is_empty() && taken_ingredients.contains(&key)) {
+            tracing::debug!("Email scan: {url} has the same ingredients as a recipe already known — skipping");
+            duplicates += 1;
+            continue;
+        }
+
         let stored = match (&page.og_image_url, auto_import) {
             (Some(image_url), true) => store_linked_image(state, tenant, image_url, &extracted.title, url).await,
             _ => None,
         };
         taken.insert(url.clone());
         taken.insert(final_url.clone());
+        taken_ingredients.insert(key);
         found.push(LinkedRecipe { extracted, final_url, og_image_url: page.og_image_url, stored });
     }
-    found
+    (found, duplicates)
 }
 
 /// Downloads a linked page's picture into storage; `None` (logged) if that can't be done.
@@ -1302,6 +1380,17 @@ mod tests {
     use crate::test_support::{
         Seen, SignedIn, TestDatabase, TestStorage, claude_at, encoded_image, fake_api, get, send, send_raw, serve, unreachable_storage,
     };
+
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    #[test]
+    fn the_ingredients_key_ignores_case_punctuation_and_spacing_and_is_empty_without_ingredients() {
+        use super::ingredients_key;
+        assert_eq!(ingredients_key(Some("Flour,\nEGGS.")), "flour eggs");
+        assert_eq!(ingredients_key(Some("  1 cup flour\r\n\r\n- 2 eggs  ")), "1 cup flour 2 eggs");
+        assert_eq!(ingredients_key(Some("flour eggs")), ingredients_key(Some("Flour\nEggs")));
+        assert_ne!(ingredients_key(Some("flour\nmilk")), ingredients_key(Some("flour\neggs")));
+        assert_eq!((ingredients_key(Some("")), ingredients_key(Some(" ,. ")), ingredients_key(None)), (String::new(), String::new(), String::new()));
+    }
 
     fn claude_says(text: &str) -> (u16, Value) {
         (200, json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}))
@@ -1986,6 +2075,69 @@ mod tests {
         assert_eq!(world.count("recipes").await, 0);
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_recipe_with_the_same_ingredients_as_one_already_known_is_not_added_again_but_a_shared_title_alone_is_not_enough() {
+        let world = world(
+            "sameingredients",
+            vec![
+                claude_says(&recipe_json("Pancakes")),
+                claude_says(&crate::email_parser::recipe_reply(json!({"title": "Crepes", "ingredients": "Flour,\nEGGS."})).to_string()),
+                claude_says(&crate::email_parser::recipe_reply(json!({"title": "Pancakes", "ingredients": "flour\nmilk"})).to_string()),
+            ],
+        )
+        .await;
+        world.mail("m1", "Weekend brunch", INLINE_RECIPE);
+        world.scan().await;
+        world.mail("m2", "Another site, same recipe", INLINE_RECIPE);
+        world.mail("m3", "Same name, different recipe", INLINE_RECIPE);
+
+        let status = world.scan().await;
+
+        assert_eq!((status["imported"].as_i64(), status["duplicates"].as_i64(), status["no_recipe"].as_i64()), (Some(1), Some(1), Some(0)), "{status}");
+        let recipes: Vec<(String, Option<String>)> = sqlx::query_as("SELECT title, ingredients FROM recipes ORDER BY id").fetch_all(&world.db.pool).await.unwrap();
+        assert_eq!(
+            recipes,
+            [("Pancakes".to_owned(), Some("flour\neggs".to_owned())), ("Pancakes".to_owned(), Some("flour\nmilk".to_owned()))],
+            "Crepes has Pancakes' ingredients, so it is not added; the second Pancakes has its own"
+        );
+        let (_, report) = world.call(Method::GET, "/email/scan/report").await;
+        let crepes = &report["entries"][0];
+        assert_eq!((&crepes["result"], &crepes["title"]), (&json!("duplicate"), &json!("Crepes")), "{report}");
+        assert_eq!(crepes["reason"], "Already in your recipe book as \"Pancakes\" (same ingredients)");
+        let dispositions: Vec<String> = sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
+        assert_eq!(dispositions, ["imported", "no_recipe", "imported"], "the duplicate is remembered, so it is not read again");
+        let again = world.scan().await;
+        assert_eq!(again["total"], 0);
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_recipe_waiting_in_the_review_queue_counts_as_known_but_a_discarded_one_does_not() {
+        let world = world(
+            "queueddup",
+            vec![claude_says(&recipe_json("Pancakes")), claude_says(&recipe_json("Pancakes again")), claude_says(&recipe_json("Pancakes once more"))],
+        )
+        .await;
+        world.patch_settings(json!({"auto_import": false})).await;
+        world.mail("m1", "First", INLINE_RECIPE);
+        world.scan().await;
+        world.mail("m2", "Second", INLINE_RECIPE);
+        let status = world.scan().await;
+        assert_eq!((status["imported"].as_i64(), status["duplicates"].as_i64()), (Some(0), Some(1)), "{status}");
+        assert_eq!(world.count("email_recipe_candidates").await, 1);
+
+        let (_, listed) = world.call(Method::GET, "/email/candidates").await;
+        let id = listed[0]["id"].as_i64().unwrap();
+        let (code, _) = world.call(Method::DELETE, &format!("/email/candidates/{id}")).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        world.mail("m3", "Third", INLINE_RECIPE);
+        let status = world.scan().await;
+        assert_eq!((status["imported"].as_i64(), status["duplicates"].as_i64()), (Some(1), Some(0)), "a recipe the user discarded can come back");
+    }
+
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
     async fn linked_pages_that_hold_no_recipe_are_scanned_as_no_recipe_and_duplicates_are_skipped() {
@@ -1997,11 +2149,13 @@ mod tests {
 
         let status = world.scan().await;
 
-        assert_eq!((status["imported"].as_i64(), status["no_recipe"].as_i64()), (Some(1), Some(2)));
+        assert_eq!((status["imported"].as_i64(), status["no_recipe"].as_i64(), status["duplicates"].as_i64()), (Some(1), Some(1), Some(1)));
         let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM recipes").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(titles, ["Linked Soup"], "one recipe despite three links to it");
         let (_, report) = world.call(Method::GET, "/email/scan/report").await;
         assert_eq!(report["entries"][1]["reason"], "Followed 2 link(s) but found no recipe content");
+        assert_eq!((&report["entries"][2]["result"], &report["entries"][2]["reason"]), (&json!("duplicate"), &json!("Already in your recipe book (1 linked recipe)")));
+        assert_eq!(report["duplicates"], 1);
         let dispositions: Vec<String> = sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(dispositions, ["imported", "no_recipe", "no_recipe"]);
     }

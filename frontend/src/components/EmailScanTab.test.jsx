@@ -146,6 +146,30 @@ describe('EmailScanTab', () => {
     expect(notes.length).toBeGreaterThan(0)
   })
 
+  // ai: claude-sonnet-5-5 | 2026-12-20
+  it('reports emails whose recipe is already in the book as their own outcome', async () => {
+    getEmailScanStatus.mockResolvedValue({ ...IDLE, total: 2, processed: 2, duplicates: 1 })
+    startEmailScan.mockResolvedValue({ status: 'started' })
+    getEmailScanReport.mockResolvedValue({
+      completed_at: '2026-12-19T12:00:00Z', total_processed: 2, imported: 1, no_recipe: 0, duplicates: 1, error_count: 0, already_scanned: 0,
+      entries: [
+        { result: 'imported', sender: 'A <a@x.com>', subject: 'Brunch', folder: 'Cooking', title: 'Pancakes', reason: null },
+        { result: 'duplicate', sender: 'B <b@y.com>', subject: 'Crepes', folder: 'Cooking', title: 'Crepes', reason: 'Already in your recipe book as "Pancakes" (same ingredients)' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<EmailScanTab />)
+
+    await user.click(await screen.findByRole('button', { name: /Scan Now/ }))
+    expect(await screen.findByText('Already have it')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /View Report/ }))
+
+    expect(await screen.findByText(/1 already have it/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Already Have It/ }))
+    expect(screen.getByText(/Already in your recipe book as "Pancakes"/)).toBeInTheDocument()
+    expect(screen.queryByText('Brunch')).not.toBeInTheDocument()
+  })
+
   it('ticks the elapsed time while a scan runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     getEmailScanStatus.mockResolvedValue(runningSince(5_000))

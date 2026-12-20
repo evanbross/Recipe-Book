@@ -399,7 +399,7 @@
 
 .scanStats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
   gap: 0.6rem;
   padding: 0.9rem 1.5rem;
 }
@@ -571,6 +571,7 @@
 .row_candidate { border-left: 3px solid #2563eb; }
 .row_error     { border-left: 3px solid #dc2626; }
 .row_no_recipe { border-left: 3px solid transparent; }
+.row_duplicate { border-left: 3px solid transparent; }
 
 .resultPill {
   display: inline-block;
@@ -583,6 +584,7 @@
 .pill_imported  { background: #dcfce7; color: #15803d; }
 .pill_candidate { background: #dbeafe; color: #1d4ed8; }
 .pill_no_recipe { background: #f1f5f9; color: #64748b; }
+.pill_duplicate { background: #e0f2fe; color: #0369a1; }
 .pill_error     { background: #fee2e2; color: #b91c1c; }
 
 .detailMuted { color: var(--text-muted, #94a3b8); }
