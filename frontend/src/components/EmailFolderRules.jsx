@@ -28,26 +28,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getEmailFolders } from '../api/client'
 import { MODE_LABELS, typedPattern, withRule, withoutRule } from '../utils/senderRules'
+import FolderTree from './FolderTree'
 import styles from './EmailFolderRules.module.css'
-
-// ai: claude-sonnet-5-5 | 2026-12-19
-// `Cooking/Italian/Pasta` lies under `Cooking/Italian` and `Cooking`, nearest first as a path.
-function pathNames(name) {
-  const parts = name.split('/')
-  return parts.map((_, index) => parts.slice(0, index + 1).join('/'))
-}
-
-// ai: claude-sonnet-5-5 | 2026-12-19
-// What a folder ends up as: ignoring wins over scanning, and both reach the sublabels. `via` is the
-// ancestor that decides it, or null when the folder was chosen itself.
-function effectiveState(name, labels, ignoredLabels) {
-  const path = pathNames(name)
-  const ignoredAt = path.find(candidate => ignoredLabels.includes(candidate))
-  if (ignoredAt) return { kind: 'ignore', via: ignoredAt === name ? null : ignoredAt }
-  const scannedAt = path.find(candidate => labels.includes(candidate))
-  if (scannedAt) return { kind: 'scan', via: scannedAt === name ? null : scannedAt }
-  return null
-}
 
 const without = (list, name) => list.filter(item => item !== name)
 const withName = (list, name) => (list.includes(name) ? list : [...list, name])
@@ -101,38 +83,7 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
 
         {folders && folders.length === 0 && <p className={styles.hint}>This Gmail account has no folders of its own yet.</p>}
         {folders && folders.length > 0 && (
-          <ul className={styles.folderList}>
-            {folders.map(folder => {
-              const own = ignoredLabels.includes(folder.name) ? 'ignore' : labels.includes(folder.name) ? 'scan' : null
-              const effective = effectiveState(folder.name, labels, ignoredLabels)
-              const depth = folder.name.split('/').length - 1
-              const shortName = folder.name.split('/').pop()
-              return (
-                <li key={folder.id} className={styles.folderRow} style={{ paddingLeft: `${depth * 1.25}rem` }}>
-                  <span className={styles.folderName} title={folder.name}>{shortName}</span>
-                  <span className={styles.choiceGroup} role="group" aria-label={`Choice for ${folder.name}`}>
-                    <button
-                      type="button"
-                      className={`${styles.choice} ${own === 'scan' ? styles.choiceScan : ''}`}
-                      aria-pressed={own === 'scan'}
-                      aria-label={`Scan ${folder.name}`}
-                      onClick={() => choose(folder.name, own === 'scan' ? null : 'scan')}
-                    >Scan</button>
-                    <button
-                      type="button"
-                      className={`${styles.choice} ${own === 'ignore' ? styles.choiceIgnore : ''}`}
-                      aria-pressed={own === 'ignore'}
-                      aria-label={`Ignore ${folder.name}`}
-                      onClick={() => choose(folder.name, own === 'ignore' ? null : 'ignore')}
-                    >Ignore</button>
-                  </span>
-                  <span className={styles.effect}>
-                    {effective?.via && `${effective.kind === 'ignore' ? 'Ignored' : 'Scanned'}, under ${effective.via}`}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
+          <FolderTree folders={folders} labels={labels} ignoredLabels={ignoredLabels} onChoose={choose} />
         )}
 
         {(!folders || chosenButMissing.length > 0) && (

@@ -99,6 +99,13 @@ struct LabelList {
     labels: Vec<Label>,
 }
 
+/// One label as `labels.get` answers (the list endpoint has no counts).
+#[derive(Deserialize)]
+struct LabelDetail {
+    #[serde(default, rename = "messagesTotal")]
+    messages_total: Option<u64>,
+}
+
 #[derive(Deserialize)]
 struct Label {
     #[serde(default)]
@@ -298,6 +305,29 @@ impl GmailClient {
         let mut labels: Vec<(String, String)> = list.labels.into_iter().filter(|label| label.kind == "user").map(|label| (label.id, label.name)).collect();
         labels.sort_by(|left, right| left.1.to_lowercase().cmp(&right.1.to_lowercase()).then_with(|| left.1.cmp(&right.1)));
         Ok(labels)
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    /// How many messages carry each label (the label itself, not its sublabels), for the folder
+    /// picker. Asked for 8 labels at a time. A label whose count can't be read is left out
+    /// rather than failing the list: the count is a convenience, the folder is still choosable.
+    pub async fn label_message_totals(&self, label_ids: &[String]) -> std::collections::HashMap<String, u64> {
+        use futures_util::StreamExt;
+
+        futures_util::stream::iter(label_ids.iter().cloned())
+            .map(|id: String| async move {
+                match self.get::<LabelDetail>(&format!("labels/{id}"), &[]).await {
+                    Ok(detail) => detail.messages_total.map(|total| (id, total)),
+                    Err(error) => {
+                        tracing::warn!("[gmail] could not count the messages in label {id}: {error}");
+                        None
+                    }
+                }
+            })
+            .buffer_unordered(8)
+            .filter_map(|counted| async move { counted })
+            .collect()
+            .await
     }
 
     /// `(name, id)` of every label the account has.
@@ -551,6 +581,8 @@ pub mod fake {
         pub broken: Vec<String>,
         /// Label ids whose message listing answers 500.
         pub broken_listings: Vec<String>,
+        /// Label ids whose detail (the message count) answers 500.
+        pub broken_label_details: Vec<String>,
         /// Every request: path, query, and the Authorization header.
         pub requests: Vec<(String, HashMap<String, String>, String)>,
         /// The status the token endpoint answers; 200 gives a fresh token.
@@ -587,6 +619,18 @@ pub mod fake {
                     let mut mailbox = mailbox.lock().unwrap();
                     record(&mut mailbox, "labels", HashMap::new(), &headers);
                     Json(json!({"labels": mailbox.labels.iter().map(|(id, name)| json!({"id": id, "name": name, "type": label_type(id)})).collect::<Vec<_>>()}))
+                }),
+            )
+            .route(
+                "/gmail/v1/users/me/labels/{id}",
+                get(|State(mailbox): State<Shared>, UrlPath(id): UrlPath<String>, headers: HeaderMap| async move {
+                    let mut mailbox = mailbox.lock().unwrap();
+                    record(&mut mailbox, &format!("labels/{id}"), HashMap::new(), &headers);
+                    if mailbox.broken_label_details.contains(&id) {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": {"message": "backend error"}})));
+                    }
+                    let total = mailbox.by_label.get(&id).map_or(0, Vec::len);
+                    (StatusCode::OK, Json(json!({"id": id, "messagesTotal": total})))
                 }),
             )
             .route(
@@ -892,6 +936,31 @@ mod tests {
         let names: Vec<&str> = labels.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, ["Cooking", "Cooking/Italian", "dinner"], "by name, ignoring case");
         assert_eq!(labels[0].0, "Label_3", "with its id");
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    async fn each_labels_message_count_is_read_and_a_label_gmail_will_not_count_is_left_out() {
+        let gmail = fake_gmail().await;
+        {
+            let mut mailbox = gmail.mailbox.lock().unwrap();
+            mailbox.by_label.insert("Label_1".to_owned(), vec!["a".to_owned(), "b".to_owned()]);
+            mailbox.by_label.insert("Label_2".to_owned(), vec!["c".to_owned()]);
+            mailbox.broken_label_details.push("Label_3".to_owned());
+        }
+        let path = scratch_token_path("labelcounts");
+        gmail.write_token(&path, Some(&in_an_hour()), Some("t"));
+        let client = GmailClient::open(&gmail.config(&path)).await.unwrap();
+        let ids: Vec<String> = ["Label_1", "Label_2", "Label_3", "Label_4"].iter().map(|id| (*id).to_owned()).collect();
+
+        let totals = client.label_message_totals(&ids).await;
+
+        let mut counted: Vec<(&str, u64)> = totals.iter().map(|(id, total)| (id.as_str(), *total)).collect();
+        counted.sort_unstable();
+        assert_eq!(counted, [("Label_1", 2), ("Label_2", 1), ("Label_4", 0)], "the broken one is absent, not zero");
+        let asked = gmail.mailbox.lock().unwrap().requests.iter().filter(|(path, _, _)| path.starts_with("labels/")).count();
+        assert_eq!(asked, 4, "one request per label");
+        assert!(client.label_message_totals(&[]).await.is_empty());
     }
 
     #[tokio::test]

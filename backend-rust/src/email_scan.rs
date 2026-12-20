@@ -468,6 +468,8 @@ pub async fn update_settings(
 pub struct FolderOut {
     id: String,
     name: String,
+    /// Messages carrying this label (not its sublabels); `None` when Gmail wouldn't say.
+    messages: Option<u64>,
 }
 
 /// What a person is told when Gmail can't be read for them; the detail goes to the log.
@@ -489,7 +491,9 @@ pub async fn folder_list(State(state): State<AppState>, _auth: AuthContext) -> R
     }
     let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
     let labels = gmail.list_user_labels().await.map_err(gmail_unavailable)?;
-    Ok(Json(labels.into_iter().map(|(id, name)| FolderOut { id, name }).collect()))
+    let ids: Vec<String> = labels.iter().map(|(id, _)| id.clone()).collect();
+    let totals = gmail.label_message_totals(&ids).await;
+    Ok(Json(labels.into_iter().map(|(id, name)| FolderOut { messages: totals.get(&id).copied(), id, name }).collect()))
 }
 
 /// `POST /email/scan`: starts a scan in the background (202); progress is polled.
@@ -1648,10 +1652,19 @@ mod tests {
             ("Label_2".to_owned(), "Newsletters".to_owned()),
             ("Label_1".to_owned(), "Cooking".to_owned()),
         ];
+        {
+            let mut mailbox = world.gmail.mailbox.lock().unwrap();
+            mailbox.by_label.insert("Label_1".to_owned(), vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]);
+            mailbox.broken_label_details.push("Label_2".to_owned());
+        }
         let (status, body) = world.call(Method::GET, "/email/folders").await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!([{"id": "Label_1", "name": "Cooking"}, {"id": "Label_2", "name": "Newsletters"}]));
+        assert_eq!(
+            body,
+            json!([{"id": "Label_1", "name": "Cooking", "messages": 3}, {"id": "Label_2", "name": "Newsletters", "messages": null}]),
+            "each folder's message count; one Gmail won't count is null, not an error"
+        );
     }
 
     /// Gmail labels `Cooking` (L0), `Cooking/Dessert` (L1) and `Newsletters` (L2), and mail in them.
