@@ -11,6 +11,9 @@ export default function Home() {
     queryFn: () => getRecipes({ limit: 24 }),
   })
 
+  // "First" only once the list has loaded and is empty: not while loading, and not after recipes exist.
+  const isFirstRecipe = !isLoading && recipes.length === 0  // ai: claude-sonnet-5-5 | 2026-12-19
+
   return (
     <div className="page-container">
       <div className={styles.hero}>
@@ -19,7 +22,7 @@ export default function Home() {
           Capture recipes from the web, photos, or scans — organized your way.
         </p>
         <Link to="/add" className="btn btn-primary">
-          <Plus size={18} /> Add Your First Recipe
+          <Plus size={18} /> {isFirstRecipe ? 'Add Your First Recipe' : 'Add a Recipe'}
         </Link>
       </div>
 
