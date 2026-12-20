@@ -171,6 +171,9 @@
 }
 
 .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0.25rem 0.7rem;
   border-radius: 999px;
   font-size: 0.82rem;
@@ -195,8 +198,45 @@
   gap: 0.5rem;
   align-items: stretch;
 }
-.nameInput { flex: 1; min-width: 0; }
-.catSelect { width: 145px; flex-shrink: 0; }
+/* Two classes each: the global .input sets width: 100%, and whichever stylesheet loaded
+   last used to win, which could squeeze the name box to nothing next to the select. */
+.newTagRow .nameInput { flex: 1; min-width: 8rem; width: auto; }
+.newTagRow .catSelect { width: 145px; flex-shrink: 0; }
+.newTagRow + .newTagRow { margin-top: 0.5rem; }
+
+/* ── Editing tags and categories ── */
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.editHint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+.editRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0.25rem 0;
+}
+.editRow .editName { flex: 1; min-width: 8rem; width: auto; }
+.editRow .editCategory { width: 145px; flex-shrink: 0; }
+.groupLabelBtn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  text-align: left;
+}
+.groupLabelBtn:hover { color: var(--color-accent); }
 
 /* ── Footer ── */
 .footer {

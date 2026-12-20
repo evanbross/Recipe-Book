@@ -11,7 +11,9 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import toast from 'react-hot-toast'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTag, getTagCategories, getTags, suggestTags } from '../api/client'
+import {
+  createTag, createTagCategory, getTagCategories, getTags, suggestTags, updateTag, updateTagCategory,
+} from '../api/client'
 import { renderWithProviders } from '../test/render'
 import TagCategorizeDialog from './TagCategorizeDialog'
 
@@ -108,6 +110,104 @@ describe('TagCategorizeDialog', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(input).toHaveValue('Quick')
+  })
+
+  // ai: claude-sonnet-5-5 | 2026-12-20
+  it('creates a category and chooses it for the next custom tag', async () => {
+    createTagCategory.mockResolvedValue({ id: 3, name: 'Diet', slug: 'diet' })
+    getTagCategories.mockResolvedValueOnce(CATEGORIES).mockResolvedValue([...CATEGORIES, { id: 3, name: 'Diet', slug: 'diet' }])
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.type(await screen.findByLabelText('New category name'), 'diet{Enter}')
+
+    await waitFor(() => expect(createTagCategory.mock.calls.map(([variables]) => variables)).toEqual([{ name: 'Diet' }]))
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('3'))
+    expect(screen.getByLabelText('New category name')).toHaveValue('')
+  })
+
+  it('shows the server message when a category cannot be created', async () => {
+    createTagCategory.mockRejectedValue(conflict('A category with this name already exists'))
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.type(await screen.findByLabelText('New category name'), 'Cuisine')
+    await user.click(screen.getByRole('button', { name: /Add category/ }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A category with this name already exists'))
+    expect(screen.getByLabelText('New category name')).toHaveValue('Cuisine')
+  })
+
+  it('renames a tag and moves it to another category in edit mode, without selecting it', async () => {
+    updateTag.mockResolvedValue({ id: 10, name: 'Italian Food', slug: 'italian-food', category_id: 2 })
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(await screen.findByRole('button', { name: /Edit tags/ }))
+    await user.click(screen.getByRole('button', { name: 'Edit Quick' }))
+    const name = screen.getByLabelText('Name of Quick')
+    await user.clear(name)
+    await user.type(name, 'very quick')
+    await user.selectOptions(screen.getByLabelText('Category of Quick'), 'Course')
+    await user.click(screen.getByRole('button', { name: 'Save Quick' }))
+
+    await waitFor(() => expect(updateTag).toHaveBeenCalledTimes(1))
+    expect(updateTag.mock.calls[0].slice(0, 2)).toEqual([11, { name: 'Very Quick', category_id: 2 }])
+    expect(screen.queryByRole('button', { name: 'Remove Quick' })).not.toBeInTheDocument()
+  })
+
+  it('only offers Save in the tag editor once something has changed, and Cancel closes it', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(await screen.findByRole('button', { name: /Edit tags/ }))
+    await user.click(screen.getByRole('button', { name: 'Edit Quick' }))
+    expect(screen.getByRole('button', { name: 'Save Quick' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Cancel editing Quick' }))
+
+    expect(screen.queryByLabelText('Name of Quick')).not.toBeInTheDocument()
+    expect(updateTag).not.toHaveBeenCalled()
+  })
+
+  it('keeps the editor open and shows the server message when a tag edit is refused', async () => {
+    updateTag.mockRejectedValue(conflict('A tag with this name already exists in that category'))
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(await screen.findByRole('button', { name: /Edit tags/ }))
+    await user.click(screen.getByRole('button', { name: 'Edit Quick' }))
+    await user.type(screen.getByLabelText('Name of Quick'), 'er')
+    await user.click(screen.getByRole('button', { name: 'Save Quick' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A tag with this name already exists in that category'))
+    expect(screen.getByLabelText('Name of Quick')).toHaveValue('Quicker')
+  })
+
+  it('renames a category in edit mode', async () => {
+    updateTagCategory.mockResolvedValue({ id: 1, name: 'World Cuisine', slug: 'world-cuisine' })
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(await screen.findByRole('button', { name: /Edit tags/ }))
+    await user.click(screen.getByRole('button', { name: 'Rename category Cuisine' }))
+    const name = screen.getByLabelText('Name of category Cuisine')
+    await user.clear(name)
+    await user.type(name, 'world cuisine')
+    await user.click(screen.getByRole('button', { name: 'Save category Cuisine' }))
+
+    await waitFor(() => expect(updateTagCategory).toHaveBeenCalledTimes(1))
+    expect(updateTagCategory.mock.calls[0].slice(0, 2)).toEqual([1, { name: 'World Cuisine' }])
+  })
+
+  it('goes back to choosing tags when edit mode is turned off', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(await screen.findByRole('button', { name: /Edit tags/ }))
+    await user.click(screen.getByRole('button', { name: /Done editing/ }))
+    await user.click(screen.getByRole('button', { name: 'Quick' }))
+
+    expect(screen.getByRole('button', { name: 'Remove Quick' })).toBeInTheDocument()
   })
 
   it('saves the selected tag ids', async () => {

@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use crate::app::AppState;
 use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue, is_unique_violation};
-use crate::extract::{ValidJson, ValidPath, ValidQuery};
+use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
 use crate::slug::slugify;
 use crate::tagger::{self, TagSuggestResponse};
 
@@ -130,6 +130,28 @@ impl<'a> TagCategoryRepository<'a> {
         Ok(TagCategoryOut { id, name: name.to_owned(), slug: slug.to_owned() })
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    /// The renamed category, or `None` if the household has no such category. Fails with a
+    /// unique violation if another category already has this name or slug.
+    pub async fn rename(
+        &self,
+        tenant: TenantId,
+        category_id: i32,
+        name: &str,
+        slug: &str,
+    ) -> Result<Option<TagCategoryOut>, sqlx::Error> {
+        let row: Option<(i32, String, String)> = sqlx::query_as(
+            "UPDATE tag_categories SET name = $3, slug = $4 WHERE id = $1 AND tenant_id = $2 RETURNING id, name, slug",
+        )
+        .bind(category_id)
+        .bind(tenant.0)
+        .bind(name)
+        .bind(slug)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(row.map(|(id, name, slug)| TagCategoryOut { id, name, slug }))
+    }
+
     pub async fn exists(&self, tenant: TenantId, category_id: i32) -> Result<bool, sqlx::Error> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tag_categories WHERE id = $1 AND tenant_id = $2)")
             .bind(category_id)
@@ -187,6 +209,45 @@ impl<'a> TagRepository<'a> {
         .fetch_one(self.pool)
         .await?;
         Ok(row.into())
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    /// Changes a tag's name (with its slug) and/or category; `None` leaves a field alone and
+    /// `Some(None)` for the category takes the tag out of its category. The updated tag, or
+    /// `None` if the household has no such tag. Fails with a unique violation if the tag would
+    /// collide with another in the category it ends up in.
+    pub async fn update(
+        &self,
+        tenant: TenantId,
+        tag_id: i32,
+        name_and_slug: Option<(&str, &str)>,
+        category_id: Option<Option<i32>>,
+    ) -> Result<Option<TagOut>, sqlx::Error> {
+        let (name, slug) = name_and_slug.unzip();
+        let result = sqlx::query(
+            "UPDATE tags SET name = COALESCE($3, name), slug = COALESCE($4, slug), \
+             category_id = CASE WHEN $5 THEN $6 ELSE category_id END \
+             WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(tag_id)
+        .bind(tenant.0)
+        .bind(name)
+        .bind(slug)
+        .bind(category_id.is_some())
+        .bind(category_id.flatten())
+        .execute(self.pool)
+        .await?;
+        if result.rows_affected() == 0 {
+            return Ok(None);
+        }
+        let row: TagRow = sqlx::query_as(concat!(
+            "SELECT ", tag_columns!(), tag_join!(), " WHERE t.id = $1 AND t.tenant_id = $2"
+        ))
+        .bind(tag_id)
+        .bind(tenant.0)
+        .fetch_one(self.pool)
+        .await?;
+        Ok(Some(row.into()))
     }
 
     /// False if the household has no such tag. Its links to recipes go with it (the foreign
@@ -293,6 +354,30 @@ pub async fn create_category(
 }
 
 #[derive(Deserialize)]
+pub struct TagCategoryUpdate {
+    name: String,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-20
+/// `PATCH /tags/categories/{id}`: rename a category. Its tags keep it.
+pub async fn update_category(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidPath(category_id): ValidPath<i32>,
+    ValidJson(payload): ValidJson<TagCategoryUpdate>,
+) -> Result<Json<TagCategoryOut>, ApiError> {
+    let (name, slug) = name_and_slug(&payload.name)?;
+    match TagCategoryRepository::new(&state.pool).rename(auth.tenant_id, category_id, &name, &slug).await {
+        Ok(Some(category)) => Ok(Json(category)),
+        Ok(None) => Err(ApiError::not_found("Category not found")),
+        Err(error) if is_unique_violation(&error) => {
+            Err(ApiError::conflict("A category with this name already exists"))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct ListTagsQuery {
     category_id: Option<i32>,
 }
@@ -368,6 +453,40 @@ pub async fn suggest_tags(
             tracing::warn!("Tag suggestion failed, returning empty result: {error}");
             Ok(Json(TagSuggestResponse::default()))
         }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TagUpdate {
+    name: Option<String>,
+    /// Absent: leave the category. Null: take the tag out of its category.
+    #[serde(default, deserialize_with = "present")]
+    category_id: Option<Option<i32>>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-20
+/// `PATCH /tags/{id}`: rename a tag and/or move it to another category (or none). Recipes that
+/// carry the tag keep it.
+pub async fn update_tag(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidPath(tag_id): ValidPath<i32>,
+    ValidJson(payload): ValidJson<TagUpdate>,
+) -> Result<Json<TagOut>, ApiError> {
+    let renamed = payload.name.as_deref().map(name_and_slug).transpose()?;
+    if let Some(Some(category_id)) = payload.category_id
+        && !TagCategoryRepository::new(&state.pool).exists(auth.tenant_id, category_id).await?
+    {
+        return Err(ApiError::not_found("Category not found"));
+    }
+    let name_and_slug = renamed.as_ref().map(|(name, slug)| (name.as_str(), slug.as_str()));
+    match TagRepository::new(&state.pool).update(auth.tenant_id, tag_id, name_and_slug, payload.category_id).await {
+        Ok(Some(tag)) => Ok(Json(tag)),
+        Ok(None) => Err(ApiError::not_found("Tag not found")),
+        Err(error) if is_unique_violation(&error) => {
+            Err(ApiError::conflict("A tag with this name already exists in that category"))
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -457,6 +576,61 @@ mod tests {
         // Another household may use the same name.
         let (status, _) = post(other.token.clone(), json!({"name": "Cuisine"})).await;
         assert_eq!(status, StatusCode::CREATED);
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn renames_and_moves_a_tag_and_renames_a_category_within_the_household() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let cuisine = database.category(me.tenant_id, "Cuisine", "cuisine").await;
+        let diet = database.category(me.tenant_id, "Diet", "diet").await;
+        let their_category = database.category(other.tenant_id, "Theirs", "theirs").await;
+        let their_tag = database.tag(other.tenant_id, None, "Theirs", "theirs").await;
+        let italian = database.tag(me.tenant_id, Some(cuisine), "Italian", "italian").await;
+        database.tag(me.tenant_id, Some(diet), "Vegan", "vegan").await;
+        let app = database.app();
+        let patch = |path: String, body| {
+            let app = app.clone();
+            let token = me.token.clone();
+            async move { send(&app, Method::PATCH, &path, Some(&token), None, Some(body)).await }
+        };
+
+        // A new name changes the slug; the category stays.
+        let (status, tag) = patch(format!("/tags/{italian}"), json!({"name": "Italian Food"})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!((&tag["name"], &tag["slug"], &tag["category_id"]), (&json!("Italian Food"), &json!("italian-food"), &json!(cuisine)));
+
+        // A new category alone leaves the name; null takes it out of any category.
+        let (_, tag) = patch(format!("/tags/{italian}"), json!({"category_id": diet})).await;
+        assert_eq!((&tag["name"], &tag["category"]["name"]), (&json!("Italian Food"), &json!("Diet")));
+        let (_, tag) = patch(format!("/tags/{italian}"), json!({"category_id": null})).await;
+        assert_eq!((&tag["category_id"], &tag["category"]), (&json!(null), &json!(null)));
+
+        // The same name as another tag in the category it ends up in is refused, and nothing changes.
+        let (status, _) = patch(format!("/tags/{italian}"), json!({"name": "vegan", "category_id": diet})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (_, tags) = get(&app, "/tags", Some(&me.token)).await;
+        assert!(tags.as_array().unwrap().iter().any(|tag| tag["name"] == "Italian Food" && tag["category_id"].is_null()));
+
+        // Unknown or another household's tag or category: 404. An empty name: 422.
+        let (status, _) = patch(format!("/tags/{their_tag}"), json!({"name": "Mine now"})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = patch(format!("/tags/{italian}"), json!({"category_id": their_category})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = patch(format!("/tags/{italian}"), json!({"name": "  "})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // A category is renamed, its tags keep it, and a taken name is refused.
+        let (status, category) = patch(format!("/tags/categories/{cuisine}"), json!({"name": "World Cuisine"})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(category, json!({"id": cuisine, "name": "World Cuisine", "slug": "world-cuisine"}));
+        let (status, _) = patch(format!("/tags/categories/{cuisine}"), json!({"name": "diet"})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, _) = patch(format!("/tags/categories/{their_category}"), json!({"name": "Mine now"})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

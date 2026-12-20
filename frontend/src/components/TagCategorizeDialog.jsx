@@ -27,9 +27,13 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { X, Plus, Sparkles } from 'lucide-react'
-import { getTags, getTagCategories, createTag as createTagApi, suggestTags } from '../api/client'
+import { X, Plus, Sparkles, Pencil } from 'lucide-react'
+import {
+  getTags, getTagCategories, createTag as createTagApi, createTagCategory as createTagCategoryApi,
+  updateTag as updateTagApi, updateTagCategory as updateTagCategoryApi, suggestTags,
+} from '../api/client'
 import { toTitleCase } from '../utils/titleCase'
+import { TagEditForm, CategoryRenameForm } from './TagEditForms'
 import styles from './TagCategorizeDialog.module.css'
 
 export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
@@ -45,6 +49,11 @@ export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
   const [suggestions, setSuggestions] = useState({ existing_tag_ids: [], new_tags: [] })
   const [creatingName, setCreatingName] = useState(null)
   const [saving, setSaving] = useState(false)
+  // ai: claude-sonnet-5-5 | 2026-12-20
+  const [editMode, setEditMode] = useState(false)
+  const [editingTagId, setEditingTagId] = useState(null)
+  const [editingCategoryId, setEditingCategoryId] = useState(null)
+  const [newCategoryName, setNewCategoryName] = useState('')
 
   const hasFetchedRef = useRef(false)
 
@@ -102,6 +111,77 @@ export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
     },
     onError: (e) => toast.error(e?.response?.data?.detail || 'Failed to create tag'),  // ai: claude-opus-5-5 | 2026-11-14
   })
+
+  // ai: claude-sonnet-5-5 | 2026-12-20
+  // A renamed or moved tag shows up in the recipe cards too, so those lists are refetched.
+  const refreshTagViews = () => {
+    qc.invalidateQueries({ queryKey: ['tags'] })
+    qc.invalidateQueries({ queryKey: ['tag-categories'] })
+    qc.invalidateQueries({ queryKey: ['recipes'] })
+    qc.invalidateQueries({ queryKey: ['recipe'] })
+  }
+  const errorToast = (fallback) => (e) => toast.error(e?.response?.data?.detail || fallback)
+
+  const createCategoryMutation = useMutation({
+    mutationFn: createTagCategoryApi,
+    onSuccess: (category) => {
+      qc.invalidateQueries({ queryKey: ['tag-categories'] })
+      setNewTagCategoryId(category.id)
+      setNewCategoryName('')
+    },
+    onError: errorToast('Failed to create category'),
+  })
+
+  const updateTagMutation = useMutation({
+    mutationFn: ({ id, ...changes }) => updateTagApi(id, changes),
+    onSuccess: () => { refreshTagViews(); setEditingTagId(null) },
+    onError: errorToast('Failed to update tag'),
+  })
+
+  const updateCategoryMutation = useMutation({
+    mutationFn: ({ id, name }) => updateTagCategoryApi(id, { name }),
+    onSuccess: () => { refreshTagViews(); setEditingCategoryId(null) },
+    onError: errorToast('Failed to rename category'),
+  })
+
+  const handleAddCategory = () => {
+    const name = toTitleCase(newCategoryName.trim())
+    if (name) createCategoryMutation.mutate({ name })
+  }
+
+  const toggleEditMode = () => {
+    setEditMode(on => !on)
+    setEditingTagId(null)
+    setEditingCategoryId(null)
+  }
+
+  // A tag chip: toggles the tag, or in edit mode opens its editor.
+  const renderTag = (tag) => {
+    if (editMode && editingTagId === tag.id) {
+      return (
+        <TagEditForm
+          key={tag.id}
+          tag={tag}
+          categories={categories}
+          saving={updateTagMutation.isPending}
+          onSave={changes => updateTagMutation.mutate({ id: tag.id, ...changes })}
+          onCancel={() => setEditingTagId(null)}
+        />
+      )
+    }
+    return (
+      <button
+        key={tag.id}
+        type="button"
+        className={`${styles.chip}${!editMode && selectedIds.has(tag.id) ? ` ${styles.active}` : ''}`}
+        onClick={() => (editMode ? setEditingTagId(tag.id) : toggle(tag.id))}
+        aria-label={editMode ? `Edit ${tag.name}` : undefined}
+      >
+        {tag.name}
+        {editMode && <Pencil size={11} aria-hidden="true" />}
+      </button>
+    )
+  }
 
   const toggle = (id) => {
     setSelectedIds(prev => {
@@ -242,7 +322,15 @@ export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
 
           {/* Tag browser */}
           <div className={styles.section}>
-            <div className={styles.sectionLabel}>Browse All Tags</div>
+            <div className={styles.sectionHead}>
+              <div className={styles.sectionLabel}>Browse All Tags</div>
+              <button type="button" className="btn btn-ghost" onClick={toggleEditMode} aria-pressed={editMode}>
+                {editMode ? 'Done editing' : <><Pencil size={12} /> Edit tags</>}
+              </button>
+            </div>
+            {editMode && (
+              <p className={styles.editHint}>Click a tag to rename it or move it to another category, or a category name to rename it.</p>
+            )}
             <input
               className="input"
               type="search"
@@ -253,18 +341,27 @@ export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
             <div className={styles.tagList}>
               {grouped.map(cat => (
                 <div key={cat.id}>
-                  <div className={styles.groupLabel}>{cat.name}</div>
+                  {editMode && editingCategoryId === cat.id ? (
+                    <CategoryRenameForm
+                      category={cat}
+                      saving={updateCategoryMutation.isPending}
+                      onSave={name => updateCategoryMutation.mutate({ id: cat.id, name })}
+                      onCancel={() => setEditingCategoryId(null)}
+                    />
+                  ) : editMode ? (
+                    <button
+                      type="button"
+                      className={`${styles.groupLabel} ${styles.groupLabelBtn}`}
+                      onClick={() => setEditingCategoryId(cat.id)}
+                      aria-label={`Rename category ${cat.name}`}
+                    >
+                      {cat.name} <Pencil size={10} aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <div className={styles.groupLabel}>{cat.name}</div>
+                  )}
                   <div className={styles.chips}>
-                    {cat.tags.map(tag => (
-                      <button
-                        key={tag.id}
-                        type="button"
-                        className={`${styles.chip}${selectedIds.has(tag.id) ? ` ${styles.active}` : ''}`}
-                        onClick={() => toggle(tag.id)}
-                      >
-                        {tag.name}
-                      </button>
-                    ))}
+                    {cat.tags.map(renderTag)}
                   </div>
                 </div>
               ))}
@@ -272,16 +369,7 @@ export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
                 <div>
                   <div className={styles.groupLabel}>Other</div>
                   <div className={styles.chips}>
-                    {uncategorized.map(tag => (
-                      <button
-                        key={tag.id}
-                        type="button"
-                        className={`${styles.chip}${selectedIds.has(tag.id) ? ` ${styles.active}` : ''}`}
-                        onClick={() => toggle(tag.id)}
-                      >
-                        {tag.name}
-                      </button>
-                    ))}
+                    {uncategorized.map(renderTag)}
                   </div>
                 </div>
               )}
@@ -325,6 +413,29 @@ export default function TagCategorizeDialog({ recipe, onSave, onClose }) {
                 onClick={handleAddCustomTag}
               >
                 <Plus size={14} /> Add
+              </button>
+            </div>
+            <div className={styles.newTagRow}>
+              <input
+                className={`input ${styles.nameInput}`}
+                placeholder="New category…"
+                aria-label="New category name"
+                value={newCategoryName}
+                onChange={e => setNewCategoryName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && newCategoryName.trim()) {
+                    e.preventDefault()
+                    handleAddCategory()
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={!newCategoryName.trim() || createCategoryMutation.isPending}
+                onClick={handleAddCategory}
+              >
+                <Plus size={14} /> Add category
               </button>
             </div>
           </div>

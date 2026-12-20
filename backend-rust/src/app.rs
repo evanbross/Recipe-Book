@@ -88,8 +88,9 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/tags", get(tags::list_tags).post(tags::create_tag))
         .route("/tags/suggest", post(tags::suggest_tags))
-        .route("/tags/{tag_id}", delete(tags::delete_tag))
+        .route("/tags/{tag_id}", patch(tags::update_tag).delete(tags::delete_tag))
         .route("/tags/categories", get(tags::list_categories).post(tags::create_category))
+        .route("/tags/categories/{category_id}", patch(tags::update_category))
         .route("/watchlist", get(watchlist::list_sites).post(watchlist::create_site))
         .route("/watchlist/due", get(watchlist::list_due_sites))
         .route(
