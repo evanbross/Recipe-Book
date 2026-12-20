@@ -87,17 +87,18 @@ describe('Settings — email scan form', () => {
     renderWithProviders(<Settings />)
 
     expect(await screen.findByLabelText('Rule for seriouseats.com')).toHaveValue('always')
-    expect(await screen.findByRole('button', { name: 'Ignore Newsletters' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('checkbox', { name: 'Newsletters' })).not.toBeChecked()
     await user.type(screen.getByLabelText('Sender address or domain'), 'promo.example.com')
     await user.selectOptions(screen.getByLabelText('New rule'), 'never')
     await user.click(screen.getByRole('button', { name: 'Add sender rule' }))
-    await user.click(screen.getByRole('button', { name: 'Ignore Dinner' }))
+    expect(screen.getByRole('checkbox', { name: 'Dinner' })).toBeChecked()
+    await user.click(screen.getByRole('checkbox', { name: 'Dinner' }))
     await user.click(screen.getByRole('button', { name: /Save Settings/ }))
 
     await waitFor(() => expect(updatePayloads()).toEqual([{
       ...SAVED,
       labels: ['Baking'],
-      ignored_labels: ['Newsletters', 'Dinner'],
+      ignored_labels: ['Newsletters'],
       sender_rules: [{ pattern: 'seriouseats.com', mode: 'always' }, { pattern: 'promo.example.com', mode: 'never' }],
     }]))
   })

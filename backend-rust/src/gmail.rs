@@ -330,30 +330,10 @@ impl GmailClient {
             .await
     }
 
-    /// `(name, id)` of every label the account has.
-    async fn all_labels(&self) -> Result<Vec<(String, String)>, GmailError> {
+    /// `(name, id)` of every label the account has, Gmail's own included, in Gmail's order.
+    pub async fn all_labels(&self) -> Result<Vec<(String, String)>, GmailError> {
         let list: LabelList = self.get("labels", &[]).await?;
         Ok(list.labels.into_iter().map(|label| (label.name, label.id)).collect())
-    }
-
-    /// Each requested name's label and its sublabels (`Cooking` also finds `Cooking/Italian`),
-    /// as `(name, id)` pairs, once per id.
-    pub async fn resolve_labels_with_sublabels(&self, names: &[String]) -> Result<Vec<(String, String)>, GmailError> {
-        let all = self.all_labels().await?;
-        let mut resolved: Vec<(String, String)> = Vec::new();
-        for name in names {
-            let prefix = format!("{name}/");
-            for (label_name, label_id) in &all {
-                if (label_name == name || label_name.starts_with(&prefix)) && !resolved.iter().any(|(_, id)| id == label_id) {
-                    tracing::info!("Resolved label {label_name:?} → ID {label_id}");
-                    resolved.push((label_name.clone(), label_id.clone()));
-                }
-            }
-        }
-        if resolved.is_empty() {
-            tracing::warn!("No Gmail labels matched: {names:?}");
-        }
-        Ok(resolved)
     }
 }
 
@@ -843,10 +823,11 @@ mod tests {
         }
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-19
     #[tokio::test]
-    async fn sublabels_are_found_with_their_parent_once_each() {
+    async fn every_label_is_listed_with_its_id_in_gmails_order() {
         let gmail = fake_gmail().await;
-        gmail.mailbox.lock().unwrap().labels = ["Cooking", "Cooking/Italian", "Cookingware", "Other", "Cooking/Italian/Pasta"]
+        gmail.mailbox.lock().unwrap().labels = ["Cooking", "Cooking/Italian", "Cookingware", "INBOX"]
             .iter()
             .enumerate()
             .map(|(index, name)| (format!("L{index}"), (*name).to_owned()))
@@ -855,17 +836,12 @@ mod tests {
         gmail.write_token(&path, Some(&in_an_hour()), Some("t"));
         let client = GmailClient::open(&gmail.config(&path)).await.unwrap();
 
-        let names = ["Cooking".to_owned(), "Cooking/Italian".to_owned()];
-        let resolved = client.resolve_labels_with_sublabels(&names).await.unwrap();
+        let labels = client.all_labels().await.unwrap();
 
         assert_eq!(
-            resolved,
-            [
-                ("Cooking".to_owned(), "L0".to_owned()),
-                ("Cooking/Italian".to_owned(), "L1".to_owned()),
-                ("Cooking/Italian/Pasta".to_owned(), "L4".to_owned()),
-            ],
-            "'Cookingware' is not a sublabel, and nothing is listed twice"
+            labels,
+            [("Cooking", "L0"), ("Cooking/Italian", "L1"), ("Cookingware", "L2"), ("INBOX", "L3")]
+                .map(|(name, id)| (name.to_owned(), id.to_owned()))
         );
     }
 

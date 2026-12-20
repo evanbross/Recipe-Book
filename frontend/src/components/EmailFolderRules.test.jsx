@@ -44,40 +44,43 @@ describe('EmailFolderRules — folders', () => {
     expect(screen.getByText('Newsletters')).toBeInTheDocument()
   })
 
-  it('scans a folder, and clicking a chosen folder again clears the choice', async () => {
+  it('ticking a folder scans it and what is below it', async () => {
     const user = userEvent.setup()
-    const first = setup()
-    await user.click(await screen.findByRole('button', { name: 'Scan Newsletters' }))
-    expect(first.onLabelsChange).toHaveBeenLastCalledWith(['Newsletters'])
-    expect(first.onIgnoredLabelsChange).toHaveBeenLastCalledWith([])
-    first.unmount()
+    const { onLabelsChange, onIgnoredLabelsChange } = setup()
 
-    const second = setup({ labels: ['Newsletters'] })
-    const button = await screen.findByRole('button', { name: 'Scan Newsletters' })
-    expect(button).toHaveAttribute('aria-pressed', 'true')
-    await user.click(button)
-    expect(second.onLabelsChange).toHaveBeenLastCalledWith([])
-  })
-
-  it('ignoring a folder takes it out of the scanned ones', async () => {
-    const user = userEvent.setup()
-    const { onLabelsChange, onIgnoredLabelsChange } = setup({ labels: ['Cooking', 'Newsletters'] })
-
-    await user.click(await screen.findByRole('button', { name: 'Ignore Newsletters' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Cooking' }))
 
     expect(onLabelsChange).toHaveBeenLastCalledWith(['Cooking'])
-    expect(onIgnoredLabelsChange).toHaveBeenLastCalledWith(['Newsletters'])
+    expect(onIgnoredLabelsChange).toHaveBeenLastCalledWith([])
   })
 
-  it('says what a sublabel gets from its parent, and that ignoring wins', async () => {
-    setup({ labels: ['Cooking'], ignoredLabels: ['Newsletters'] })
-    expect(await screen.findByText('Scanned, under Cooking')).toBeInTheDocument()
-    expect(screen.queryByText(/Ignored, under/)).not.toBeInTheDocument()
+  it('unticking a ticked folder clears the choice', async () => {
+    const user = userEvent.setup()
+    const { onLabelsChange } = setup({ labels: ['Newsletters'] })
+
+    const box = await screen.findByRole('checkbox', { name: 'Newsletters' })
+    expect(box).toBeChecked()
+    await user.click(box)
+
+    expect(onLabelsChange).toHaveBeenLastCalledWith([])
   })
 
-  it('shows a scanned folder under an ignored parent as ignored', async () => {
-    setup({ labels: ['Cooking/Dessert'], ignoredLabels: ['Cooking'] })
-    expect(await screen.findByText('Ignored, under Cooking')).toBeInTheDocument()
+  it('unticking a subfolder of a ticked folder leaves the folder ticked and holds the subfolder back', async () => {
+    const user = userEvent.setup()
+    const { onLabelsChange, onIgnoredLabelsChange } = setup({ labels: ['Cooking'] })
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Cooking/Dessert' }))
+
+    expect(onLabelsChange).toHaveBeenLastCalledWith(['Cooking'])
+    expect(onIgnoredLabelsChange).toHaveBeenLastCalledWith(['Cooking/Dessert'])
+  })
+
+  it('shows what a saved choice means for each folder', async () => {
+    setup({ labels: ['Cooking'], ignoredLabels: ['Cooking/Dessert'] })
+
+    expect(await screen.findByRole('checkbox', { name: 'Cooking' })).toHaveProperty('indeterminate', true)
+    expect(screen.getByRole('checkbox', { name: 'Cooking/Dessert' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Newsletters' })).not.toBeChecked()
   })
 
   it('keeps a chosen folder that Gmail no longer has, so it can be removed', async () => {

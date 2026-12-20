@@ -36,16 +36,59 @@ export function pathNames(name) {
 }
 
 /**
- * What a folder ends up as: ignoring wins over scanning, and both reach the sublabels. `via` is
- * the ancestor that decides it, or null when the folder was chosen itself; null when not chosen.
+ * What a folder ends up as: the nearest choice on its path decides (the folder itself, else its
+ * parent, and so on up), so a choice covers the sublabels and a choice on a sublabel overrides it
+ * for that sublabel and what is below. A name chosen both ways counts as ignored. `via` is the
+ * folder the deciding choice is on, or null when it is on this folder; the whole result is null
+ * when nothing covers it.
  */
 export function effectiveState(name, labels, ignoredLabels) {
   const path = pathNames(name)
-  const ignoredAt = path.find(candidate => ignoredLabels.includes(candidate))
-  if (ignoredAt) return { kind: 'ignore', via: ignoredAt === name ? null : ignoredAt }
-  const scannedAt = path.find(candidate => labels.includes(candidate))
-  if (scannedAt) return { kind: 'scan', via: scannedAt === name ? null : scannedAt }
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    const candidate = path[index]
+    const via = candidate === name ? null : candidate
+    if (ignoredLabels.includes(candidate)) return { kind: 'ignore', via }
+    if (labels.includes(candidate)) return { kind: 'scan', via }
+  }
   return null
+}
+
+const isUnder = (name, ancestor) => name === ancestor || name.startsWith(`${ancestor}/`)
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/**
+ * Ticks or unticks a folder and everything below it, as the two saved lists. Any choice already
+ * made on the folder or below it is dropped (the new tick replaces it), then one choice is added
+ * only if the folder would otherwise differ from what its parent gives it: ticked under an
+ * unticked parent adds a scan choice, unticked under a ticked parent adds an ignore choice. So
+ * the lists hold just the places where the answer changes, and a folder made later in Gmail
+ * under a ticked parent is covered without a new choice.
+ */
+export function setFolderChecked(labels, ignoredLabels, name, checked) {
+  const scan = labels.filter(chosen => !isUnder(chosen, name))
+  const ignore = ignoredLabels.filter(chosen => !isUnder(chosen, name))
+  const parentPath = name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : null
+  const parentKind = parentPath ? effectiveState(parentPath, scan, ignore)?.kind : undefined
+  if (checked && parentKind !== 'scan') scan.push(name)
+  if (!checked && parentKind === 'scan') ignore.push(name)
+  return { labels: scan, ignoredLabels: ignore }
+}
+
+/**
+ * A node's checkbox: `checked` when it and everything below it is scanned, `unchecked` when none
+ * of it is, `mixed` when some is.
+ */
+export function checkState(node, labels, ignoredLabels) {
+  let scanned = 0
+  let total = 0
+  const visit = (current) => {
+    total += 1
+    if (effectiveState(current.path, labels, ignoredLabels)?.kind === 'scan') scanned += 1
+    current.children.forEach(visit)
+  }
+  visit(node)
+  if (scanned === 0) return 'unchecked'
+  return scanned === total ? 'checked' : 'mixed'
 }
 
 const byName = (left, right) => left.label.localeCompare(right.label, undefined, { sensitivity: 'base' })

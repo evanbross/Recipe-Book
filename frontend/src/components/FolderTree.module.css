@@ -19,20 +19,12 @@
 .row { display: flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; padding: 0.15rem 0.3rem; border-radius: 6px; }
 .row:hover { background: var(--color-surface-alt); }
 .scanned { background: #f0fdf4; }
-.ignored { background: #fef2f2; }
 .indent { flex: none; }
 
 .twist { flex: none; width: 1.2rem; height: 1.2rem; display: inline-flex; align-items: center; justify-content: center;
   background: none; border: none; padding: 0; color: var(--color-text-muted); cursor: pointer; }
 .icon { flex: none; color: var(--color-text-muted); }
-.name { flex: 1; min-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick { flex: 1; min-width: 6rem; display: flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+.checkbox { flex: none; width: 1rem; height: 1rem; margin: 0; cursor: pointer; }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { flex: none; min-width: 3rem; text-align: right; font-size: 0.78rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-
-.choiceGroup { flex: none; display: inline-flex; border: 1px solid var(--color-border); border-radius: 6px; overflow: hidden; }
-.choice { font-size: 0.75rem; padding: 0.15rem 0.5rem; border: none; background: var(--color-surface); color: var(--color-text); cursor: pointer; }
-.choice + .choice { border-left: 1px solid var(--color-border); }
-.choice:hover { background: var(--color-surface-alt); }
-.choiceScan { background: #dcfce7; color: #166534; }
-.choiceIgnore { background: #fee2e2; color: #991b1b; }
-
-.effect { flex: none; min-width: 8rem; font-size: 0.73rem; color: var(--color-text-muted); }

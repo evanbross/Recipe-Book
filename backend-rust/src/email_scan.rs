@@ -32,7 +32,7 @@ use crate::email_parser::{parse_recipe_from_email, parse_recipe_from_page};
 use crate::error::ApiError;
 use crate::extract::{ValidJson, ValidPath, ValidQuery};
 use crate::extraction::{CaptureResult, extract_from_jsonld};
-use crate::email_rules::{self, RuleMode, SenderRule};
+use crate::email_rules::{self, FolderState, RuleMode, SenderRule};
 use crate::gmail::{self, GmailClient, GmailError};
 use crate::google_oauth::{ClientSecrets, GoogleError, PendingStore};
 use crate::image_candidates::{gather_candidates, maybe_auto_apply, store_candidates};
@@ -796,45 +796,51 @@ fn add_folder(folders: &mut Folders, name: String, ids: Vec<String>, joiner: &st
     folders.listed.push((name, ids));
 }
 
-/// Every message carrying an ignored label (or a sublabel of one). Left out of every folder,
-/// so a message that is in a scanned folder and an ignored one is not scanned.
-async fn ignored_messages(gmail: &GmailClient, settings: &EmailSettings) -> Result<HashSet<String>, GmailError> {
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// Every message carrying a label whose state is ignore (see `email_rules::folder_state`). Left
+/// out of every folder, so a message that is in a scanned folder and an ignored one is not scanned.
+async fn ignored_messages(gmail: &GmailClient, labels: &[(String, String)], settings: &EmailSettings) -> Result<HashSet<String>, GmailError> {
     let mut blocked = HashSet::new();
-    if settings.ignored_labels.is_empty() {
-        return Ok(blocked);
-    }
-    for (label_name, label_id) in gmail.resolve_labels_with_sublabels(&settings.ignored_labels).await? {
-        blocked.extend(gmail.list_messages_by_label_id(&label_id, &label_name, "").await?);
+    for (label_name, label_id) in labels {
+        if email_rules::folder_state(label_name, &settings.labels, &settings.ignored_labels) == Some(FolderState::Ignore) {
+            blocked.extend(gmail.list_messages_by_label_id(label_id, label_name, "").await?);
+        }
     }
     Ok(blocked)
 }
 
-/// Lists each requested label (and its sublabels), each "always" sender's mail from the whole
-/// mailbox, and optionally the recent inbox. Ignored labels and "never" senders are left out.
-/// Fails, listing nothing, if the ignored labels can't be read: scanning without knowing
-/// what to leave out would read mail the user said not to.
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// Lists each scanned label (a chosen folder and its sublabels, less any the choices take out),
+/// each "always" sender's mail from the whole mailbox, and optionally the recent inbox. Ignored
+/// labels and "never" senders are left out. Fails, listing nothing, if the labels can't be read:
+/// scanning without knowing what to leave out would read mail the user said not to.
 async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSettings) -> Result<Folders, GmailError> {
     let in_folder = |name: String| state.email_scan.update(|status| status.current_folder = Some(name));
     let mut folders = Folders { listed: Vec::new(), names: HashMap::new() };
     let exclude = email_rules::never_exclusion(&settings.sender_rules);
 
     in_folder("Resolving labels…".to_owned());
-    let blocked = ignored_messages(gmail, settings).await?;
+    let mut labels = gmail.all_labels().await?;
+    labels.sort_by(|left, right| left.0.to_lowercase().cmp(&right.0.to_lowercase()).then_with(|| left.0.cmp(&right.0)));
+    let blocked = ignored_messages(gmail, &labels, settings).await?;
     let without_blocked = |mut ids: Vec<String>| {
         ids.retain(|id| !blocked.contains(id));
         ids
     };
-    let resolved = gmail.resolve_labels_with_sublabels(&settings.labels).await.unwrap_or_else(|error| {
-        tracing::warn!("Email scan: failed to resolve labels {:?}: {error}", settings.labels);
-        Vec::new()
-    });
-    for (label_name, label_id) in resolved.into_iter().filter(|(name, _)| !email_rules::is_ignored(name, &settings.ignored_labels)) {
+    let scanned: Vec<&(String, String)> = labels
+        .iter()
+        .filter(|(name, _)| email_rules::folder_state(name, &settings.labels, &settings.ignored_labels) == Some(FolderState::Scan))
+        .collect();
+    if scanned.is_empty() && !settings.labels.is_empty() {
+        tracing::warn!("Email scan: no Gmail labels match the chosen folders {:?}", settings.labels);
+    }
+    for (label_name, label_id) in scanned {
         in_folder(format!("Listing: {label_name}"));
-        let ids = gmail.list_messages_by_label_id(&label_id, &label_name, &exclude).await.unwrap_or_else(|error| {
+        let ids = gmail.list_messages_by_label_id(label_id, label_name, &exclude).await.unwrap_or_else(|error| {
             tracing::warn!("Email scan: failed to list label {label_name:?}: {error}");
             Vec::new()
         });
-        add_folder(&mut folders, label_name, without_blocked(ids), ", ");
+        add_folder(&mut folders, label_name.clone(), without_blocked(ids), ", ");
     }
 
     for rule in settings.sender_rules.iter().filter(|rule| rule.mode == RuleMode::Always) {
@@ -880,8 +886,8 @@ async fn scan_folders(state: &AppState, gmail: &GmailClient, tenant: TenantId, s
     let folders = match list_folders(state, gmail, settings).await {
         Ok(folders) => folders,
         Err(error) => {
-            tracing::error!("Email scan: could not read the ignored labels: {error}");
-            state.email_scan.update(|status| status.errors.push("Could not read the ignored folders from Gmail, so nothing was scanned.".to_owned()));
+            tracing::error!("Email scan: could not read the Gmail labels: {error}");
+            state.email_scan.update(|status| status.errors.push("Could not read your Gmail folders, so nothing was scanned.".to_owned()));
             return;
         }
     };
@@ -1704,6 +1710,42 @@ mod tests {
         assert_eq!(world.claude_calls(), 1, "c (in the ignored sublabel) and b and d (in the ignored Newsletters) were not read");
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn the_nearest_folder_choice_decides_so_a_subfolder_can_be_left_out_and_a_deeper_one_put_back() {
+        let world = world("nearestchoice", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
+        {
+            let mut mailbox = world.gmail.mailbox.lock().unwrap();
+            mailbox.labels = vec![
+                ("L0".to_owned(), "Cooking".to_owned()),
+                ("L1".to_owned(), "Cooking/Old".to_owned()),
+                ("L2".to_owned(), "Cooking/Old/Keep".to_owned()),
+                ("L3".to_owned(), "Cooking/Italian".to_owned()),
+                ("L4".to_owned(), "Work".to_owned()),
+            ];
+            for id in ["a", "b", "c", "d", "e", "f"] {
+                mailbox.messages.insert(id.to_owned(), message(id, "x@y.com", vec![part("text/plain", "hello")]));
+            }
+            mailbox.by_label.insert("L0".to_owned(), vec!["a".to_owned()]);
+            mailbox.by_label.insert("L1".to_owned(), vec!["b".to_owned(), "e".to_owned()]);
+            mailbox.by_label.insert("L2".to_owned(), vec!["c".to_owned(), "e".to_owned()]);
+            mailbox.by_label.insert("L3".to_owned(), vec!["d".to_owned()]);
+            mailbox.by_label.insert("L4".to_owned(), vec!["f".to_owned()]);
+        }
+        // Scan Cooking; take Cooking/Old out of it; put Cooking/Old/Keep back. Work is not chosen.
+        world.patch_settings(json!({"labels": ["Cooking", "Cooking/Old/Keep"], "ignored_labels": ["Cooking/Old"]})).await;
+
+        let status = world.scan().await;
+
+        assert_eq!(
+            scanned_subjects(&world).await,
+            ["a", "d", "c"],
+            "Cooking, its other sublabel, and the folder put back; not b (in the one taken out), not f (Work). {status}"
+        );
+        assert_eq!(world.claude_calls(), 3, "e is in the folder put back but also in the one taken out, so it is held back too");
+    }
+
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
     async fn a_scan_that_cannot_read_the_ignored_folders_scans_nothing() {
@@ -1716,7 +1758,7 @@ mod tests {
 
         assert_eq!(scanned_subjects(&world).await, Vec::<String>::new());
         assert_eq!(world.claude_calls(), 0, "mail the user said to ignore must not be read just because the list failed");
-        assert_eq!(status["errors"], json!(["Could not read the ignored folders from Gmail, so nothing was scanned."]));
+        assert_eq!(status["errors"], json!(["Could not read your Gmail folders, so nothing was scanned."]));
     }
 
     #[tokio::test]

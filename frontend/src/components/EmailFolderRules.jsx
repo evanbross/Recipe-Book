@@ -28,6 +28,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getEmailFolders } from '../api/client'
 import { MODE_LABELS, typedPattern, withRule, withoutRule } from '../utils/senderRules'
+import { pathNames, setFolderChecked } from '../utils/folderTree'
 import FolderTree from './FolderTree'
 import styles from './EmailFolderRules.module.css'
 
@@ -56,6 +57,13 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
     onIgnoredLabelsChange(choice === 'ignore' ? withName(ignoredLabels, name) : without(ignoredLabels, name))
   }
 
+  // ai: claude-sonnet-5-5 | 2026-12-19
+  const setChecked = (name, checked) => {
+    const next = setFolderChecked(labels, ignoredLabels, name, checked)
+    onLabelsChange(next.labels)
+    onIgnoredLabelsChange(next.ignoredLabels)
+  }
+
   const addLabel = () => {
     const name = labelInput.trim()
     if (name) choose(name, 'scan')
@@ -69,7 +77,8 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
     setPatternInput('')
   }
 
-  const known = new Set((folders ?? []).map(folder => folder.name))
+  // Every folder, and each parent that exists only because a sublabel does (choices on those are fine).
+  const known = new Set((folders ?? []).flatMap(folder => pathNames(folder.name)))
   const chosenButMissing = [...labels, ...ignoredLabels].filter((name, index, all) => all.indexOf(name) === index && !known.has(name))
 
   return (
@@ -77,13 +86,13 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
       <section aria-labelledby="folder-rules-heading">
         <h4 id="folder-rules-heading" className={styles.heading}>Gmail folders</h4>
         <p className={styles.hint}>
-          Choose which folders to scan and which to ignore. A choice covers the folder&apos;s sublabels, and
-          ignoring wins: mail in an ignored folder is never scanned, even if it is also in a scanned one.
+          Tick the folders to scan. Ticking a folder takes in everything below it; open it to untick the subfolders you
+          don&apos;t want. Mail in a subfolder you unticked is never scanned, even when it is also in a ticked folder.
         </p>
 
         {folders && folders.length === 0 && <p className={styles.hint}>This Gmail account has no folders of its own yet.</p>}
         {folders && folders.length > 0 && (
-          <FolderTree folders={folders} labels={labels} ignoredLabels={ignoredLabels} onChoose={choose} />
+          <FolderTree folders={folders} labels={labels} ignoredLabels={ignoredLabels} onSetChecked={setChecked} />
         )}
 
         {(!folders || chosenButMissing.length > 0) && (

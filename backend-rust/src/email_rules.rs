@@ -91,11 +91,32 @@ pub fn never_exclusion(rules: &[SenderRule]) -> String {
     if patterns.is_empty() { String::new() } else { format!("-from:({})", patterns.join(" OR ")) }
 }
 
+/// What the folder choices say about a Gmail label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderState {
+    /// Its mail is scanned.
+    Scan,
+    /// Its mail is never scanned, even when it is also in a scanned folder.
+    Ignore,
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-19
-/// True when `label` is one of the `ignored` labels or lies under one (`Cooking/Italian`
-/// is under `Cooking`).
-pub fn is_ignored(label: &str, ignored: &[String]) -> bool {
-    ignored.iter().any(|name| label == name || label.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('/')))
+/// The state of `label`, decided by the nearest choice on its path: the label itself, else its
+/// parent, and so on up (`Cooking/Italian/Pasta` looks at itself, `Cooking/Italian`, `Cooking`).
+/// So choosing a folder covers its sublabels, and a choice on a sublabel overrides that for it and
+/// what is below it. A name chosen as both scan and ignore is ignored. `None`: nothing chosen
+/// covers it, so it is not scanned (and, unlike an ignored folder, does not hold mail back).
+pub fn folder_state(label: &str, scan: &[String], ignored: &[String]) -> Option<FolderState> {
+    let mut name = label;
+    loop {
+        if ignored.iter().any(|chosen| chosen == name) {
+            return Some(FolderState::Ignore);
+        }
+        if scan.iter().any(|chosen| chosen == name) {
+            return Some(FolderState::Scan);
+        }
+        name = name.rsplit_once('/')?.0;
+    }
 }
 
 #[cfg(test)]
@@ -155,14 +176,42 @@ mod tests {
         assert_eq!(never_exclusion(&rules), "-from:(a.com OR c@d.org)");
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-19
     #[test]
-    fn an_ignored_label_covers_its_sublabels_but_not_a_label_that_merely_starts_with_its_name() {
+    fn a_choice_covers_the_sublabels_but_not_a_label_that_merely_starts_with_its_name() {
+        let scan = ["Cooking".to_owned()];
         let ignored = ["Newsletters".to_owned()];
-        assert!(is_ignored("Newsletters", &ignored));
-        assert!(is_ignored("Newsletters/Weekly", &ignored));
-        assert!(!is_ignored("Newsletters2", &ignored));
-        assert!(!is_ignored("Cooking/Newsletters", &ignored));
-        assert!(!is_ignored("Cooking", &[]));
+        assert_eq!(folder_state("Cooking", &scan, &ignored), Some(FolderState::Scan));
+        assert_eq!(folder_state("Cooking/Italian/Pasta", &scan, &ignored), Some(FolderState::Scan));
+        assert_eq!(folder_state("Newsletters/Weekly", &scan, &ignored), Some(FolderState::Ignore));
+        assert_eq!(folder_state("Cooking2", &scan, &ignored), None);
+        assert_eq!(folder_state("Work/Cooking", &scan, &ignored), None);
+        assert_eq!(folder_state("Work", &[], &[]), None);
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[test]
+    fn the_nearest_choice_wins_so_a_sublabel_can_be_taken_out_of_a_scanned_folder_and_a_deeper_one_put_back() {
+        let scan = ["Cooking".to_owned(), "Cooking/Old/Keep".to_owned()];
+        let ignored = ["Cooking/Old".to_owned()];
+
+        assert_eq!(folder_state("Cooking/Italian", &scan, &ignored), Some(FolderState::Scan));
+        assert_eq!(folder_state("Cooking/Old", &scan, &ignored), Some(FolderState::Ignore));
+        assert_eq!(folder_state("Cooking/Old/2019", &scan, &ignored), Some(FolderState::Ignore));
+        assert_eq!(folder_state("Cooking/Old/Keep", &scan, &ignored), Some(FolderState::Scan));
+        assert_eq!(folder_state("Cooking/Old/Keep/Deep", &scan, &ignored), Some(FolderState::Scan));
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[test]
+    fn a_name_chosen_both_ways_is_ignored_and_a_scanned_folder_can_sit_inside_an_ignored_one() {
+        let both = ["Cooking".to_owned()];
+        assert_eq!(folder_state("Cooking", &both, &both), Some(FolderState::Ignore));
+
+        let scan = ["Cooking/Italian".to_owned()];
+        let ignored = ["Cooking".to_owned()];
+        assert_eq!(folder_state("Cooking/Italian", &scan, &ignored), Some(FolderState::Scan));
+        assert_eq!(folder_state("Cooking/French", &scan, &ignored), Some(FolderState::Ignore));
     }
 
     #[test]

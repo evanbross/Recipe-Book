@@ -26,7 +26,7 @@
  */
 import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
-import { buildFolderTree, effectiveState, filterTree, parentPaths, pathNames, scanSummary } from '../utils/folderTree'
+import { buildFolderTree, checkState, filterTree, parentPaths, pathNames, scanSummary } from '../utils/folderTree'
 import styles from './FolderTree.module.css'
 
 // With this many folders or fewer the tree starts fully open; with more it starts closed,
@@ -37,11 +37,12 @@ const countText = (count) => (typeof count === 'number' ? count.toLocaleString()
 
 // ai: claude-sonnet-5-5 | 2026-12-19
 /**
- * The Gmail folders as a tree, each with its email count and Scan / Ignore buttons. A choice on a
- * folder covers its sublabels (and ignoring beats scanning), which the rows say. A controlled
- * component: `onChoose(name, 'scan' | 'ignore' | null)` reports a click; the parent saves it.
+ * The Gmail folders as a tree, each with a checkbox and its email count. Ticking a folder takes in
+ * everything below it; open it to untick a subfolder. A folder with some of its subfolders ticked
+ * shows as partly ticked, and clicking it ticks all. A controlled component:
+ * `onSetChecked(name, checked)` reports a click; the parent works out what to save.
  */
-export default function FolderTree({ folders, labels, ignoredLabels, onChoose }) {
+export default function FolderTree({ folders, labels, ignoredLabels, onSetChecked }) {
   const [filter, setFilter] = useState('')
   // path → true/false once the user opens or closes a folder; absent means "the default".
   const [toggled, setToggled] = useState({})
@@ -66,13 +67,12 @@ export default function FolderTree({ folders, labels, ignoredLabels, onChoose })
   const setAll = (open) => setToggled(Object.fromEntries(parentPaths(tree).map(path => [path, open])))
 
   const renderNode = (node, level) => {
-    const own = ignoredLabels.includes(node.path) ? 'ignore' : labels.includes(node.path) ? 'scan' : null
-    const effective = effectiveState(node.path, labels, ignoredLabels)
+    const state = checkState(node, labels, ignoredLabels)
     const hasChildren = node.children.length > 0
     const open = hasChildren && isOpen(node)
     return (
-      <li key={node.path} role="treeitem" aria-level={level} aria-expanded={hasChildren ? open : undefined} aria-selected={effective?.kind === 'scan'}>
-        <div className={`${styles.row} ${effective?.kind === 'scan' ? styles.scanned : ''} ${effective?.kind === 'ignore' ? styles.ignored : ''}`}>
+      <li key={node.path} role="treeitem" aria-level={level} aria-expanded={hasChildren ? open : undefined} aria-selected={state === 'checked'}>
+        <div className={`${styles.row} ${state === 'checked' ? styles.scanned : ''}`}>
           <span className={styles.indent} style={{ width: `${(level - 1) * 1.1}rem` }} aria-hidden="true" />
           {hasChildren ? (
             <button
@@ -84,28 +84,19 @@ export default function FolderTree({ folders, labels, ignoredLabels, onChoose })
               {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </button>
           ) : <span className={styles.twist} aria-hidden="true" />}
-          <Folder size={14} className={styles.icon} aria-hidden="true" />
-          <span className={styles.name} title={node.path}>{node.label}</span>
+          <label className={styles.pick}>
+            <input
+              type="checkbox"
+              className={styles.checkbox}
+              aria-label={node.path}
+              checked={state === 'checked'}
+              ref={element => { if (element) element.indeterminate = state === 'mixed' }}
+              onChange={() => onSetChecked(node.path, state !== 'checked')}
+            />
+            <Folder size={14} className={styles.icon} aria-hidden="true" />
+            <span className={styles.name} title={node.path}>{node.label}</span>
+          </label>
           <span className={styles.count} title="Emails with this label (not counting its sublabels)">{countText(node.folder?.messages)}</span>
-          <span className={styles.choiceGroup} role="group" aria-label={`Choice for ${node.path}`}>
-            <button
-              type="button"
-              className={`${styles.choice} ${own === 'scan' ? styles.choiceScan : ''}`}
-              aria-pressed={own === 'scan'}
-              aria-label={`Scan ${node.path}`}
-              onClick={() => onChoose(node.path, own === 'scan' ? null : 'scan')}
-            >Scan</button>
-            <button
-              type="button"
-              className={`${styles.choice} ${own === 'ignore' ? styles.choiceIgnore : ''}`}
-              aria-pressed={own === 'ignore'}
-              aria-label={`Ignore ${node.path}`}
-              onClick={() => onChoose(node.path, own === 'ignore' ? null : 'ignore')}
-            >Ignore</button>
-          </span>
-          <span className={styles.effect}>
-            {effective?.via && `${effective.kind === 'ignore' ? 'Ignored' : 'Scanned'}, under ${effective.via}`}
-          </span>
         </div>
         {open && (
           <ul role="group" className={styles.list}>
@@ -147,8 +138,9 @@ export default function FolderTree({ folders, labels, ignoredLabels, onChoose })
         </ul>
       )}
       <p className={styles.footnote}>
-        Counts are emails per folder, so an email in two scanned folders is counted twice, and ones already scanned are
-        included. Each scan reads only the new ones.
+        Tick a folder to scan it and everything below it, then open it to untick any subfolder. Counts are emails per
+        folder, so an email in two scanned folders is counted twice, and ones already scanned are included. Each scan
+        reads only the new ones.
       </p>
     </div>
   )
