@@ -301,6 +301,7 @@ function ScanProgressDialog({ scanStatus, autoImport, onClose, onViewReport }) {
   const total = scanStatus.total ?? 0
   const found = scanStatus.imported ?? 0
   const noRecipe = scanStatus.no_recipe ?? 0
+  const duplicates = scanStatus.duplicates ?? 0
   const errorCount = scanStatus.errors?.length ?? 0
 
   const pct = total > 0 ? Math.round((processed / total) * 100) : 0
@@ -360,6 +361,10 @@ function ScanProgressDialog({ scanStatus, autoImport, onClose, onViewReport }) {
             <span className={styles.statValue}>{noRecipe}</span>
             <span className={styles.statLabel}>No recipe</span>
           </div>
+          <div className={styles.statCard}>
+            <span className={styles.statValue}>{duplicates}</span>
+            <span className={styles.statLabel}>Already have it</span>
+          </div>
         </div>
 
         {(isRunning || elapsedMs != null) && (
@@ -396,13 +401,19 @@ const RESULT_LABELS = {
   imported: 'Imported',
   candidate: 'In Review Queue',
   no_recipe: 'No Recipe',
+  duplicate: 'Already Have It',
   error: 'Error',
 }
+
+// ai: claude-sonnet-5-5 | 2026-12-20
+// A duplicate has a title too, but what matters in the report is why it was not added.
+const detailText = (e) => (e.result === 'duplicate' ? e.reason : e.title || e.reason) || ''
 
 const FILTER_OPTIONS = [
   { key: 'all', label: 'All' },
   { key: 'recipe', label: 'Recipes Found' },
   { key: 'no_recipe', label: 'No Recipe' },
+  { key: 'duplicate', label: 'Already Have It' },
   { key: 'error', label: 'Errors' },
 ]
 
@@ -419,7 +430,7 @@ function saveFile(content, filename, mimeType) {
 function buildCsv(report) {
   const header = 'Sender,Subject,Folder,Result,Recipe Title / Reason'
   const rows = report.entries.map(e => {
-    const detail = e.title || e.reason || ''
+    const detail = detailText(e)
     const esc = (s) => `"${String(s).replace(/"/g, '""')}"`
     return [
       esc(e.sender),
@@ -440,6 +451,7 @@ function buildTxt(report) {
     `Processed this scan: ${report.total_processed}`,
     `  Imported / queued: ${report.imported}`,
     `  No recipe:         ${report.no_recipe}`,
+    `  Already have it:   ${report.duplicates ?? 0}`,
     `  Errors:            ${report.error_count}`,
     `Already known (skipped): ${report.already_scanned}`,
     ...(foundText(report) ? [foundText(report)] : []),
@@ -453,7 +465,7 @@ function buildTxt(report) {
     lines.push(`${icon} From: ${e.sender}`)
     lines.push(`    Subject: ${e.subject}`)
     if (e.folder) lines.push(`    Folder:  ${e.folder}`)
-    const detail = e.title ? `Result: ${RESULT_LABELS[e.result]} — "${e.title}"`
+    const detail = e.title && e.result !== 'duplicate' ? `Result: ${RESULT_LABELS[e.result]} — "${e.title}"`
                  : `Result: ${RESULT_LABELS[e.result] ?? e.result}${e.reason ? ' — ' + e.reason : ''}`
     lines.push(`    ${detail}`)
     lines.push('')
@@ -523,6 +535,7 @@ function ScanReportDialog({ onClose }) {
     all: entries.length,
     recipe: entries.filter(e => e.result === 'imported' || e.result === 'candidate').length,
     no_recipe: entries.filter(e => e.result === 'no_recipe').length,
+    duplicate: entries.filter(e => e.result === 'duplicate').length,
     error: entries.filter(e => e.result === 'error').length,
   }
 
@@ -543,6 +556,7 @@ function ScanReportDialog({ onClose }) {
                 {report.total_processed} processed &nbsp;·&nbsp;
                 {report.imported} imported &nbsp;·&nbsp;
                 {report.no_recipe} no recipe &nbsp;·&nbsp;
+                {report.duplicates ?? 0} already have it &nbsp;·&nbsp;
                 {report.error_count} errors &nbsp;·&nbsp;
                 {report.already_scanned} already known
               </p>
@@ -626,8 +640,10 @@ function ScanReportDialog({ onClose }) {
                     </td>
                     <td className={styles.tdSubject} title={e.subject}>{e.subject}</td>
                     <td className={styles.tdFolder} title={e.folder || ''}>{e.folder || '—'}</td>
-                    <td className={styles.tdDetail} title={e.title || e.reason || ''}>
-                      {e.title || <span className={styles.detailMuted}>{e.reason || '—'}</span>}
+                    <td className={styles.tdDetail} title={detailText(e)}>
+                      {e.result === 'duplicate'
+                        ? <span className={styles.detailMuted}>{e.reason || '—'}</span>
+                        : e.title || <span className={styles.detailMuted}>{e.reason || '—'}</span>}
                     </td>
                   </tr>
                 ))}

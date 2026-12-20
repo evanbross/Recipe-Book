@@ -452,6 +452,10 @@ see `folder_state` in `email_rules.rs`; mail in a left-out subfolder is held bac
 Sender rules (`email_rules.rs`) name an address or a domain to always scan, from the whole mailbox, or never scan. The rules
 are saved per household in `app_settings` and become part of the Gmail searches the scan sends. The scan report has a
 "Sender rule…" menu on each row to add one from an email.
+A scan never adds a recipe it already has: an email is skipped once its Gmail ID is recorded, a linked page is skipped when
+its address is already a recipe's source, and any recipe (from the text or a link) whose ingredients list matches a recipe
+in the book, or one waiting in the review queue, is left out and reported as "Already have it" (`known_recipe_with_ingredients`
+in `email_scan.rs`; matched on letters and digits only, never on the title).
 `main.py` starts it instead of FastAPI when `RECIPE_BACKEND=rust` (default
 `python`, set in `backend/.env` or the environment, which wins; the GUI launcher honours
 it too): it runs `cargo build`, starts the API on the free port it picked, and registers
