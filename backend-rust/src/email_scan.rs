@@ -78,7 +78,14 @@ const METADATA_URL_CHARS: usize = 1024;
 pub struct ScanStatus {
     pub running: bool,
     pub processed: usize,
+    /// How many emails this scan will read (what is left after the per-folder limit).
     pub total: usize,
+    /// Emails found in the chosen folders, new or not.
+    pub found: usize,
+    /// New emails found but left for a later scan, because of the per-folder limit.
+    pub waiting: usize,
+    /// The per-folder limit this scan used; 0 means none.
+    pub per_folder_limit: usize,
     pub imported: usize,
     pub already_scanned: usize,
     pub no_recipe: usize,
@@ -106,6 +113,9 @@ struct ScanReport {
     started_at: Option<String>,
     completed_at: Option<String>,
     total_processed: usize,
+    found: usize,
+    waiting: usize,
+    per_folder_limit: usize,
     already_scanned: usize,
     imported: usize,
     no_recipe: usize,
@@ -185,6 +195,9 @@ impl EmailScanState {
             started_at: status.started_at.clone(),
             completed_at: status.last_completed.clone(),
             total_processed: status.processed,
+            found: status.found,
+            waiting: status.waiting,
+            per_folder_limit: status.per_folder_limit,
             already_scanned: status.already_scanned,
             imported: status.imported,
             no_recipe: status.no_recipe,
@@ -907,8 +920,13 @@ async fn scan_folders(state: &AppState, gmail: &GmailClient, tenant: TenantId, s
     };
     let new_ids = choose_messages(&folders.listed, &already_scanned, settings.max_per_folder);
     tracing::info!("Email scan: {total_found} found, {} already scanned, {} to process.", already_scanned.len(), new_ids.len());
+    // New emails in the chosen folders that this scan does not take: the limit held them back.
+    let waiting = folders.names.keys().filter(|id| !already_scanned.contains(*id)).count() - new_ids.len();
     state.email_scan.update(|status| {
         status.total = new_ids.len();
+        status.found = total_found;
+        status.waiting = waiting;
+        status.per_folder_limit = usize::try_from(settings.max_per_folder).unwrap_or(0);
         status.already_scanned = already_scanned.len();
     });
 
@@ -2009,7 +2027,13 @@ mod tests {
         // Cooking takes a (its cap of one); Cooking/Italian takes b (b is in Cooking too, but
         // Cooking's one was a); the inbox takes c. d waits for a later scan.
         assert_eq!(status["total"], 3, "{status}");
+        assert_eq!(
+            (&status["found"], &status["waiting"], &status["per_folder_limit"]),
+            (&json!(4), &json!(1), &json!(1)),
+            "four emails in the folders and inbox; d is left for later because of the limit of one"
+        );
         let (_, report) = world.call(Method::GET, "/email/scan/report").await;
+        assert_eq!((&report["found"], &report["waiting"], &report["per_folder_limit"]), (&json!(4), &json!(1), &json!(1)));
         let folders: Vec<(String, String)> = report["entries"]
             .as_array()
             .unwrap()
@@ -2024,6 +2048,28 @@ mod tests {
                 ("c".to_owned(), "Cooking/Italian + Inbox".to_owned())
             ]
         );
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn with_no_limit_nothing_waits_and_what_an_earlier_scan_read_is_not_counted_as_waiting() {
+        let world = world("nowaiting", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
+        {
+            let mut mailbox = world.gmail.mailbox.lock().unwrap();
+            mailbox.labels = vec![("L0".to_owned(), "Cooking".to_owned())];
+            for id in ["a", "b", "c", "d"] {
+                mailbox.messages.insert(id.to_owned(), message(id, "x@y.com", vec![part("text/plain", "hello")]));
+            }
+            mailbox.by_label.insert("L0".to_owned(), vec!["a".to_owned(), "b".to_owned(), "c".to_owned(), "d".to_owned()]);
+        }
+        world.patch_settings(json!({"max_per_folder": 0})).await;
+        let unlimited = world.scan().await;
+        assert_eq!((&unlimited["found"], &unlimited["total"], &unlimited["waiting"], &unlimited["per_folder_limit"]), (&json!(4), &json!(4), &json!(0), &json!(0)));
+
+        // The same four again: all found, none new, none waiting.
+        let again = world.scan().await;
+        assert_eq!((&again["found"], &again["total"], &again["waiting"]), (&json!(4), &json!(0), &json!(0)), "{again}");
     }
 
     #[test]

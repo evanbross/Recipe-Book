@@ -100,6 +100,52 @@ describe('EmailScanTab', () => {
     expect(updateEmailSettings).toHaveBeenLastCalledWith({ sender_rules: [] })
   })
 
+  // ai: claude-sonnet-5-5 | 2026-12-19
+  it('says how many emails were found and how many wait because of the per-folder limit', async () => {
+    getEmailScanStatus.mockResolvedValue({ ...runningSince(1_000), total: 15, found: 1596, waiting: 1515, per_folder_limit: 3 })
+
+    renderWithProviders(<EmailScanTab />)
+
+    expect(await screen.findByText(/Found 1,596 emails in your folders\./)).toHaveTextContent(
+      'Found 1,596 emails in your folders. 1,515 are waiting for a later scan because Max per folder is 3. Raise it in Settings (0 means no limit) and scan again.',
+    )
+  })
+
+  it('does not talk about waiting when nothing is held back, and uses the singular', async () => {
+    getEmailScanStatus.mockResolvedValue({ ...runningSince(1_000), found: 1, waiting: 0, per_folder_limit: 0 })
+
+    renderWithProviders(<EmailScanTab />)
+
+    expect(await screen.findByText('Found 1 email in your folders.')).toBeInTheDocument()
+    expect(screen.queryByText(/waiting/)).not.toBeInTheDocument()
+  })
+
+  it('says nothing about found emails before the folders have been listed', async () => {
+    getEmailScanStatus.mockResolvedValue(runningSince(1_000))
+
+    renderWithProviders(<EmailScanTab />)
+
+    await screen.findByRole('heading', { name: 'Scanning Gmail…' })
+    expect(screen.queryByText(/in your folders/)).not.toBeInTheDocument()
+  })
+
+  it('repeats it in the scan report', async () => {
+    getEmailScanStatus.mockResolvedValue({ ...IDLE, total: 15, processed: 15, found: 40, waiting: 1, per_folder_limit: 3 })
+    startEmailScan.mockResolvedValue({ status: 'started' })
+    getEmailScanReport.mockResolvedValue({
+      completed_at: '2026-12-19T12:00:00Z', total_processed: 15, imported: 0, no_recipe: 15, error_count: 0, already_scanned: 0,
+      found: 40, waiting: 1, per_folder_limit: 3, entries: [],
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<EmailScanTab />)
+
+    await user.click(await screen.findByRole('button', { name: /Scan Now/ }))
+    await user.click(await screen.findByRole('button', { name: /View Report/ }))
+
+    const notes = await screen.findAllByText(/Found 40 emails in your folders\. 1 is waiting/)
+    expect(notes.length).toBeGreaterThan(0)
+  })
+
   it('ticks the elapsed time while a scan runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     getEmailScanStatus.mockResolvedValue(runningSince(5_000))

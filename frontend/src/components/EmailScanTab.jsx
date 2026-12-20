@@ -271,6 +271,22 @@ export default function EmailScanTab({ onRecipeImported }) {
   )
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+// What the scan found in the chosen folders and how many it left for later. `counts` is the scan
+// status or report: { found, waiting, per_folder_limit }. null until the folders have been listed.
+function foundText(counts) {
+  const found = counts?.found ?? 0
+  if (found === 0) return null
+  const waiting = counts.waiting ?? 0
+  const emails = (count) => `${count.toLocaleString()} ${count === 1 ? 'email' : 'emails'}`
+  let text = `Found ${emails(found)} in your folders.`
+  if (waiting > 0) {
+    text += ` ${waiting.toLocaleString()} ${waiting === 1 ? 'is' : 'are'} waiting for a later scan because Max per folder is ${counts.per_folder_limit}.`
+      + ' Raise it in Settings (0 means no limit) and scan again.'
+  }
+  return text
+}
+
 function formatDuration(ms) {
   if (ms == null || ms < 0) return null
   const s = Math.round(ms / 1000)
@@ -321,6 +337,7 @@ function ScanProgressDialog({ scanStatus, autoImport, onClose, onViewReport }) {
           <p className={styles.scanProgressCount}>
             {processed} of {total > 0 ? total : '…'} emails
           </p>
+          {foundText(scanStatus) && <p className={styles.scanFound}>{foundText(scanStatus)}</p>}
           {isRunning && scanStatus.current_folder && (
             <p className={styles.scanCurrentFolder}>{scanStatus.current_folder}</p>
           )}
@@ -425,6 +442,7 @@ function buildTxt(report) {
     `  No recipe:         ${report.no_recipe}`,
     `  Errors:            ${report.error_count}`,
     `Already known (skipped): ${report.already_scanned}`,
+    ...(foundText(report) ? [foundText(report)] : []),
     '',
     'DETAILS',
     '-'.repeat(60),
@@ -528,6 +546,9 @@ function ScanReportDialog({ onClose }) {
                 {report.error_count} errors &nbsp;·&nbsp;
                 {report.already_scanned} already known
               </p>
+            )}
+            {report && foundText(report) && (
+              <p className={styles.reportNote}>{foundText(report)}</p>
             )}
           </div>
           <button className={styles.modalClose} onClick={onClose} aria-label="Close">
