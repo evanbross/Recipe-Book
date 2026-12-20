@@ -1392,6 +1392,59 @@ mod tests {
         assert_eq!((ingredients_key(Some("")), ingredients_key(Some(" ,. ")), ingredients_key(None)), (String::new(), String::new(), String::new()));
     }
 
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    /// A candidate in the review queue (or, with another `status`, one already dealt with).
+    async fn candidate(db: &TestDatabase, tenant_id: i32, message_id: &str, title: &str, ingredients: &str, status: &str) {
+        let mut connection = db.pool.acquire().await.unwrap();
+        let scanned_email_id =
+            insert_scanned_email(&mut connection, TenantId(tenant_id), message_id, "Subject", "cook@example.com", "candidate").await.unwrap();
+        sqlx::query(
+            "INSERT INTO email_recipe_candidates (tenant_id, scanned_email_id, title, ingredients, status, created_at) \
+             VALUES ($1, $2, $3, $4, $5, now() AT TIME ZONE 'UTC')",
+        )
+        .bind(tenant_id)
+        .bind(scanned_email_id)
+        .bind(title)
+        .bind(ingredients)
+        .bind(status)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_known_recipe_is_found_by_its_ingredients_in_the_book_or_the_review_queue_but_never_across_households() {
+        let db = TestDatabase::fresh().await;
+        let smiths = db.household("smiths").await;
+        let joneses = db.household("joneses").await;
+        db.recipe(smiths, "Grandma's Pancakes", Some("1 cup Flour,\r\n2 EGGS.\n- 1 cup milk"), &[]).await;
+        db.recipe(smiths, "No Ingredients Recipe", None, &[]).await;
+        candidate(&db, smiths, "m1", "Queued Soup", "1 Onion;\n2 cups stock", "pending").await;
+        candidate(&db, smiths, "m2", "Thrown Away Stew", "3 carrots\n4 potatoes", "discarded").await;
+        db.recipe(joneses, "Jones Cake", Some("2 cups sugar\n1 cup butter"), &[]).await;
+        let find = |tenant: i32, ingredients: &str| {
+            let pool = db.pool.clone();
+            let key = ingredients_key(Some(ingredients));
+            async move { known_recipe_with_ingredients(&pool, TenantId(tenant), &key).await.unwrap() }
+        };
+
+        // The Rust key and the SQL expression agree, whatever the case, punctuation or line breaks.
+        assert_eq!(find(smiths, "1 cup flour 2 eggs 1 cup milk").await.as_deref(), Some("Grandma's Pancakes"));
+        assert_eq!(find(smiths, "1 CUP FLOUR\n2 eggs\n1 cup milk!").await.as_deref(), Some("Grandma's Pancakes"));
+        // A candidate still waiting for review counts; one already discarded does not.
+        assert_eq!(find(smiths, "1 onion\n2 cups stock").await.as_deref(), Some("Queued Soup"));
+        assert_eq!(find(smiths, "3 carrots 4 potatoes").await, None);
+        // A list that is only part of a stored one is a different recipe.
+        assert_eq!(find(smiths, "1 cup flour 2 eggs").await, None);
+        // Only this household's recipes are searched.
+        assert_eq!(find(smiths, "2 cups sugar\n1 cup butter").await, None);
+        assert_eq!(find(joneses, "2 cups sugar\n1 cup butter").await.as_deref(), Some("Jones Cake"));
+        // Nothing to compare is never a match, not even for the recipe stored without ingredients.
+        assert_eq!(known_recipe_with_ingredients(&db.pool, TenantId(smiths), "").await.unwrap(), None);
+    }
+
     fn claude_says(text: &str) -> (u16, Value) {
         (200, json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}))
     }
