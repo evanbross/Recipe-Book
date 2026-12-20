@@ -488,6 +488,11 @@ frontend route; `main.py` does both.
 At startup it checks that MinIO answers and the bucket exists, and exits if not, as the Python
 backend does.
 
+To run it for real on a home server, see [`deploy/README.md`](deploy/README.md): a Docker Compose stack
+(Postgres, MinIO, migrations, this API and the built frontend) with `RECIPE_STANDALONE=true`, which skips
+the dev Caddy and binds exactly `API_PORT`, and `SETTINGS_FROM_ENV=1` for the Python migration image, which
+takes its settings from the environment instead of `backend/.env`.
+
 Known differences from FastAPI: a negative `skip`/`limit` on `GET /recipes` and an explicit `null`
 `title`/`tag_ids` on `PATCH /recipes/{id}` are 422 (Python answers 500); the search's
 bad-tsquery fallback keeps the tag filter (Python drops it); a storage failure while deleting a

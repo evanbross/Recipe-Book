@@ -1,0 +1,25 @@
+# The Python side, for the jobs the Rust API doesn't do: running the Alembic migrations (the
+# schema is owned by backend/alembic) and backing up the image bucket. Build context: the
+# repository root, plus a named context "infra" for the sibling ../infra repository that holds
+# zt-common (the backend's shared package). See deploy/README.md.
+FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PATH="/app/backend/.venv/bin:$PATH"
+
+# uv.lock records zt-common as the path ../../infra/zt-common, relative to backend/. With the
+# backend at /app/backend that is /infra/zt-common.
+COPY --from=infra zt-common /infra/zt-common
+
+WORKDIR /app/backend
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY backend/alembic.ini ./
+COPY backend/alembic ./alembic
+COPY backend/app ./app
+COPY backend/scripts ./scripts
+
+RUN useradd --system --uid 10001 app
+USER app
+CMD ["alembic", "upgrade", "head"]

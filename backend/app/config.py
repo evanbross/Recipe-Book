@@ -26,6 +26,7 @@
 # =============================================================================
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 from pydantic import model_validator
@@ -111,11 +112,21 @@ CADDY_APP_NAME=recipe-box
 """
 
 
-def _ensure_env_file() -> None:
-    if not _ENV_FILE.exists():
-        _ENV_FILE.write_text(_ENV_TEMPLATE, encoding="utf-8")
+# ai: claude-sonnet-5-5 | 2026-12-19
+def _ensure_env_file(env_file: Path = _ENV_FILE, environ: Mapping[str, str] = os.environ) -> None:
+    """Dev convenience: with no .env, write a template and stop so it can be filled in.
+
+    A deployment that configures the app through its environment (the container images in
+    deploy/) sets SETTINGS_FROM_ENV=1: it has no .env on purpose, and its image may not be
+    writable. Only that explicit opt-out skips the template, so a developer who forgot to
+    create the file still gets told.
+    """
+    if environ.get("SETTINGS_FROM_ENV") == "1":
+        return
+    if not env_file.exists():
+        env_file.write_text(_ENV_TEMPLATE, encoding="utf-8")
         print(
-            f"[config] No .env file found — created a template at {_ENV_FILE}\n"
+            f"[config] No .env file found — created a template at {env_file}\n"
             "         Fill in the placeholder values and restart the app.",
             file=sys.stderr,
         )

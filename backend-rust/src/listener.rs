@@ -36,6 +36,16 @@ pub async fn bind_first_free(preferred: u16) -> io::Result<TcpListener> {
     ))
 }
 
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// Binds exactly `port` on every interface, and fails if it can't. For a deployment where a
+/// reverse proxy has the port written into its config: moving to another port would leave the
+/// server running and healthy-looking while the proxy talks to nothing.
+pub async fn bind_exact(port: u16) -> io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await.map_err(|error| {
+        io::Error::new(error.kind(), format!("cannot listen on port {port}: {error}"))
+    })
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-16
 /// PermissionDenied counts as "unavailable" too: on Windows a port inside a
 /// Hyper-V/WSL dynamic exclusion range fails to bind with WSAEACCES, not WSAEADDRINUSE.
@@ -71,6 +81,21 @@ mod tests {
         let listener = bind_first_free(free_port).await.unwrap();
 
         assert_eq!(listener.local_addr().unwrap().port(), free_port);
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-19
+    #[tokio::test]
+    async fn bind_exact_takes_the_port_asked_for_and_refuses_to_move_when_it_is_taken() {
+        let probe = bind_first_free(20_000).await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let listener = bind_exact(port).await.unwrap();
+        assert_eq!(listener.local_addr().unwrap().port(), port);
+
+        let error = bind_exact(port).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AddrInUse);
+        assert!(error.to_string().contains(&port.to_string()), "{error}");
     }
 
     #[tokio::test]

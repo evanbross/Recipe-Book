@@ -11,7 +11,7 @@
 
 A Rust (Axum) API at `backend-rust/` (`/health`, tags (list/create categories, list/create/delete tags), the watch list (6), the household (view, invites, remove member), recipes (list/get/create/patch/delete), `/search`, image serving, the image picker (candidates, skip, select-image), tag suggestions, recipe capture (url, html, scan, image), sign-in (Google, password, passkeys), admin/SMTP, the recipe purge and the email scan: every route is ported). It registers its own Caddy route (same id as the
 FastAPI backend, so run one at a time). `main.py` starts it only with `RECIPE_BACKEND=rust`
-(default `python`). It has no Compose file. See `AGENTS.md` and the README's "Rust backend" section.
+(default `python`). The self-hosted deployment (Docker Compose, the Rust API only) is `deploy/`; see `deploy/README.md`. See `AGENTS.md` and the README's "Rust backend" section.
 
 ## SQLAlchemy / Python Datetime
 

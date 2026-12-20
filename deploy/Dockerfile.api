@@ -1,0 +1,32 @@
+# The Rust API (backend-rust). Build context: the repository root.
+FROM rust:1-bookworm AS build
+WORKDIR /src
+
+# Dependencies first, against a stub main, so editing the source doesn't rebuild them.
+COPY backend-rust/Cargo.toml backend-rust/Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+    && cargo build --release --locked \
+    && rm -rf src
+
+COPY backend-rust/src ./src
+# The stub's timestamp could be newer than the real main.rs; make cargo see a change.
+RUN touch src/main.rs && cargo build --release --locked
+
+FROM debian:bookworm-slim
+# ca-certificates: outbound https (Claude, recipe sites, Gmail) and SMTP over TLS.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /data app \
+    && mkdir -p /data/credentials \
+    && chown -R app:app /data
+
+COPY --from=build /src/target/release/recipe-api /usr/local/bin/recipe-api
+
+USER app
+# Behind the web container's fixed upstream: no Caddy registration, no port fallback.
+ENV RECIPE_STANDALONE=true \
+    API_PORT=8001
+EXPOSE 8001
+VOLUME /data
+CMD ["recipe-api"]

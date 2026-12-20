@@ -1,0 +1,130 @@
+<!--
+  Copyright (c) 2026 ZombieTech LLC. All rights reserved.
+
+  SPDX-License-Identifier: PolyForm-Strict-1.0.0
+  See LICENSE in the project root for the full terms.
+
+  Licensing inquiries: license@zombietech.biz
+-->
+
+# Self-hosting Recipe Box
+
+Runs the app on one machine (a home server, say) with Docker Compose, so you can reach it from
+your phone and laptop. Five containers: Postgres, MinIO (recipe images), the migrations (a one-off),
+the Rust API and a web container (the React app plus the proxy that sends `/api` to the API).
+
+Everything here uses the **Rust API** only. The Python backend is not part of this image.
+
+## What was tested
+
+Built and run end to end on Docker 29: all images build, the migrations run on an empty database,
+the API starts, the web container serves the app and proxies `/api`, a password sign-up (with the
+verification email) signs in with an HttpOnly session cookie, recipes and notes save and survive a
+restart, `docker stop` ends the API in about a second, and `backup.sh` writes a database dump and the
+image manifest. **Not tested**: Tailscale, Cloudflare Tunnel, restoring a backup, running on the
+Lenovo itself, and Google sign-in and Gmail from a remote browser (see below).
+
+## Set up
+
+1. Install Docker Engine with the Compose plugin on the server.
+2. Put two repositories side by side (the migration image needs `zt-common` from `infra`):
+   ```
+   projects/recipe-box     this repository
+   projects/infra          the shared infra repository (only its zt-common folder is used)
+   ```
+   If `infra` lives elsewhere, set `INFRA_DIR` in `.env`.
+3. In `deploy/`, copy `.env.example` to `.env` and fill in the required values. Generate each password
+   or key with `openssl rand -hex 24` (hex keeps them safe inside the database URL).
+4. `docker compose up -d --build`. The first build compiles the Rust API in release mode, which takes
+   a while on a small machine; later builds reuse the cached dependencies.
+5. `docker compose ps` should show `postgres`, `minio`, `api` (healthy) and `web` running. `migrate`,
+   `minio-init` and `minio-perms` run once and exit with status 0.
+
+The app is then at `http://localhost:8080` on that machine. It is bound to the machine itself on
+purpose (`WEB_BIND=127.0.0.1`), so nothing else on your network can reach it until you decide how.
+
+## Reaching it from your phone: Tailscale
+
+Tailscale makes the server and your devices one private network, with no open ports on your router,
+and can give the app a real HTTPS address, which passkeys and secure cookies need.
+
+1. Install Tailscale on the server and on each phone and laptop; sign in to the same account.
+2. In the Tailscale admin console, turn on **MagicDNS** and **HTTPS certificates**.
+3. On the server: `sudo tailscale serve --bg 8080`. It prints the address, like
+   `https://lenovo.your-tailnet.ts.net`.
+4. Put exactly that address in `.env` as `APP_PUBLIC_URL` (no trailing slash), then
+   `docker compose up -d`. The API only accepts writes from that origin, so a mismatch shows up as
+   "Request from an untrusted origin."
+
+Later, to open it to people outside your tailnet, add a Cloudflare Tunnel (a `cloudflared` container
+pointing at `http://web:80`), set `APP_PUBLIC_URL` to its public address, and put Cloudflare Access in
+front of it. Don't expose the app directly without something like that.
+
+## Signing in
+
+- Put your email in `AUTH_ALLOWED_EMAILS`, and in `AUTH_ADMIN_EMAILS` to be an administrator.
+- **Password sign-up needs outgoing email** to send the verification link, so fill in the `SMTP_*`
+  settings in `.env` first (any provider's SMTP relay will do), or set them as an admin in the app once
+  you can sign in another way.
+- **Passkeys** work once the app is on its HTTPS address.
+- **Google sign-in and connecting Gmail do not work from a remote browser.** They use Google's Desktop
+  OAuth flow, which sends the browser back to `http://localhost:8001`, and on your phone that is the
+  phone. They work if that port reaches the server: the API's port 8001 is published on the server's
+  loopback only, so from a laptop run `ssh -L 8001:localhost:8001 <server>` first, then use Settings
+  as usual. Put the Google OAuth client file in the API's volume with
+  `docker compose cp google_credentials.json api:/data/credentials/` (not tested). Connecting Gmail once is
+  enough; the saved token stays in that volume. A proper fix, a Web OAuth client with a registered
+  redirect on the public address, is not built yet.
+
+## Updating
+
+```
+git pull
+docker compose up -d --build
+```
+
+The `migrate` container runs every new database migration before the API starts, and the API will not
+start if a migration fails.
+
+## Backups
+
+`./backup.sh` writes `backups/<UTC time>/` holding `database.dump` (Postgres custom format) and
+`images/` (every recipe image with its metadata, via `backend/scripts/backup_minio.py`), and keeps the
+newest 14 (`BACKUP_KEEP`). Schedule it, for example daily at 03:30:
+
+```
+30 3 * * *  /path/to/recipe-box/deploy/backup.sh >> /var/log/recipe-box-backup.log 2>&1
+```
+
+**These are on the same disk as the data.** They guard against a bad update or a deleted recipe, not a
+failed disk, so also copy `backups/` to another machine (`rsync`, a USB drive, a cloud bucket). The
+database is the part you can't recreate; the images are recipes you can re-capture.
+
+To restore the database (not tested here), into a stopped-then-started stack:
+
+```
+docker compose exec -T postgres pg_restore -U recipe_user -d recipe_db --clean --if-exists < backups/<time>/database.dump
+```
+
+`backend/scripts/backup_minio.py restore --help` describes restoring the images into any S3 store.
+
+## What lives where
+
+| Thing | Where |
+| --- | --- |
+| Database | volume `pgdata` |
+| Recipe images | volume `miniodata` (not reachable from outside; the API serves them to signed-in households only) |
+| Gmail token, Google OAuth file | volume `appdata`, at `/data/credentials` |
+| Secrets | `deploy/.env`, which git ignores |
+
+Only two ports are published, both on the server's loopback: `8080` (the app) and `8001` (the API, for
+the Google redirect above). Postgres and MinIO are reachable only from the other containers.
+
+`docker compose down` keeps your data; `docker compose down -v` deletes it.
+
+## Known limits
+
+- MinIO's own image is no longer published, so this uses the same frozen community mirror as the dev
+  setup (pinned by digest). It works, but it gets no updates. The app talks plain S3, so it can move to
+  another S3 store later.
+- Keep an eye on `ANTHROPIC_API_KEY` spend: every capture, scan and tag suggestion is a paid call.

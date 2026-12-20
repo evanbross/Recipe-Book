@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Backs up the database and the recipe images into deploy/backups/<UTC timestamp>/, and keeps
+# the newest BACKUP_KEEP of them (default 14). Run it from anywhere; schedule it with cron:
+#   30 3 * * *  /path/to/recipe-box/deploy/backup.sh >> /var/log/recipe-box-backup.log 2>&1
+#
+# This is a copy on the SAME machine: it protects against a bad migration or a deleted recipe,
+# not against the disk dying. Copy deploy/backups somewhere else too (see README.md).
+set -euo pipefail
+
+# Git Bash on Windows rewrites arguments that look like Unix paths (/out/images) before docker
+# sees them. Harmless everywhere else.
+export MSYS_NO_PATHCONV=1
+
+cd "$(dirname "$0")"
+keep="${BACKUP_KEEP:-14}"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+dir="backups/$stamp"
+mkdir -p "$dir"
+
+# Remove the half-written folder if anything below fails, so a broken backup is never kept
+# looking like a good one.
+trap 'status=$?; if [ "$status" -ne 0 ]; then rm -rf "$dir"; echo "backup failed ($status); removed $dir" >&2; fi' EXIT
+
+# Custom format: compressed, and pg_restore can restore all or part of it.
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' > "$dir/database.dump"
+if [ ! -s "$dir/database.dump" ]; then
+  echo "the database dump is empty" >&2
+  exit 1
+fi
+
+# Every image with its content type, metadata and tags, in a form any S3 store can take back.
+docker compose run --rm -T --no-deps --user "$(id -u):$(id -g)" -v "./$dir:/out" \
+  migrate python scripts/backup_minio.py backup --out /out/images
+
+# Newest first; everything past the first $keep goes.
+ls -1d backups/*/ | sort -r | tail -n +"$((keep + 1))" | xargs -r rm -rf
+
+echo "backup written to deploy/$dir ($(du -sh "$dir" | cut -f1))"

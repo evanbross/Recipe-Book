@@ -76,14 +76,43 @@ where
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-16
-/// Resolves when the process is asked to stop (Ctrl-C).
+/// Resolves when the process is asked to stop: Ctrl-C, or SIGTERM, which is what
+/// `docker stop` sends (without handling it the container would be killed after its grace period).
 async fn shutdown_signal() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::error!("could not listen for Ctrl-C: {error}");
-        // Without a signal handler the only way out is to be killed, so never resolve.
-        std::future::pending::<()>().await;
+    #[cfg(unix)]
+    let terminated = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut stream) => {
+                stream.recv().await;
+            }
+            Err(error) => {
+                tracing::error!("could not listen for SIGTERM: {error}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminated = std::future::pending::<()>();
+
+    let interrupted = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!("could not listen for Ctrl-C: {error}");
+            // This signal can't arrive, but the other one still can, so don't resolve.
+            std::future::pending::<()>().await;
+        }
+    };
+
+    tokio::select! {
+        () = interrupted => {}
+        () = terminated => {}
     }
 }
+
+// ai: claude-sonnet-5-5 | 2026-12-19
+/// `RECIPE_STANDALONE=true`: run behind a fixed reverse proxy instead of the shared dev Caddy.
+/// The API doesn't register with Caddy and binds exactly `API_PORT`, failing rather than
+/// moving to another port the proxy doesn't know about.
+const STANDALONE_VAR: &str = "RECIPE_STANDALONE";
 
 // ai: claude-sonnet-5-5 | 2026-12-16
 #[tokio::main]
@@ -97,7 +126,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let preferred_port = env_or("API_PORT", DEFAULT_PREFERRED_PORT)?;
     let app_name = env_or("CADDY_APP_NAME", DEFAULT_APP_NAME.to_owned())?;
-    let caddy = CaddyClient::new(&app_name)?;
+    let standalone = env_or(STANDALONE_VAR, false)?;
+    let caddy = if standalone { None } else { Some(CaddyClient::new(&app_name)?) };
 
     // Connected before binding: a bad URL or an unreachable database should stop startup, not
     // leave a server that registers with Caddy and then fails every request.
@@ -113,7 +143,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let storage = storage::Storage::new(&settings.storage);
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
-    let listener = listener::bind_first_free(preferred_port).await?;
+    let listener = if standalone {
+        listener::bind_exact(preferred_port).await?
+    } else {
+        listener::bind_first_free(preferred_port).await?
+    };
     let port = listener.local_addr()?.port();
     if port != preferred_port {
         tracing::info!("port {preferred_port} is unavailable; using {port}");
@@ -128,6 +162,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         api_port: port,
         passkey_flows: std::sync::Arc::new(google_oauth::PendingStore::new(passkey_routes::FLOW_TTL)),
         email_scan: std::sync::Arc::new(email_scan::EmailScanState::new()),
+    };
+
+    let Some(caddy) = caddy else {
+        tracing::info!("[READY] standalone: listening on port {port}");
+        axum::serve(listener, router(state)).with_graceful_shutdown(shutdown_signal()).await?;
+        return Ok(());
     };
 
     // Registered after binding, from the port that was really bound, so Caddy can

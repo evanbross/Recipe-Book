@@ -1,0 +1,160 @@
+# Recipe Box, self-hosted: Postgres, MinIO, the migrations, the Rust API and the web container.
+# Run from this folder after copying .env.example to .env (see README.md):
+#   docker compose up -d --build
+name: recipe-box
+
+# Settings both the API and the Python tools read (the tools' Settings insist on all of them
+# to start, even when a job like the migrations uses few). Defaults match backend/app/config.py.
+x-shared-env: &shared-env
+  DATABASE_URL: postgresql://recipe_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/recipe_db
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in deploy/.env}
+  CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}
+  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}
+  MINIO_BUCKET_NAME: recipe-images
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in deploy/.env}
+  # There is no backend/.env here on purpose; don't write a template (backend/app/config.py).
+  SETTINGS_FROM_ENV: "1"
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: recipe_user
+      POSTGRES_DB: recipe_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recipe_user -d recipe_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # MinIO runs as an unprivileged user, but a new named volume belongs to root: hand it over
+  # once, before MinIO starts (a no-op afterwards).
+  minio-perms:
+    image: bitnamilegacy/minio:latest@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+    user: "0:0"
+    entrypoint: ["sh", "-c", "chown -R 1001:1001 /data"]
+    volumes:
+      - miniodata:/data
+    restart: "no"
+
+  # Same pinned mirror as the dev infra stack (the upstream image is no longer published; see
+  # ../../infra/docker-compose.yml). Recipe images only: it is not published to the host.
+  minio:
+    image: bitnamilegacy/minio:latest@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}
+    command: server /data --console-address ":9001"
+    depends_on:
+      minio-perms:
+        condition: service_completed_successfully
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # The API refuses to start without its bucket, so create it (a no-op once it exists).
+  minio-init:
+    image: bitnamilegacy/minio-client@sha256:00dcc4e58ada0df45bb7d9ee435af98295f96c27c3c68292ce78ec700a87b511
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}
+    entrypoint: ["sh", "-c"]
+    command:
+      - mc alias set store http://minio:9000 "$$MINIO_ACCESS_KEY" "$$MINIO_SECRET_KEY" && mc mb --ignore-existing store/recipe-images
+    restart: "no"
+
+  # One-off: brings the schema to the latest migration, then exits. The API waits for it.
+  # Also the image `docker compose run tools ...` uses for backups.
+  migrate:
+    build: &tools-build
+      context: ..
+      dockerfile: deploy/Dockerfile.tools
+      additional_contexts:
+        infra: ${INFRA_DIR:-../../infra}
+    image: recipe-box-tools
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *shared-env
+    restart: "no"
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: recipe-box-api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *shared-env
+      # Where the browser reaches the app, no trailing slash: the origin that is allowed to
+      # write, the sign-in cookie's site, and the passkeys' relying-party host.
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:?set APP_PUBLIC_URL in deploy/.env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      API_PUBLIC_PREFIX: /api
+      AUTH_ALLOWED_EMAILS: ${AUTH_ALLOWED_EMAILS:-}
+      AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
+      DEFAULT_TENANT_SLUG: default
+      SESSION_LIFETIME_DAYS: ${SESSION_LIFETIME_DAYS:-30}
+      REAUTH_WINDOW_MINUTES: 10
+      GOOGLE_CREDENTIALS_FILE: /data/credentials/google_credentials.json
+      GOOGLE_TOKEN_FILE: /data/credentials/gmail_token.json
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-noreply@recipe-box.local}
+      EMAIL_SCAN_LABELS: ${EMAIL_SCAN_LABELS:-Cooking}
+      EMAIL_SCAN_INBOX_LOOKBACK_DAYS: 30
+      EMAIL_SCAN_MAX_PER_FOLDER: 50
+    volumes:
+      # Gmail's saved token and the Google OAuth client file live here.
+      - appdata:/data
+    ports:
+      # Loopback only. Google sign-in and the Gmail connect redirect the browser to
+      # localhost:8001 (see README.md), which has to reach this port.
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8001 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q 200"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    image: recipe-box-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      # Loopback by default: Tailscale serve (or a tunnel) on this machine fronts it. Set
+      # WEB_BIND=0.0.0.0 to reach it directly from the home network.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
+
+volumes:
+  pgdata:
+  miniodata:
+  appdata:

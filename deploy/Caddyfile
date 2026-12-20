@@ -1,0 +1,29 @@
+# Plain HTTP on :80 inside the container. HTTPS, if any, is added in front of it (Tailscale
+# serve, a Cloudflare Tunnel), so the browser sees one https origin and this stays simple.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	# The API answers on its own paths; /api is only how the browser reaches it.
+	handle_path /api/* {
+		reverse_proxy api:8001
+	}
+
+	# The single-page app: any other path is a client-side route.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

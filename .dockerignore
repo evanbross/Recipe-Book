@@ -1,0 +1,17 @@
+# What the deploy images never need, and what must never end up inside one: local secrets,
+# the dev virtualenv, build output and git history.
+.git
+.claude
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.pyc
+backend-rust/target
+frontend/dist
+backend/.env
+backend/credentials
+backend/backups
+deploy/.env
+deploy/backups
+tmp
+*.log
