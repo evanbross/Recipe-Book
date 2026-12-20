@@ -100,6 +100,7 @@ export default function AddRecipe() {
   const [captureProgress, setCaptureProgress] = useState(null)
   const [captureAll, setCaptureAll] = useState(false)
   const [captureLimit, setCaptureLimit] = useState(10)
+  const [showAllLinks, setShowAllLinks] = useState(false)
 
   const scanMutation = useMutation({
     mutationFn: () => scanMode === 'url'
@@ -107,15 +108,20 @@ export default function AddRecipe() {
       : scanForLinks({ html: scanHtml, base_url: scanBaseUrl }),
     onSuccess: (data) => {
       setScannedLinks(data.links)
-      setSelectedUrls(new Set(data.links.filter(l => l.same_origin).map(l => l.url)))
+      // Start with the probable recipes the book doesn't have; a page with none shows every link.
+      setShowAllLinks(!data.links.some(l => l.likely_recipe))
+      setSelectedUrls(new Set(data.links.filter(l => l.likely_recipe && !l.already_have).map(l => l.url)))
     },
     onError: (e) => toast.error(e?.response?.data?.detail || 'Scan failed'),
   })
 
+  const shownLinks = scannedLinks ? scannedLinks.filter(l => showAllLinks || l.likely_recipe || l.already_have) : []
+  // Ticked links that are on screen: a link hidden by "Only recipe links" is never captured.
+  const chosenUrls = shownLinks.filter(l => selectedUrls.has(l.url)).map(l => l.url)
   const isLoading = urlMutation.isPending || manualMutation.isPending
 
   async function captureSelected() {
-    let urls = [...selectedUrls]
+    let urls = chosenUrls
     if (!urls.length) return
     if (!captureAll) {
       urls = urls.slice(0, captureLimit)
@@ -300,12 +306,22 @@ export default function AddRecipe() {
               <>
                 <div className={styles.linkList}>
                   <div className={styles.linkListHeader}>
-                    <span>{scannedLinks.length} links found</span>
+                    <span>
+                      {shownLinks.length} {showAllLinks ? 'links' : 'recipe links'} shown
+                      {!showAllLinks && scannedLinks.length > shownLinks.length && ` (${scannedLinks.length - shownLinks.length} other links hidden)`}
+                    </span>
                     <div style={{ display: 'flex', gap: '0.75rem' }}>
                       <button
                         type="button"
                         className={styles.scanModeBtn}
-                        onClick={() => setSelectedUrls(new Set(scannedLinks.map(l => l.url)))}
+                        onClick={() => setShowAllLinks(show => !show)}
+                      >
+                        {showAllLinks ? 'Only recipe links' : 'Show all links'}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.scanModeBtn}
+                        onClick={() => setSelectedUrls(new Set(shownLinks.filter(l => !l.already_have).map(l => l.url)))}
                       >
                         Select all
                       </button>
@@ -318,7 +334,7 @@ export default function AddRecipe() {
                       </button>
                     </div>
                   </div>
-                  {scannedLinks.map(link => {
+                  {shownLinks.map(link => {
                     const checked = selectedUrls.has(link.url)
                     return (
                       <label
@@ -339,6 +355,7 @@ export default function AddRecipe() {
                           <div className={styles.linkTitle}>{link.title || '(no title)'}</div>
                           <div className={styles.linkUrl}>{link.url}</div>
                         </div>
+                        {link.already_have && <span className={styles.externalBadge}>in your book</span>}
                         {!link.same_origin && <span className={styles.externalBadge}>external</span>}
                       </label>
                     )
@@ -354,10 +371,10 @@ export default function AddRecipe() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                       <button
                         className="btn btn-primary"
-                        disabled={selectedUrls.size === 0}
+                        disabled={chosenUrls.length === 0}
                         onClick={captureSelected}
                       >
-                        Capture {captureAll ? selectedUrls.size : Math.min(selectedUrls.size, captureLimit || 0)} Recipe{((captureAll ? selectedUrls.size : Math.min(selectedUrls.size, captureLimit || 0)) !== 1) ? 's' : ''}
+                        Capture {captureAll ? chosenUrls.length : Math.min(chosenUrls.length, captureLimit || 0)} Recipe{((captureAll ? chosenUrls.length : Math.min(chosenUrls.length, captureLimit || 0)) !== 1) ? 's' : ''}
                       </button>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer', fontSize: '0.85rem' }}>
                         <input
@@ -373,7 +390,7 @@ export default function AddRecipe() {
                           <input
                             type="number"
                             min={1}
-                            max={selectedUrls.size || 1}
+                            max={chosenUrls.length || 1}
                             value={captureLimit}
                             onChange={e => setCaptureLimit(Math.max(1, parseInt(e.target.value, 10) || 0))}
                             style={{ width: '3.5rem', padding: '0.25rem 0.4rem', fontSize: '0.85rem' }}
@@ -382,7 +399,7 @@ export default function AddRecipe() {
                         </label>
                       )}
                     </div>
-                    <span className={styles.hint}>{selectedUrls.size} of {scannedLinks.length} selected</span>
+                    <span className={styles.hint}>{chosenUrls.length} of {shownLinks.length} selected</span>
                   </div>
                 )}
               </>
