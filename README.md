@@ -429,7 +429,7 @@ API, since there is no Rust SDK). Fetching a user-supplied URL goes through `pag
 non-http(s) URLs and any host that resolves to a loopback, private, link-local or other non-public address, checks
 every redirect hop again, and connects only to the addresses it validated (no second DNS lookup, no proxies).
 Recipe capture is ported too: `/capture/url` (fetches the page), `/capture/html` (the browser extension's
-route), `/capture/scan` (links on a page), `/capture/image` (a photo, read by Claude vision) and `/capture/file`
+route), `/capture/scan` (links on a page, each marked `likely_recipe` when it is a same-site link in the page's content and not an obvious tag, category, paging or file link, and `already_have` when its address is already a recipe's source; the Bulk Import tab starts from the likely ones the book lacks), `/capture/image` (a photo, read by Claude vision) and `/capture/file`
 (a PDF, sent to Claude as a document, or a text file; the Python backend has no such route). Pages are parsed
 with `scraper` (`page_parser.rs`), a complete JSON-LD recipe is used as is and anything else goes to Claude
 (`extraction.rs`), and the site's "Source" tag is created on demand (`sources.rs`).

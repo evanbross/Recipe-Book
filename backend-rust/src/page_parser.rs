@@ -46,6 +46,9 @@ pub struct PageLink {
     pub url: String,
     pub title: Option<String>,
     pub same_origin: bool,
+    /// Could be a recipe page: on the same site, in the page's own content (not its menu,
+    /// header, footer or sidebar) and not an obvious tag, category, author, paging or file link.
+    pub likely_recipe: bool,
 }
 
 fn selector(css: &str) -> Selector {
@@ -268,9 +271,40 @@ fn origin_of(url: &Url) -> (String, Option<String>, Option<u16>) {
     (url.scheme().to_owned(), url.host_str().map(str::to_lowercase), url.port_or_known_default())
 }
 
-// ai: claude-sonnet-5-5 | 2026-12-18
+/// Path segments of pages that list or describe a site rather than hold one recipe.
+const NON_RECIPE_SEGMENTS: [&str; 22] = [
+    "tag", "tags", "category", "categories", "author", "authors", "page", "feed", "wp-admin", "wp-json", "wp-content", "search", "cart",
+    "login", "about", "contact", "privacy", "privacy-policy", "terms", "shop", "subscribe", "newsletter",
+];
+/// Query parameters of paging, search and sharing links.
+const NON_RECIPE_PARAMETERS: [&str; 5] = ["s", "page", "paged", "replytocom", "share"];
+/// Elements whose links are the site's furniture, not the page's content.
+const CHROME_ELEMENTS: [&str; 5] = ["nav", "header", "footer", "aside", "form"];
+
+/// Whether a link's address could be a single recipe's page.
+fn address_could_be_a_recipe(url: &Url) -> bool {
+    let segments: Vec<String> = url.path_segments().map(|parts| parts.filter(|part| !part.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default();
+    let Some(last) = segments.last() else {
+        return false;
+    };
+    let is_file = last.rsplit_once('.').is_some_and(|(_, extension)| !matches!(extension, "html" | "htm" | "php" | "asp" | "aspx"));
+    let is_listing = segments.iter().any(|segment| NON_RECIPE_SEGMENTS.contains(&segment.as_str()));
+    let is_paging = url.query_pairs().any(|(name, _)| NON_RECIPE_PARAMETERS.contains(&name.as_ref()));
+    !is_file && !is_listing && !is_paging
+}
+
+/// Whether the anchor sits inside the page's menu, header, footer, sidebar or a form.
+fn in_page_chrome(anchor: ElementRef<'_>) -> bool {
+    anchor.ancestors().filter_map(ElementRef::wrap).any(|ancestor| {
+        let element = ancestor.value();
+        CHROME_ELEMENTS.contains(&element.name()) || element.attr("role").is_some_and(|role| role.eq_ignore_ascii_case("navigation"))
+    })
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-20
 /// Every http(s) link on the page, absolute, without fragments, de-duplicated, the page's
-/// own address left out, same-origin links first.
+/// own address left out, same-origin links first. A link that appears both in the menu and in
+/// the content counts as content.
 pub fn extract_links(html: &str, base_url: &str) -> Vec<PageLink> {
     let document = Html::parse_document(html);
     let base = Url::parse(base_url).ok();
@@ -281,8 +315,8 @@ pub fn extract_links(html: &str, base_url: &str) -> Vec<PageLink> {
         clean.to_string()
     });
 
-    let mut seen = std::collections::HashSet::new();
-    let (mut same, mut other) = (Vec::new(), Vec::new());
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut links: Vec<PageLink> = Vec::new();
     for anchor in document.select(&selector("a[href]")) {
         let href = anchor.value().attr("href").unwrap_or_default().trim();
         if href.is_empty() || ["#", "javascript:", "mailto:", "tel:"].iter().any(|prefix| href.starts_with(prefix)) {
@@ -300,7 +334,13 @@ pub fn extract_links(html: &str, base_url: &str) -> Vec<PageLink> {
         }
         url.set_fragment(None);
         let clean = url.to_string();
-        if base_clean.as_deref() == Some(clean.as_str()) || !seen.insert(clean.clone()) {
+        if base_clean.as_deref() == Some(clean.as_str()) {
+            continue;
+        }
+        let same_origin = base_origin.as_ref() == Some(&origin_of(&url));
+        let likely_recipe = same_origin && address_could_be_a_recipe(&url) && !in_page_chrome(anchor);
+        if let Some(&index) = seen.get(&clean) {
+            links[index].likely_recipe |= likely_recipe;
             continue;
         }
 
@@ -313,12 +353,12 @@ pub fn extract_links(html: &str, base_url: &str) -> Vec<PageLink> {
         } else {
             Some(raw_title.chars().take(MAX_LINK_TITLE_CHARS).collect())
         };
-        let same_origin = base_origin.as_ref() == Some(&origin_of(&url));
-        let link = PageLink { url: clean, title, same_origin };
-        if same_origin { same.push(link) } else { other.push(link) }
+        seen.insert(clean.clone(), links.len());
+        links.push(PageLink { url: clean, title, same_origin, likely_recipe });
     }
-    same.extend(other);
-    same
+    // Same-origin links first, each group in page order.
+    let (same, other): (Vec<PageLink>, Vec<PageLink>) = links.into_iter().partition(|link| link.same_origin);
+    same.into_iter().chain(other).collect()
 }
 
 #[cfg(test)]
@@ -326,6 +366,52 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    // ai: claude-sonnet-5-5 | 2026-12-20
+    #[test]
+    fn only_content_links_to_pages_on_the_same_site_are_likely_recipes() {
+        let html = r#"
+            <header><a href="/recipes/menu-only">Menu only</a></header>
+            <nav><a href="/recipes/both">Both</a></nav>
+            <main>
+              <a href="/recipes/both">Both</a>
+              <a href="/recipes/lentil-soup/">Lentil soup</a>
+              <a href="https://other.example/recipes/pie">Pie elsewhere</a>
+              <a href="/category/soups">Soups</a>
+              <a href="/recipes/page/2">Next</a>
+              <a href="/blog/?s=soup">Search</a>
+              <a href="/blog?paged=3">More</a>
+              <a href="/photos/soup.jpg">Photo</a>
+              <a href="/about">About</a>
+              <a href="/">Home</a>
+              <a href="/old/post.html">Old post</a>
+            </main>
+            <aside><a href="/recipes/sidebar">Sidebar</a></aside>
+            <footer><a href="/recipes/footer">Footer</a></footer>"#;
+
+        let links = extract_links(html, "https://blog.example/recipes/");
+        let likely: Vec<(&str, bool)> = links.iter().map(|link| (link.url.as_str(), link.likely_recipe)).collect();
+
+        assert_eq!(
+            likely,
+            [
+                ("https://blog.example/recipes/menu-only", false),
+                ("https://blog.example/recipes/both", true),
+                ("https://blog.example/recipes/lentil-soup/", true),
+                ("https://blog.example/category/soups", false),
+                ("https://blog.example/recipes/page/2", false),
+                ("https://blog.example/blog/?s=soup", false),
+                ("https://blog.example/blog?paged=3", false),
+                ("https://blog.example/photos/soup.jpg", false),
+                ("https://blog.example/about", false),
+                ("https://blog.example/", false),
+                ("https://blog.example/old/post.html", true),
+                ("https://blog.example/recipes/sidebar", false),
+                ("https://blog.example/recipes/footer", false),
+                ("https://other.example/recipes/pie", false),
+            ]
+        );
+    }
 
     const BASE: &str = "https://blog.example/posts/pie";
 

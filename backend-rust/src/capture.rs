@@ -351,6 +351,10 @@ pub struct ScannedLink {
     url: String,
     title: Option<String>,
     same_origin: bool,
+    /// Could be a recipe page (see `page_parser::PageLink`).
+    likely_recipe: bool,
+    /// This address is already the source of a recipe in the household's book.
+    already_have: bool,
 }
 
 #[derive(Serialize)]
@@ -366,10 +370,11 @@ fn unprocessable(message: &str) -> ApiError {
 
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// `POST /capture/scan`: the links on a page (fetched from `url`, or given as `html` with its
-/// `base_url`), for the bulk-capture review. Nothing is saved.
+/// `base_url`), for the bulk-capture review, marking the ones that look like recipe pages and
+/// the ones already in the book. Nothing is saved.
 pub async fn scan_for_links(
     State(state): State<AppState>,
-    _auth: AuthContext,
+    auth: AuthContext,
     ValidJson(payload): ValidJson<ScanRequest>,
 ) -> Result<Json<ScanResponse>, ApiError> {
     let url = payload.url.filter(|url| !url.is_empty());
@@ -405,8 +410,25 @@ pub async fn scan_for_links(
         tracing::error!("[scan] Link extraction failed for {source_url}: {error}");
         ApiError::Detail(StatusCode::INTERNAL_SERVER_ERROR, "Failed to extract links from the page.".to_owned())
     })?;
-    let links: Vec<ScannedLink> =
-        links.into_iter().map(|link| ScannedLink { url: link.url, title: link.title, same_origin: link.same_origin }).collect();
+    let addresses: Vec<&str> = links.iter().map(|link| link.url.as_str()).collect();
+    let known: std::collections::HashSet<String> =
+        sqlx::query_scalar("SELECT source_url FROM recipes WHERE tenant_id = $1 AND source_url = ANY($2)")
+            .bind(auth.tenant_id.0)
+            .bind(&addresses)
+            .fetch_all(&state.pool)
+            .await?
+            .into_iter()
+            .collect();
+    let links: Vec<ScannedLink> = links
+        .into_iter()
+        .map(|link| ScannedLink {
+            already_have: known.contains(&link.url),
+            url: link.url,
+            title: link.title,
+            same_origin: link.same_origin,
+            likely_recipe: link.likely_recipe,
+        })
+        .collect();
     Ok(Json(ScanResponse { total: links.len(), links, source_url: Some(source_url) }))
 }
 
@@ -881,21 +903,34 @@ mod tests {
     async fn scans_links_from_given_html_or_a_fetched_page() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
-        let links = r#"<a href="/a">First</a><a href="https://elsewhere.example/b">Out</a><a href="/a">Dup</a>"#;
+        let links = r#"<nav><a href="/menu">Menu</a></nav><a href="/a">First</a><a href="https://elsewhere.example/b">Out</a><a href="/a">Dup</a><a href="/c">Cooked</a>"#;
         let (port, _) = serve_pages(vec![StaticPage::ok("/index", "text/html", links), StaticPage::status("/down", 500)]).await;
         let app = database.app_with_all(
             crate::test_support::unreachable_storage(), claude_at("http://127.0.0.1:1"), PageFetcher::for_tests(&[port], 1 << 20),
         );
         let strict = database.app();
         let token = Some(me.token.as_str());
+        let base = format!("http://127.0.0.1:{port}");
+        // /c is already a recipe's source here, and another household's source never counts.
+        let other = database.signed_in("theirs", false).await;
+        database.recipe(me.tenant_id, "Cooked", None, &[]).await;
+        database.recipe(other.tenant_id, "Theirs", None, &[]).await;
+        sqlx::query("UPDATE recipes SET source_url = CASE tenant_id WHEN $1 THEN $2 ELSE $3 END")
+            .bind(me.tenant_id)
+            .bind(format!("{base}/c"))
+            .bind(format!("{base}/a"))
+            .execute(&database.pool)
+            .await
+            .unwrap();
         let expected = |base: &str| {
             json!({"links": [
-                {"url": format!("{base}/a"), "title": "First", "same_origin": true},
-                {"url": "https://elsewhere.example/b", "title": "Out", "same_origin": false},
-            ], "total": 2, "source_url": format!("{base}/index")})
+                {"url": format!("{base}/menu"), "title": "Menu", "same_origin": true, "likely_recipe": false, "already_have": false},
+                {"url": format!("{base}/a"), "title": "First", "same_origin": true, "likely_recipe": true, "already_have": false},
+                {"url": format!("{base}/c"), "title": "Cooked", "same_origin": true, "likely_recipe": true, "already_have": true},
+                {"url": "https://elsewhere.example/b", "title": "Out", "same_origin": false, "likely_recipe": false, "already_have": false},
+            ], "total": 4, "source_url": format!("{base}/index")})
         };
 
-        let base = format!("http://127.0.0.1:{port}");
         let (status, body) = send(&app, Method::POST, "/capture/scan", token, None, Some(json!({"html": links, "base_url": format!("{base}/index")}))).await;
         assert_eq!((status, body), (StatusCode::OK, expected(&base)));
         let (status, body) = send(&app, Method::POST, "/capture/scan", token, None, Some(json!({"url": format!("{base}/index")}))).await;
