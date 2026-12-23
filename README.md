@@ -325,6 +325,7 @@ signed-in session cookie; without one the API answers 401.
 | POST | /capture/image | Extract from image/scan (multipart upload) |
 | POST | /capture/file | Extract from a PDF or text file (multipart upload; Rust backend only). Saved with source `file`, named by the file |
 | POST | /capture/scan | List links on a page for bulk capture |
+| POST | /capture/review | Read a page's recipe into the review queue (`/email/candidates`) instead of the book; skipped as a duplicate when the book or queue has the page or the same ingredients (Rust backend only) |
 | GET | /tags | List tags (optional `category_id`) |
 | POST | /tags | Create tag |
 | POST | /tags/suggest | Claude tag suggestions for a recipe |
@@ -429,7 +430,7 @@ API, since there is no Rust SDK). Fetching a user-supplied URL goes through `pag
 non-http(s) URLs and any host that resolves to a loopback, private, link-local or other non-public address, checks
 every redirect hop again, and connects only to the addresses it validated (no second DNS lookup, no proxies).
 Recipe capture is ported too: `/capture/url` (fetches the page), `/capture/html` (the browser extension's
-route), `/capture/scan` (links on a page, each marked `likely_recipe` when it is a same-site link in the page's content and not an obvious tag, category, paging or file link, and `already_have` when its address is already a recipe's source; the Bulk Import tab starts from the likely ones the book lacks), `/capture/image` (a photo, read by Claude vision) and `/capture/file`
+route), `/capture/scan` (links on a page, each marked `likely_recipe` when it is a same-site link in the page's content and not an obvious tag, category, paging or file link, and `already_have` when its address is already a recipe's source; the Bulk Import tab starts from the likely ones the book lacks; it sends each ticked page to the review queue with `/capture/review`, where it waits, beside the email candidates, until it is kept (`web_source_url`, `web_image_url` and `web_site_name` on `email_recipe_candidates`; its picture is downloaded when it is kept)), `/capture/image` (a photo, read by Claude vision) and `/capture/file`
 (a PDF, sent to Claude as a document, or a text file; the Python backend has no such route). Pages are parsed
 with `scraper` (`page_parser.rs`), a complete JSON-LD recipe is used as is and anything else goes to Claude
 (`extraction.rs`), and the site's "Source" tag is created on demand (`sources.rs`).

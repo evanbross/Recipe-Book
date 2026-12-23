@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::AppState;
 use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue};
+use crate::email_scan::{self, PageToQueue, QueuedPage};
 use crate::extract::ValidJson;
 use crate::extraction::{self, CaptureResult};
 use crate::images::{METADATA_TITLE_CHARS, SUPPORTED_IMAGE_MEDIA_TYPES, StoreImageError, clipped, store_image};
@@ -145,7 +146,7 @@ fn best_image_url(page: &ParsedPage) -> Option<String> {
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// Downloads the page's image into storage. Never fatal: `None` means "link the external
 /// URL instead".
-async fn store_page_image(state: &AppState, tenant: TenantId, image_url: &str, title: &str, source_url: &str) -> Option<StoredImages> {
+pub(crate) async fn store_page_image(state: &AppState, tenant: TenantId, image_url: &str, title: &str, source_url: &str) -> Option<StoredImages> {
     let fetched = match state.fetcher.fetch(image_url).await {
         Ok(fetched) => fetched,
         Err(error) => {
@@ -178,7 +179,7 @@ async fn store_page_image(state: &AppState, tenant: TenantId, image_url: &str, t
 }
 
 /// Removes an uploaded image whose recipe was never saved, so it isn't orphaned in storage.
-async fn discard_image(state: &AppState, stored: &StoredImages) {
+pub(crate) async fn discard_image(state: &AppState, stored: &StoredImages) {
     if let Err(error) = state.storage.delete(&[&stored.image_key, &stored.thumbnail_key]).await {
         tracing::warn!("[capture] Could not remove orphaned image {}: {error}", stored.image_key);
     }
@@ -295,6 +296,46 @@ pub async fn capture_from_url(
     let fetched = fetch_page(&state, &payload.url).await?;
     let page = parse_page(fetched.text(), fetched.final_url.to_string()).await?;
     capture_page(&state, auth.tenant_id, &payload.url, page, &payload.tag_ids).await
+}
+
+#[derive(Deserialize)]
+pub struct ReviewRequest {
+    url: String,
+}
+
+#[derive(Serialize)]
+pub struct ReviewResponse {
+    /// `queued` or `duplicate`.
+    status: &'static str,
+    title: String,
+    /// Why a duplicate was left out.
+    reason: Option<String>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-23
+/// `POST /capture/review`: fetch the page and read its recipe like `/capture/url`, but put it in
+/// the review queue (`/email/candidates`) instead of the book, unless the book or the queue
+/// already has it. The picture is only downloaded when the candidate is kept.
+pub async fn capture_for_review(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidJson(payload): ValidJson<ReviewRequest>,
+) -> Result<(StatusCode, Json<ReviewResponse>), ApiError> {
+    tracing::info!("[capture] Starting review capture for {}", payload.url);
+    let fetched = fetch_page(&state, &payload.url).await?;
+    let page = parse_page(fetched.text(), fetched.final_url.to_string()).await?;
+    let extracted = extract(&state, &payload.url, &page).await?;
+    let image_url = best_image_url(&page);
+    let site_name = sources::resolve_source_name(&page.final_url, page.jsonld_recipe.as_ref()).filter(|name| !name.is_empty());
+    let to_queue = PageToQueue { source_url: &payload.url, image_url: image_url.as_deref(), site_name: site_name.as_deref() };
+    let queued = email_scan::queue_page_candidate(&state.pool, auth.tenant_id, to_queue, &extracted).await.map_err(|error| {
+        tracing::error!("[capture] Could not queue {} for review: {error}", payload.url);
+        ApiError::from(CaptureError::Save)
+    })?;
+    Ok(match queued {
+        QueuedPage::Queued => (StatusCode::CREATED, Json(ReviewResponse { status: "queued", title: extracted.title, reason: None })),
+        QueuedPage::Duplicate(reason) => (StatusCode::OK, Json(ReviewResponse { status: "duplicate", title: extracted.title, reason: Some(reason) })),
+    })
 }
 
 #[derive(Deserialize)]
@@ -600,6 +641,7 @@ pub fn routes() -> axum::Router<AppState> {
     let sized = |handler: MethodRouter<AppState>, limit: usize| handler.layer(DefaultBodyLimit::max(limit));
     axum::Router::new()
         .route("/capture/url", post(capture_from_url))
+        .route("/capture/review", post(capture_for_review))
         .route("/capture/html", sized(post(capture_from_html), MAX_REQUEST_BYTES))
         .route("/capture/scan", sized(post(scan_for_links), MAX_REQUEST_BYTES))
         .route("/capture/image", sized(post(capture_from_image), MAX_UPLOAD_BYTES + 1024 * 1024))
@@ -712,6 +754,89 @@ mod tests {
         .unwrap();
         assert_eq!((categories, tags), (1, 1));
         assert_eq!(recipe_count(&database).await, 2);
+        bucket.cleanup().await;
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-23
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    async fn a_page_sent_for_review_waits_in_the_queue_until_kept_and_is_skipped_when_already_known() {
+        let database = TestDatabase::fresh().await;
+        let bucket = TestStorage::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let renamed = FULL_JSONLD.replace("Site Pie", "Same Pie Other Name");
+        let (port, _) = serve_pages(vec![
+            StaticPage::ok("/recipe", "text/html; charset=utf-8", page(Some(FULL_JSONLD), Some("/pie.png"), "<h1>Pie</h1>")),
+            StaticPage::ok("/renamed", "text/html; charset=utf-8", page(Some(&renamed), None, "<h1>Pie</h1>")),
+            StaticPage::ok("/pie.png", "image/png", encoded_image(800, 400, ImageFormat::Png)),
+        ])
+        .await;
+        let app = app_for(&database, &bucket, None, port);
+        let token = Some(me.token.as_str());
+        let source_url = format!("http://127.0.0.1:{port}/recipe");
+
+        // Queued: nothing is in the book or in storage yet.
+        let (status, queued) = send(&app, Method::POST, "/capture/review", token, None, Some(url_body(port, "/recipe"))).await;
+        assert_eq!((status, queued), (StatusCode::CREATED, json!({"status": "queued", "title": "Site Pie", "reason": null})));
+        assert_eq!((recipe_count(&database).await, bucket.keys().await.len()), (0, 0));
+        let (_, waiting) = get(&app, "/email/candidates", token).await;
+        assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+        assert_eq!((waiting[0]["title"].as_str(), waiting[0]["source_url"].as_str(), waiting[0]["source_sender"].as_str()), (Some("Site Pie"), Some(source_url.as_str()), None));
+
+        // The same page, or another page with the same ingredients, is left out.
+        let (status, again) = send(&app, Method::POST, "/capture/review", token, None, Some(url_body(port, "/recipe"))).await;
+        assert_eq!((status, again["status"].as_str()), (StatusCode::OK, Some("duplicate")));
+        assert!(again["reason"].as_str().unwrap().contains("waiting in the review queue"), "{again}");
+        let (status, same) = send(&app, Method::POST, "/capture/review", token, None, Some(url_body(port, "/renamed"))).await;
+        assert_eq!((status, same["status"].as_str()), (StatusCode::OK, Some("duplicate")));
+        assert!(same["reason"].as_str().unwrap().contains("same ingredients"), "{same}");
+        assert_eq!(get(&app, "/email/candidates", token).await.1.as_array().unwrap().len(), 1);
+
+        // Keeping it makes the recipe, with the page's source, its site's tag and its picture stored.
+        let path = format!("/email/candidates/{}/import", waiting[0]["id"]);
+        let (status, recipe) = send(&app, Method::POST, &path, token, None, None).await;
+        assert_eq!(status, StatusCode::CREATED, "{recipe}");
+        assert_eq!((recipe["source_type"].as_str(), recipe["source_url"].as_str()), (Some("web"), Some(source_url.as_str())));
+        assert_eq!(recipe["source_originator"], "The Blog Co");
+        assert_eq!(tag_names(&recipe), ["The Blog Co"]);
+        assert_eq!(recipe["ingredients"], "2 cups flour");
+        assert!(recipe["image_url"].as_str().unwrap().starts_with(&format!("/api/images/tenants/{}/originals/", me.tenant_id)));
+        assert_eq!(bucket.keys().await.len(), 2);
+        assert_eq!(get(&app, "/email/candidates", token).await.1, json!([]));
+        let (status, conflict) = send(&app, Method::POST, &path, token, None, None).await;
+        assert_eq!((status, conflict), (StatusCode::CONFLICT, json!({"detail": "Candidate already imported."})));
+        assert_eq!(recipe_count(&database).await, 1);
+
+        // Now the book has the page, so it is not queued again.
+        let (status, known) = send(&app, Method::POST, "/capture/review", token, None, Some(url_body(port, "/recipe"))).await;
+        assert_eq!((status, known["status"].as_str()), (StatusCode::OK, Some("duplicate")));
+        assert!(known["reason"].as_str().unwrap().contains("already in your recipe book"), "{known}");
+        bucket.cleanup().await;
+    }
+
+    // ai: claude-sonnet-5-5 | 2026-12-23
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    async fn a_page_in_the_review_queue_can_be_discarded_and_other_households_never_see_it() {
+        let database = TestDatabase::fresh().await;
+        let bucket = TestStorage::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        let (port, _) = serve_pages(vec![StaticPage::ok("/recipe", "text/html; charset=utf-8", page(Some(FULL_JSONLD), None, "<h1>Pie</h1>"))]).await;
+        let app = app_for(&database, &bucket, None, port);
+
+        let (status, _) = send(&app, Method::POST, "/capture/review", Some(me.token.as_str()), None, Some(url_body(port, "/recipe"))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(get(&app, "/email/candidates", Some(other.token.as_str())).await.1, json!([]));
+        let (_, waiting) = get(&app, "/email/candidates", Some(me.token.as_str())).await;
+        let path = format!("/email/candidates/{}", waiting[0]["id"]);
+
+        let (status, _) = send(&app, Method::DELETE, &path, Some(other.token.as_str()), None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "another household cannot discard it");
+        let (status, _) = send(&app, Method::DELETE, &path, Some(me.token.as_str()), None, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(get(&app, "/email/candidates", Some(me.token.as_str())).await.1, json!([]));
+        assert_eq!(recipe_count(&database).await, 0);
         bucket.cleanup().await;
     }
 
@@ -1142,7 +1267,7 @@ mod tests {
         let database = TestDatabase::fresh().await;
         let app = database.app();
 
-        for path in ["/capture/url", "/capture/html", "/capture/scan"] {
+        for path in ["/capture/url", "/capture/review", "/capture/html", "/capture/scan"] {
             let (status, _) = send(&app, Method::POST, path, None, None, Some(json!({"url": "https://example.com", "html": "x"}))).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
         }
