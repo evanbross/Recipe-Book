@@ -92,6 +92,8 @@ export const suggestTags = (data) => api.post('/tags/suggest', data).then(r => r
 
 // ── Capture ────────────────────────────────────────────────────────────────
 export const captureFromUrl = (data) => api.post('/capture/url', data).then(r => r.data)
+// A page read into the review queue instead of the book: { status: 'queued' | 'duplicate', title, reason }
+export const captureForReview = (data) => api.post('/capture/review', data).then(r => r.data)
 export const scanForLinks = (data) => api.post('/capture/scan', data).then(r => r.data)
 
 export const captureFromImage = (file, tagIds = []) => {

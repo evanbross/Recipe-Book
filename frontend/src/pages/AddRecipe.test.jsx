@@ -11,7 +11,7 @@
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { captureFromUrl, scanForLinks } from '../api/client'
+import { captureForReview, getEmailCandidates, scanForLinks } from '../api/client'
 import { renderWithProviders } from '../test/render'
 import AddRecipe from './AddRecipe'
 
@@ -45,6 +45,7 @@ async function scanTheIndexPage(user, page = PAGE) {
 describe('AddRecipe bulk import of an index page', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    getEmailCandidates.mockResolvedValue([])
   })
 
   it('shows the probable recipe links, marks the ones already in the book and ticks only the new ones', async () => {
@@ -57,13 +58,13 @@ describe('AddRecipe bulk import of an index page', () => {
     expect(screen.queryByText('About')).not.toBeInTheDocument()
     expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument()
     expect(screen.getByText(/2 recipe links shown \(2 other links hidden\)/)).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument()
+    expect(screen.getByText(/^1 of 2 selected/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Capture 1 Recipe' })).toBeEnabled()
   })
 
   it('reveals every link on request, and captures only the ticked links that are on screen', async () => {
     const user = userEvent.setup()
-    captureFromUrl.mockResolvedValue({ title: 'Lentil Soup', ingredients: 'lentils', instructions: 'simmer' })
+    captureForReview.mockResolvedValue({ status: 'queued', title: 'Lentil Soup', reason: null })
     await scanTheIndexPage(user)
 
     await user.click(screen.getByRole('button', { name: 'Show all links' }))
@@ -76,7 +77,7 @@ describe('AddRecipe bulk import of an index page', () => {
     await user.click(screen.getByRole('button', { name: 'Capture 1 Recipe' }))
 
     await screen.findByText('Bulk Capture Complete')
-    expect(captureFromUrl.mock.calls).toEqual([[{ url: 'https://blog.example/recipes/soup', tag_ids: [] }]])
+    expect(captureForReview.mock.calls).toEqual([[{ url: 'https://blog.example/recipes/soup' }]])
   })
 
   it('lists every link when the page has no probable recipe link at all', async () => {
@@ -85,6 +86,33 @@ describe('AddRecipe bulk import of an index page', () => {
 
     expect(screen.getByText('About')).toBeInTheDocument()
     expect(screen.getByText(/4 links shown/)).toBeInTheDocument()
-    expect(screen.getByText('0 of 4 selected')).toBeInTheDocument()
+    expect(screen.getByText(/^0 of 4 selected/)).toBeInTheDocument()
+  })
+
+  it('reports which pages were sent to the review queue, which were already known and which failed', async () => {
+    const user = userEvent.setup()
+    captureForReview
+      .mockResolvedValueOnce({ status: 'queued', title: 'Lentil Soup', reason: null })
+      .mockResolvedValueOnce({ status: 'duplicate', title: 'Apple Pie', reason: 'Already have it as "Pie" (same ingredients)' })
+      .mockRejectedValueOnce({ response: { data: { detail: 'Could not reach the page' } } })
+    await scanTheIndexPage(user, { ...PAGE, links: [link('/a', 'A'), link('/b', 'B'), link('/c', 'C')] })
+
+    await user.click(screen.getByRole('button', { name: 'Capture 3 Recipes' }))
+
+    await screen.findByText('Bulk Capture Complete')
+    expect(screen.getByText('Sent to review', { selector: 'span' })).toBeInTheDocument()
+    expect(screen.getByText('Already have it as "Pie" (same ingredients)')).toBeInTheDocument()
+    expect(screen.getByText(/Could not reach the page/)).toBeInTheDocument()
+  })
+
+  it('lists the recipes waiting for review under the scan, with the site each page came from', async () => {
+    const user = userEvent.setup()
+    getEmailCandidates.mockResolvedValue([
+      { id: 7, title: 'Waiting Pie', source_sender: null, source_url: 'https://blog.example/recipes/pie', created_at: '2026-12-23T10:00:00' },
+    ])
+    await scanTheIndexPage(user)
+
+    expect(await screen.findByText('Waiting Pie')).toBeInTheDocument()
+    expect(screen.getByText('blog.example')).toBeInTheDocument()
   })
 })

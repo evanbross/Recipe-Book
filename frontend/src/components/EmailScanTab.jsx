@@ -27,7 +27,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Mail, RefreshCw, LogOut, Check, X, Clock, FileText, Download } from 'lucide-react'
+import { Mail, RefreshCw, LogOut, X, Clock, FileText, Download } from 'lucide-react'
 import {
   getEmailAuthStatus,
   getEmailConnectUrl,
@@ -37,16 +37,13 @@ import {
   getEmailScanReport,
   getEmailSettings,
   updateEmailSettings,
-  getEmailCandidates,
-  importEmailCandidate,
-  discardEmailCandidate,
 } from '../api/client'
 import { MODE_LABELS, ruleFor, senderAddress, senderDomain, withRule, withoutRule } from '../utils/senderRules'  // ai: claude-sonnet-5-5 | 2026-12-19
+import ReviewQueue from './ReviewQueue'
 import styles from './EmailScanTab.module.css'
 
 export default function EmailScanTab({ onRecipeImported }) {
   const qc = useQueryClient()
-  const [reviewCandidate, setReviewCandidate] = useState(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
 
@@ -114,32 +111,6 @@ export default function EmailScanTab({ onRecipeImported }) {
     enabled: auth?.authenticated,
   })
 
-  // ── Candidates (review mode) ──────────────────────────────────────────────
-  const { data: candidates } = useQuery({
-    queryKey: ['emailCandidates'],
-    queryFn: getEmailCandidates,
-    enabled: auth?.authenticated && emailSettings?.auto_import === false,
-  })
-
-  const importMutation = useMutation({
-    mutationFn: ({ id }) => importEmailCandidate(id),
-    onSuccess: (recipe) => {
-      qc.invalidateQueries({ queryKey: ['emailCandidates'] })
-      setReviewCandidate(null)
-      if (onRecipeImported) onRecipeImported(recipe)
-    },
-    onError: (e) => toast.error(e?.response?.data?.detail || 'Import failed'),
-  })
-
-  const discardMutation = useMutation({
-    mutationFn: ({ id }) => discardEmailCandidate(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['emailCandidates'] })
-      setReviewCandidate(null)
-      toast.success('Candidate discarded.')
-    },
-    onError: () => toast.error('Discard failed'),
-  })
 
   // ── Not authenticated ─────────────────────────────────────────────────────
   if (!auth?.authenticated) {
@@ -169,8 +140,6 @@ export default function EmailScanTab({ onRecipeImported }) {
 
   // ── Authenticated ─────────────────────────────────────────────────────────
   const isScanning = scanStatus?.running
-  const pendingCount = candidates?.length ?? 0
-
   return (
     <div className={styles.panel}>
       {/* Header row */}
@@ -218,55 +187,9 @@ export default function EmailScanTab({ onRecipeImported }) {
         <ScanReportDialog onClose={() => setReportOpen(false)} />
       )}
 
-      {/* Candidate queue (review mode) */}
-      {emailSettings?.auto_import === false && (
-        <div className={styles.candidateSection}>
-          <h4 className={styles.candidateHeader}>
-            Pending Review {pendingCount > 0 && <span className={styles.badge}>{pendingCount}</span>}
-          </h4>
-          {pendingCount === 0 ? (
-            <p className={styles.empty}>No recipes waiting for review.</p>
-          ) : (
-            <ul className={styles.candidateList}>
-              {candidates.map((c) => (
-                <li key={c.id} className={styles.candidateItem}>
-                  <div className={styles.candidateMeta}>
-                    <strong>{c.title}</strong>
-                    <span className={styles.candidateSender}>{c.source_sender}</span>
-                  </div>
-                  <div className={styles.candidateActions}>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => setReviewCandidate(c)}
-                    >
-                      Review
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => discardMutation.mutate({ id: c.id })}
-                      disabled={discardMutation.isPending}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
 
-      {/* Review modal */}
-      {reviewCandidate && (
-        <ReviewModal
-          candidate={reviewCandidate}
-          onImport={() => importMutation.mutate({ id: reviewCandidate.id })}
-          onDiscard={() => discardMutation.mutate({ id: reviewCandidate.id })}
-          onClose={() => setReviewCandidate(null)}
-          isImporting={importMutation.isPending}
-          isDiscarding={discardMutation.isPending}
-        />
-      )}
+      {/* Recipes waiting for review (review mode) */}
+      {emailSettings?.auto_import === false && <ReviewQueue onRecipeImported={onRecipeImported} />}
     </div>
   )
 }
@@ -680,63 +603,3 @@ function ScanReportDialog({ onClose }) {
   )
 }
 
-function ReviewModal({ candidate, onImport, onDiscard, onClose, isImporting, isDiscarding }) {
-  const busy = isImporting || isDiscarding
-  return (
-    <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
-        <div className={styles.modalHeader}>
-          <h3>{candidate.title}</h3>
-          <button className={styles.modalClose} onClick={onClose} disabled={busy}>
-            <X size={18} />
-          </button>
-        </div>
-        <div className={styles.modalMeta}>
-          <span>From: {candidate.source_sender}</span>
-          {candidate.source_subject && <span>Subject: {candidate.source_subject}</span>}
-        </div>
-        <div className={styles.modalBody}>
-          {candidate.description && <p className={styles.modalDesc}>{candidate.description}</p>}
-          {(candidate.servings || candidate.prep_time || candidate.cook_time) && (
-            <div className={styles.modalTimes}>
-              {candidate.servings && <span>Serves: {candidate.servings}</span>}
-              {candidate.prep_time && <span>Prep: {candidate.prep_time}</span>}
-              {candidate.cook_time && <span>Cook: {candidate.cook_time}</span>}
-            </div>
-          )}
-          {candidate.ingredients && (
-            <section>
-              <h4>Ingredients</h4>
-              <pre className={styles.recipeText}>{candidate.ingredients}</pre>
-            </section>
-          )}
-          {candidate.instructions && (
-            <section>
-              <h4>Instructions</h4>
-              <pre className={styles.recipeText}>{candidate.instructions}</pre>
-            </section>
-          )}
-        </div>
-        <div className={styles.modalFooter}>
-          <button
-            className="btn btn-primary"
-            onClick={onImport}
-            disabled={busy}
-          >
-            {isImporting ? 'Importing…' : <><Check size={14} /> Import</>}
-          </button>
-          <button
-            className="btn"
-            onClick={onDiscard}
-            disabled={busy}
-          >
-            {isDiscarding ? 'Discarding…' : <><X size={14} /> Discard</>}
-          </button>
-          <button className="btn" onClick={onClose} disabled={busy}>
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}

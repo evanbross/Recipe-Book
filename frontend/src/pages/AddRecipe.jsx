@@ -28,10 +28,11 @@ import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Globe, Camera, FileText, Mail, Link2, Check, X } from 'lucide-react'
-import { captureFromUrl, createRecipe, updateRecipe, scanForLinks } from '../api/client'
+import { Globe, Camera, FileText, Mail, Link2 } from 'lucide-react'
+import { captureFromUrl, captureForReview, createRecipe, updateRecipe, scanForLinks } from '../api/client'
 import TagCategorizeDialog from '../components/TagCategorizeDialog'
 import EmailScanTab from '../components/EmailScanTab'
+import ReviewQueue from '../components/ReviewQueue'
 import FileImport from '../components/FileImport'  // ai: claude-sonnet-5-5 | 2026-12-19
 import styles from './AddRecipe.module.css'
 
@@ -126,29 +127,18 @@ export default function AddRecipe() {
     if (!captureAll) {
       urls = urls.slice(0, captureLimit)
     }
-    setCaptureProgress({ total: urls.length, done: 0, errors: [], found: 0, imagesCaptured: 0, currentTitle: '', currentUrl: '', recipes: [] })
+    setCaptureProgress({ total: urls.length, done: 0, errors: [], queued: 0, skipped: 0, currentTitle: '', currentUrl: '', results: [] })
     for (const url of urls) {
-      setCaptureProgress(p => p && ({ ...p, currentUrl: url, currentTitle: 'Capturing…' }))
+      setCaptureProgress(p => p && ({ ...p, currentUrl: url, currentTitle: 'Reading…' }))
       try {
-        const recipe = await captureFromUrl({ url, tag_ids: [] })
-        const hasImage = !!(recipe.image_url || recipe.image_key)
-        const hasIngredients = !!(recipe.ingredients && recipe.ingredients.trim().length > 0)
-        const hasBody = !!(recipe.instructions && recipe.instructions.trim().length > 0)
+        const result = await captureForReview({ url })
+        const queued = result.status === 'queued'
         setCaptureProgress(p => p && ({
           ...p,
-          found: p.found + 1,
-          imagesCaptured: p.imagesCaptured + (hasImage ? 1 : 0),
-          currentTitle: recipe.title || '(untitled)',
-          recipes: [
-            ...p.recipes,
-            {
-              title: recipe.title || '(untitled)',
-              hasImage,
-              hasIngredients,
-              hasBody,
-              url,
-            },
-          ],
+          queued: p.queued + (queued ? 1 : 0),
+          skipped: p.skipped + (queued ? 0 : 1),
+          currentTitle: result.title || '(untitled)',
+          results: [...p.results, { title: result.title || '(untitled)', url, queued, reason: result.reason }],
         }))
       } catch (e) {
         const reason = e?.response?.data?.detail || e?.message || 'Unknown error'
@@ -160,7 +150,7 @@ export default function AddRecipe() {
       }
       setCaptureProgress(p => p && ({ ...p, done: p.done + 1 }))
     }
-    qc.invalidateQueries({ queryKey: ['recipes'] })
+    qc.invalidateQueries({ queryKey: ['emailCandidates'] })
   }
 
   const handleTagSave = async (tagIds) => {
@@ -399,11 +389,13 @@ export default function AddRecipe() {
                         </label>
                       )}
                     </div>
-                    <span className={styles.hint}>{chosenUrls.length} of {shownLinks.length} selected</span>
+                    <span className={styles.hint}>{chosenUrls.length} of {shownLinks.length} selected. Captured recipes wait in the review queue until you keep them.</span>
                   </div>
                 )}
               </>
             )}
+
+            <ReviewQueue hideWhenEmpty onRecipeImported={(recipe) => setPendingRecipe(recipe)} />
           </div>
         )}
 
@@ -456,7 +448,7 @@ export default function AddRecipe() {
         <div className={styles.modalOverlay}>
           <div className={styles.captureDialog}>
             <div className={styles.captureDialogHeader}>
-              <h3>{captureProgress.done < captureProgress.total ? 'Bulk Capturing…' : 'Bulk Capture Complete'}</h3>
+              <h3>{captureProgress.done < captureProgress.total ? 'Reading Recipes…' : 'Bulk Capture Complete'}</h3>
             </div>
 
             <div className={styles.captureProgressWrap}>
@@ -481,16 +473,16 @@ export default function AddRecipe() {
 
             <div className={styles.captureStats}>
               <div className={styles.statCard}>
-                <span className={styles.statValue}>{captureProgress.found}</span>
-                <span className={styles.statLabel}>Recipes found</span>
+                <span className={styles.statValue}>{captureProgress.queued}</span>
+                <span className={styles.statLabel}>Sent to review</span>
+              </div>
+              <div className={styles.statCard}>
+                <span className={styles.statValue}>{captureProgress.skipped}</span>
+                <span className={styles.statLabel}>Already have</span>
               </div>
               <div className={styles.statCard}>
                 <span className={styles.statValue}>{captureProgress.errors.length}</span>
                 <span className={styles.statLabel}>Errors</span>
-              </div>
-              <div className={styles.statCard}>
-                <span className={styles.statValue}>{captureProgress.imagesCaptured}</span>
-                <span className={styles.statLabel}>Images captured</span>
               </div>
               <div className={styles.statCard}>
                 <span className={styles.statValue}>{captureProgress.done}</span>
@@ -498,29 +490,21 @@ export default function AddRecipe() {
               </div>
             </div>
 
-            {captureProgress.recipes.length > 0 && (
+            {captureProgress.results.length > 0 && (
               <div className={styles.captureTableWrap}>
                 <table className={styles.captureTable}>
                   <thead>
                     <tr>
                       <th>Recipe</th>
-                      <th>Image</th>
-                      <th>Ingredients</th>
-                      <th>Body</th>
+                      <th>Result</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {captureProgress.recipes.map((r, i) => (
+                    {captureProgress.results.map((r, i) => (
                       <tr key={i}>
                         <td title={r.url}>{r.title}</td>
-                        <td className={r.hasImage ? styles.cellYes : styles.cellNo}>
-                          {r.hasImage ? <Check size={14} /> : <X size={14} />}
-                        </td>
-                        <td className={r.hasIngredients ? styles.cellYes : styles.cellNo}>
-                          {r.hasIngredients ? <Check size={14} /> : <X size={14} />}
-                        </td>
-                        <td className={r.hasBody ? styles.cellYes : styles.cellNo}>
-                          {r.hasBody ? <Check size={14} /> : <X size={14} />}
+                        <td className={r.queued ? styles.cellYes : styles.cellNo}>
+                          {r.queued ? 'Sent to review' : r.reason}
                         </td>
                       </tr>
                     ))}

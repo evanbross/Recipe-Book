@@ -25,7 +25,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::app::AppState;
 use crate::auth::{AuthContext, TenantId};
-use crate::capture::new_recipe;
+use crate::capture::{self, new_recipe};
 use crate::claude::ClaudeError;
 use crate::email_links::extract_recipe_links;
 use crate::email_parser::{parse_recipe_from_email, parse_recipe_from_page};
@@ -539,13 +539,13 @@ pub async fn scan_report(State(state): State<AppState>, auth: AuthContext) -> Js
 }
 
 /// `DELETE /email/admin/reset-scan-history`: forgets which emails were scanned (and the
-/// candidates made from them) for this household, so the next scan reads everything again.
+/// candidates made from them; a page waiting in the review queue stays) for this household, so the next scan reads everything again.
 pub async fn reset_scan_history(State(state): State<AppState>, auth: AuthContext) -> Result<Json<Value>, ApiError> {
     if state.email_scan.is_running() {
         return Err(ApiError::conflict("Cannot reset while a scan is running."));
     }
     let mut transaction = state.pool.begin().await?;
-    sqlx::query("DELETE FROM email_recipe_candidates WHERE tenant_id = $1").bind(auth.tenant_id.0).execute(&mut *transaction).await?;
+    sqlx::query("DELETE FROM email_recipe_candidates WHERE tenant_id = $1 AND scanned_email_id IS NOT NULL").bind(auth.tenant_id.0).execute(&mut *transaction).await?;
     let deleted = sqlx::query("DELETE FROM scanned_emails WHERE tenant_id = $1").bind(auth.tenant_id.0).execute(&mut *transaction).await?.rows_affected();
     transaction.commit().await?;
     tracing::info!("Admin: scan history reset, {deleted} scanned_emails rows deleted.");
@@ -568,6 +568,8 @@ pub struct CandidateOut {
     cook_time: Option<String>,
     source_sender: Option<String>,
     source_subject: Option<String>,
+    /// The page a bulk capture read; `None` for a candidate made from an email.
+    source_url: Option<String>,
     #[serde(serialize_with = "naive_timestamp")]
     created_at: NaiveDateTime,
 }
@@ -576,7 +578,7 @@ pub struct CandidateOut {
 pub async fn list_candidates(State(state): State<AppState>, auth: AuthContext) -> Result<Json<Vec<CandidateOut>>, ApiError> {
     let candidates = sqlx::query_as(
         "SELECT id, title, description, ingredients, instructions, servings, prep_time, cook_time, source_sender, \
-         source_subject, created_at FROM email_recipe_candidates WHERE tenant_id = $1 AND status = 'pending' \
+         source_subject, web_source_url AS source_url, created_at FROM email_recipe_candidates WHERE tenant_id = $1 AND status = 'pending' \
          ORDER BY created_at DESC, id DESC",
     )
     .bind(auth.tenant_id.0)
@@ -587,7 +589,8 @@ pub async fn list_candidates(State(state): State<AppState>, auth: AuthContext) -
 
 #[derive(sqlx::FromRow)]
 struct CandidateRow {
-    scanned_email_id: i32,
+    /// `None` for a candidate made from a web page, which has `web_source_url` instead.
+    scanned_email_id: Option<i32>,
     title: String,
     description: Option<String>,
     ingredients: Option<String>,
@@ -596,6 +599,9 @@ struct CandidateRow {
     prep_time: Option<String>,
     cook_time: Option<String>,
     source_sender: Option<String>,
+    web_source_url: Option<String>,
+    web_image_url: Option<String>,
+    web_site_name: Option<String>,
     status: String,
 }
 
@@ -603,7 +609,7 @@ struct CandidateRow {
 macro_rules! candidate_select {
     () => {
         "SELECT scanned_email_id, title, description, ingredients, instructions, servings, prep_time, cook_time, \
-         source_sender, status FROM email_recipe_candidates WHERE id = $1 AND tenant_id = $2"
+         source_sender, web_source_url, web_image_url, web_site_name, status FROM email_recipe_candidates WHERE id = $1 AND tenant_id = $2"
     };
 }
 
@@ -631,62 +637,115 @@ pub async fn import_candidate(
         return Err(already(&candidate.status));
     }
 
-    // The email's pictures, for the user to choose from. Failing to read the email only
-    // means there are none.
+    // A candidate from an email: its pictures, for the user to choose from (failing to read the
+    // email only means there are none). One from a page: its one picture, downloaded now.
     let sender = candidate.source_sender.clone().unwrap_or_default();
-    let scored = match email_html(&state, tenant, candidate.scanned_email_id).await {
-        Some(html) => gather_candidates(&state, &html).await,
+    let scored = match candidate.scanned_email_id {
+        Some(scanned_email_id) => match email_html(&state, tenant, scanned_email_id).await {
+            Some(html) => gather_candidates(&state, &html).await,
+            None => Vec::new(),
+        },
         None => Vec::new(),
     };
-
-    let mut transaction = state.pool.begin().await?;
-    let locked: CandidateRow = sqlx::query_as(concat!(candidate_select!(), " FOR UPDATE"))
-        .bind(candidate_id)
-        .bind(tenant.0)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .ok_or_else(candidate_not_found)?;
-    if locked.status != "pending" {
-        return Err(already(&locked.status));
-    }
-    let recipe = NewRecipe {
-        title: locked.title.clone(),
-        description: locked.description.clone(),
-        ingredients: locked.ingredients.clone(),
-        instructions: locked.instructions.clone(),
-        servings: locked.servings.clone(),
-        prep_time: locked.prep_time.clone(),
-        cook_time: locked.cook_time.clone(),
-        source_url: None,
-        source_type: "email".to_owned(),
-        source_originator: sources::originator_from_sender(&sender),
-        notes: None,
-        image_key: None,
-        thumbnail_key: None,
-        image_url: None,
+    let stored = match (&candidate.web_source_url, &candidate.web_image_url) {
+        (Some(source_url), Some(image_url)) => capture::store_page_image(&state, tenant, image_url, &candidate.title, source_url).await,
+        _ => None,
     };
-    let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &recipe, &[]).await?;
-    let has_candidates = store_candidates(&mut transaction, tenant, recipe_id, &sender, scored).await?;
-    if has_candidates {
-        RecipeRepository::mark_image_pending(&mut transaction, tenant, recipe_id).await?;
+
+    let saved = async {
+        let mut transaction = state.pool.begin().await?;
+        let locked: CandidateRow = sqlx::query_as(concat!(candidate_select!(), " FOR UPDATE"))
+            .bind(candidate_id)
+            .bind(tenant.0)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or_else(candidate_not_found)?;
+        if locked.status != "pending" {
+            return Err(already(&locked.status));
+        }
+        let mut tag_ids = Vec::new();
+        let recipe = match &locked.web_source_url {
+            Some(source_url) => {
+                let site = locked.web_site_name.clone().filter(|name| !name.is_empty());
+                if let Some(name) = &site
+                    && let Some(source_tag) = sources::get_or_create_source_tag(&mut transaction, tenant, name).await?
+                {
+                    tag_ids.push(source_tag);
+                }
+                NewRecipe {
+                    source_url: Some(source_url.clone()),
+                    source_type: "web".to_owned(),
+                    source_originator: site,
+                    image_key: stored.as_ref().map(|stored| stored.image_key.clone()),
+                    thumbnail_key: stored.as_ref().map(|stored| stored.thumbnail_key.clone()),
+                    // The picture's own address stands in when it could not be downloaded.
+                    image_url: if stored.is_some() { None } else { locked.web_image_url.clone() },
+                    ..candidate_recipe(&locked)
+                }
+            }
+            None => NewRecipe { source_type: "email".to_owned(), source_originator: sources::originator_from_sender(&sender), ..candidate_recipe(&locked) },
+        };
+        let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &recipe, &tag_ids).await?;
+        let has_candidates = store_candidates(&mut transaction, tenant, recipe_id, &sender, scored.clone()).await?;
+        if has_candidates {
+            RecipeRepository::mark_image_pending(&mut transaction, tenant, recipe_id).await?;
+        }
+        sqlx::query("UPDATE email_recipe_candidates SET status = 'imported', recipe_id = $3 WHERE id = $1 AND tenant_id = $2")
+            .bind(candidate_id)
+            .bind(tenant.0)
+            .bind(recipe_id)
+            .execute(&mut *transaction)
+            .await?;
+        if let Some(scanned_email_id) = locked.scanned_email_id {
+            sqlx::query("UPDATE scanned_emails SET disposition = 'imported' WHERE id = $1 AND tenant_id = $2")
+                .bind(scanned_email_id)
+                .bind(tenant.0)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        transaction.commit().await?;
+        Ok::<(i32, bool), ApiError>((recipe_id, has_candidates))
     }
-    sqlx::query("UPDATE email_recipe_candidates SET status = 'imported', recipe_id = $3 WHERE id = $1 AND tenant_id = $2")
-        .bind(candidate_id)
-        .bind(tenant.0)
-        .bind(recipe_id)
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::query("UPDATE scanned_emails SET disposition = 'imported' WHERE id = $1 AND tenant_id = $2")
-        .bind(locked.scanned_email_id)
-        .bind(tenant.0)
-        .execute(&mut *transaction)
-        .await?;
-    transaction.commit().await?;
+    .await;
+    let (recipe_id, has_candidates) = match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            // Nothing will ever refer to the downloaded picture, so it must not be left in storage.
+            if let Some(stored) = &stored {
+                capture::discard_image(&state, stored).await;
+            }
+            return Err(error);
+        }
+    };
+    if let Some(stored) = &stored {
+        state.storage.tag_with_recipe_id(&[&stored.image_key, &stored.thumbnail_key], recipe_id).await;
+    }
 
     if has_candidates {
         maybe_auto_apply(&state, tenant, recipe_id).await;
     }
     Ok((StatusCode::CREATED, Json(recipe_out(&state, tenant, recipe_id).await?)))
+}
+
+/// The recipe a candidate's text makes, before the source fields (which differ for an email and a
+/// page) and the picture are filled in.
+fn candidate_recipe(candidate: &CandidateRow) -> NewRecipe {
+    NewRecipe {
+        title: candidate.title.clone(),
+        description: candidate.description.clone(),
+        ingredients: candidate.ingredients.clone(),
+        instructions: candidate.instructions.clone(),
+        servings: candidate.servings.clone(),
+        prep_time: candidate.prep_time.clone(),
+        cook_time: candidate.cook_time.clone(),
+        source_url: None,
+        source_type: String::new(),
+        source_originator: None,
+        notes: None,
+        image_key: None,
+        thumbnail_key: None,
+        image_url: None,
+    }
 }
 
 fn already(status: &str) -> ApiError {
@@ -724,17 +783,20 @@ pub async fn discard_candidate(
     ValidPath(candidate_id): ValidPath<i32>,
 ) -> Result<StatusCode, ApiError> {
     let mut transaction = state.pool.begin().await?;
-    let scanned_email_id: Option<i32> = sqlx::query_scalar("UPDATE email_recipe_candidates SET status = 'discarded' WHERE id = $1 AND tenant_id = $2 RETURNING scanned_email_id")
+    let discarded: Option<Option<i32>> = sqlx::query_scalar("UPDATE email_recipe_candidates SET status = 'discarded' WHERE id = $1 AND tenant_id = $2 RETURNING scanned_email_id")
         .bind(candidate_id)
         .bind(auth.tenant_id.0)
         .fetch_optional(&mut *transaction)
         .await?;
-    let scanned_email_id = scanned_email_id.ok_or_else(candidate_not_found)?;
-    sqlx::query("UPDATE scanned_emails SET disposition = 'discarded' WHERE id = $1 AND tenant_id = $2")
-        .bind(scanned_email_id)
-        .bind(auth.tenant_id.0)
-        .execute(&mut *transaction)
-        .await?;
+    // A candidate made from a page has no email to mark.
+    let scanned_email_id = discarded.ok_or_else(candidate_not_found)?;
+    if let Some(scanned_email_id) = scanned_email_id {
+        sqlx::query("UPDATE scanned_emails SET disposition = 'discarded' WHERE id = $1 AND tenant_id = $2")
+            .bind(scanned_email_id)
+            .bind(auth.tenant_id.0)
+            .execute(&mut *transaction)
+            .await?;
+    }
     transaction.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1015,7 +1077,7 @@ fn has_body(extracted: &CaptureResult) -> bool {
 /// the same list typed with other punctuation, line breaks or capitals compares equal.
 /// Empty if there is nothing to compare. The database side
 /// (`btrim(regexp_replace(lower(ingredients), '[^a-z0-9]+', ' ', 'g'))`) must stay the same.
-fn ingredients_key(ingredients: Option<&str>) -> String {
+pub(crate) fn ingredients_key(ingredients: Option<&str>) -> String {
     let mut key = String::new();
     for character in ingredients.unwrap_or_default().chars().flat_map(char::to_lowercase) {
         if character.is_ascii_lowercase() || character.is_ascii_digit() {
@@ -1032,7 +1094,7 @@ fn ingredients_key(ingredients: Option<&str>) -> String {
 /// The title of a recipe in the book (or a candidate waiting in the review queue) with exactly
 /// these ingredients, if there is one. Title alone never counts: two sources can name
 /// different recipes alike.
-async fn known_recipe_with_ingredients(pool: &PgPool, tenant: TenantId, key: &str) -> Result<Option<String>, sqlx::Error> {
+pub(crate) async fn known_recipe_with_ingredients(pool: &PgPool, tenant: TenantId, key: &str) -> Result<Option<String>, sqlx::Error> {
     if key.is_empty() {
         return Ok(None);
     }
@@ -1047,6 +1109,73 @@ async fn known_recipe_with_ingredients(pool: &PgPool, tenant: TenantId, key: &st
     .bind(key)
     .fetch_optional(pool)
     .await
+}
+
+/// What became of a web page sent to the review queue.
+pub(crate) enum QueuedPage {
+    Queued,
+    /// Not queued: the book or the queue already has it. The reason is for the user.
+    Duplicate(String),
+}
+
+/// Where a recipe read from a web page came from.
+pub(crate) struct PageToQueue<'a> {
+    pub source_url: &'a str,
+    pub image_url: Option<&'a str>,
+    /// The site's name, which becomes the recipe's source tag.
+    pub site_name: Option<&'a str>,
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-23
+/// Puts a recipe read from a web page in the review queue, unless the book or the queue already
+/// has it: the same page address, or (whatever the title) the same ingredients.
+pub(crate) async fn queue_page_candidate(
+    pool: &PgPool,
+    tenant: TenantId,
+    page: PageToQueue<'_>,
+    extracted: &CaptureResult,
+) -> Result<QueuedPage, sqlx::Error> {
+    let source_url = page.source_url;
+    let in_book: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM recipes WHERE tenant_id = $1 AND source_url = $2)")
+        .bind(tenant.0)
+        .bind(source_url)
+        .fetch_one(pool)
+        .await?;
+    if in_book {
+        return Ok(QueuedPage::Duplicate("This page is already in your recipe book".to_owned()));
+    }
+    let in_queue: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM email_recipe_candidates WHERE tenant_id = $1 AND status = 'pending' AND web_source_url = $2)",
+    )
+    .bind(tenant.0)
+    .bind(source_url)
+    .fetch_one(pool)
+    .await?;
+    if in_queue {
+        return Ok(QueuedPage::Duplicate("This page is already waiting in the review queue".to_owned()));
+    }
+    if let Some(existing) = known_recipe_with_ingredients(pool, tenant, &ingredients_key(extracted.ingredients.as_deref())).await? {
+        return Ok(QueuedPage::Duplicate(format!("Already have it as \"{existing}\" (same ingredients)")));
+    }
+    sqlx::query(
+        "INSERT INTO email_recipe_candidates (tenant_id, title, description, ingredients, instructions, servings, prep_time, cook_time, \
+         web_source_url, web_image_url, web_site_name, status, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', now() AT TIME ZONE 'UTC')",
+    )
+    .bind(tenant.0)
+    .bind(&extracted.title)
+    .bind(&extracted.description)
+    .bind(&extracted.ingredients)
+    .bind(&extracted.instructions)
+    .bind(&extracted.servings)
+    .bind(&extracted.prep_time)
+    .bind(&extracted.cook_time)
+    .bind(source_url)
+    .bind(page.image_url)
+    .bind(page.site_name)
+    .execute(pool)
+    .await?;
+    Ok(QueuedPage::Queued)
 }
 
 fn disposition(auto_import: bool) -> &'static str {

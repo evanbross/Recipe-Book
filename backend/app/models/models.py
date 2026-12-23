@@ -149,7 +149,8 @@ class EmailRecipeCandidate(TenantScoped, Base):
     __tablename__ = "email_recipe_candidates"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    scanned_email_id: Mapped[int] = mapped_column(ForeignKey("scanned_emails.id", ondelete="CASCADE"))
+    # NULL for a candidate made from a web page (see web_source_url).
+    scanned_email_id: Mapped[int | None] = mapped_column(ForeignKey("scanned_emails.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
     ingredients: Mapped[str | None] = mapped_column(Text)
@@ -159,12 +160,17 @@ class EmailRecipeCandidate(TenantScoped, Base):
     cook_time: Mapped[str | None] = mapped_column(Text)
     source_sender: Mapped[str | None] = mapped_column(String(255))
     source_subject: Mapped[str | None] = mapped_column(String(500))
+    # ai: claude-sonnet-5-5 | 2026-12-23
+    # The page a bulk capture read, its picture and its site's name; NULL for a candidate made from an email.
+    web_source_url: Mapped[str | None] = mapped_column(Text)
+    web_image_url: Mapped[str | None] = mapped_column(Text)
+    web_site_name: Mapped[str | None] = mapped_column(Text)
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"))
     # "pending" | "imported" | "discarded"
     status: Mapped[str] = mapped_column(String(50), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
-    scanned_email: Mapped["ScannedEmail"] = relationship(back_populates="candidate")
+    scanned_email: Mapped["ScannedEmail | None"] = relationship(back_populates="candidate")
     recipe: Mapped["Recipe | None"] = relationship()
 
     __table_args__ = (Index("ix_email_recipe_candidates_tenant_id", "tenant_id"),)  # ai: claude-opus-5-5 | 2026-11-16
