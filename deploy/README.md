@@ -21,8 +21,9 @@ Built and run end to end on Docker 29: all images build, the migrations run on a
 the API starts, the web container serves the app and proxies `/api`, a password sign-up (with the
 verification email) signs in with an HttpOnly session cookie, recipes and notes save and survive a
 restart, `docker stop` ends the API in about a second, and `backup.sh` writes a database dump and the
-image manifest. **Not tested**: Tailscale, Cloudflare Tunnel, restoring a backup, running on the
-Lenovo itself, and Google sign-in and Gmail from a remote browser (see below).
+image manifest. A backup was also restored into an emptied stack (Docker 29 on Windows): the account,
+password, recipe, notes, tag and images all came back. **Not tested**: Tailscale, Cloudflare Tunnel,
+running on the Lenovo itself, and Google sign-in and Gmail from a remote browser (see below).
 
 ## Set up
 
@@ -100,13 +101,24 @@ newest 14 (`BACKUP_KEEP`). Schedule it, for example daily at 03:30:
 failed disk, so also copy `backups/` to another machine (`rsync`, a USB drive, a cloud bucket). The
 database is the part you can't recreate; the images are recipes you can re-capture.
 
-To restore the database (not tested here), into a stopped-then-started stack:
+### Restoring
+
+A backup holds the database and the images only. Keep a copy of `deploy/.env` somewhere safe too: without
+the same `SECRET_KEY`, settings stored encrypted in the database (the SMTP password) can't be read. The
+Gmail token and Google OAuth file (volume `appdata`) are not backed up either; after losing them, add the
+OAuth file again and reconnect Gmail.
+
+With `.env` in place, start the stack (`docker compose up -d`), then run both commands from `deploy/`,
+replacing `<time>` with the backup's folder name. The first replaces the database, the second puts the
+images back:
 
 ```
 docker compose exec -T postgres pg_restore -U recipe_user -d recipe_db --clean --if-exists < backups/<time>/database.dump
+
+docker compose run --rm -T --no-deps -v "./backups/<time>/images:/in:ro" migrate sh -c 'python scripts/backup_minio.py restore --manifest /in --endpoint "$MINIO_ENDPOINT" --access-key "$MINIO_ACCESS_KEY" --secret-key "$MINIO_SECRET_KEY" --bucket "$MINIO_BUCKET_NAME"'
 ```
 
-`backend/scripts/backup_minio.py restore --help` describes restoring the images into any S3 store.
+In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first, so `/in` isn't rewritten.
 
 ## What lives where
 
