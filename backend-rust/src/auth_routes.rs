@@ -1,10 +1,12 @@
 //! `/auth/*` for Google sign-in, linking and re-auth, plus `me`, `methods`, unlinking and
 //! logout. Port of backend/app/routes/auth.py; read its module docstring for the flow.
 //!
-//! Google redirects to `http://localhost:<port>/auth/callback` (a Desktop OAuth client may
-//! only do that), which is not the app's own host, so the callback never sets a cookie. It
-//! verifies Google's answer and hands the browser a one-time ticket; `/auth/complete`,
-//! reached through the app's own host, trades the ticket for the cookie.
+//! A Desktop OAuth client redirects to `http://localhost:<port>/auth/callback`, which is not
+//! the app's own host, so the callback never sets a session cookie. It verifies Google's
+//! answer and hands the browser a one-time ticket; `/auth/complete`, reached through the
+//! app's own host, trades the ticket for the cookie. A Web client redirects to the app's own
+//! public address, where anyone's browser could be sent, so its flows also carry a cookie
+//! from start to finish.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::AppState;
 use crate::auth::{
     AUTH_METHOD_GOOGLE, AuthContext, REAUTH_REQUIRED, authenticate, clearing_cookie, create_session, delete_session,
-    mark_reauthenticated, require_app_origin, require_recent_auth, session_cookie, session_token,
+    mark_reauthenticated, oauth_cookie, started_oauth_flow, require_app_origin, require_recent_auth, session_cookie, session_token,
 };
 use crate::error::ApiError;
 use crate::extract::{ValidPath, ValidQuery};
@@ -45,9 +47,10 @@ fn failure(state: &AppState, purpose: Purpose, error: &str) -> Redirect {
     }
 }
 
-/// `http://localhost:<the port this process really bound>/auth/callback`.
-fn callback_uri(state: &AppState) -> String {
-    format!("http://localhost:{}/auth/callback", state.api_port)
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// Where Google sends the browser back to after a sign-in flow.
+fn callback_uri(state: &AppState, client: &ClientSecrets) -> String {
+    client.redirect_uri(&state.config.auth.public_url, &state.config.api_public_prefix, state.api_port, "/auth/callback")
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -58,16 +61,17 @@ fn start_google(
     on_error: Redirect,
     user_and_session: Option<(i32, i32)>,
     extra: &[(&str, &str)],
-) -> Redirect {
+) -> Response {
     let client = match ClientSecrets::load(&state.config.auth.google_credentials_file) {
         Ok(client) => client,
         Err(error) => {
             tracing::error!("Google sign-in is not configured: {error}");
-            return on_error;
+            return on_error.into_response();
         }
     };
-    match state.google.authorization_url(&client, &callback_uri(state), &SIGN_IN_SCOPES, extra) {
+    match state.google.authorization_url(&client, &callback_uri(state, &client), &SIGN_IN_SCOPES, extra) {
         Ok((url, oauth_state, code_verifier)) => {
+            let cookie = client.is_web().then(|| oauth_cookie(&oauth_state, &state.config.auth));
             state.google.flows.add(
                 oauth_state,
                 FlowState {
@@ -77,33 +81,36 @@ fn start_google(
                     session_id: user_and_session.map(|(_, session)| session),
                 },
             );
-            Redirect::to(&url)
+            match cookie {
+                Some(cookie) => ([(SET_COOKIE, cookie)], Redirect::to(&url)).into_response(),
+                None => Redirect::to(&url).into_response(),
+            }
         }
         Err(error) => {
             tracing::error!("Google sign-in is not configured: {error}");
-            on_error
+            on_error.into_response()
         }
     }
 }
 
 /// Sends the browser to Google's account chooser.
-pub async fn login(State(state): State<AppState>) -> Redirect {
+pub async fn login(State(state): State<AppState>) -> Response {
     let on_error = to_login_page(&state, "not_configured");
     start_google(&state, Purpose::SignIn, on_error, None, &[("prompt", "select_account")])
 }
 
 /// Settings: link another Google account. A browser navigation, so a stale re-auth
 /// redirects back to Settings instead of answering 403 JSON.
-pub async fn google_link(State(state): State<AppState>, auth: AuthContext) -> Redirect {
+pub async fn google_link(State(state): State<AppState>, auth: AuthContext) -> Response {
     if chrono::Utc::now() > auth.reauth_valid_until(state.config.auth.reauth_window_minutes) {
-        return to_settings(&state, &format!("error={REAUTH_REQUIRED}"));
+        return to_settings(&state, &format!("error={REAUTH_REQUIRED}")).into_response();
     }
     let on_error = to_settings(&state, "error=not_configured");
     start_google(&state, Purpose::Link, on_error, Some((auth.user_id, auth.session_id)), &[("prompt", "select_account")])
 }
 
 /// Proves it's you again with Google: `max_age=0` makes Google ask for the password.
-pub async fn reauth_google(State(state): State<AppState>, auth: AuthContext) -> Redirect {
+pub async fn reauth_google(State(state): State<AppState>, auth: AuthContext) -> Response {
     let on_error = to_settings(&state, "error=not_configured");
     start_google(
         &state,
@@ -123,11 +130,20 @@ pub struct CallbackQuery {
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
-/// Google redirects here, on localhost. Never sets a cookie: see the module docs.
+/// Google redirects here. Never sets a session cookie: see the module docs.
 pub async fn callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ValidQuery(query): ValidQuery<CallbackQuery>,
 ) -> Result<Redirect, ApiError> {
+    // ai: claude-sonnet-5-6 | 2026-12-27
+    // Checked before the state is spent, so a stranger's visit can't use up someone's flow.
+    let web = ClientSecrets::load(&state.config.auth.google_credentials_file).is_ok_and(|client| client.is_web());
+    if web && !started_oauth_flow(&headers, &query.state) {
+        tracing::warn!("Google callback from a browser that didn't start the flow; refused.");
+        return Ok(to_login_page(&state, "expired"));
+    }
+    let browser_state = web.then(|| query.state.clone());
     let Some(flow) = state.google.flows.pop(&query.state) else {
         tracing::warn!("Google callback with an unknown or expired state.");
         return Ok(to_login_page(&state, "expired"));
@@ -155,7 +171,7 @@ pub async fn callback(
             match sign_in::sign_in(&mut transaction, &state.config.auth, &identity).await {
                 Ok((user_id, tenant_id)) => {
                     transaction.commit().await?;
-                    Ticket { purpose: Purpose::SignIn, user_id, tenant_id: Some(tenant_id), session_id: None, identity: None }
+                    Ticket { browser_state, purpose: Purpose::SignIn, user_id, tenant_id: Some(tenant_id), session_id: None, identity: None }
                 }
                 Err(SignInError::Refused(refusal)) => {
                     transaction.rollback().await?;
@@ -179,7 +195,7 @@ pub async fn callback(
             {
                 return Ok(failure(&state, flow.purpose, refusal));
             }
-            Ticket { purpose: flow.purpose, user_id, tenant_id: None, session_id: Some(session_id), identity: Some(identity) }
+            Ticket { browser_state, purpose: flow.purpose, user_id, tenant_id: None, session_id: Some(session_id), identity: Some(identity) }
         }
     };
 
@@ -192,7 +208,7 @@ pub async fn callback(
 
 async fn exchange(state: &AppState, code: &str, flow: &FlowState) -> Result<GoogleIdentity, crate::google_oauth::GoogleError> {
     let client = ClientSecrets::load(&state.config.auth.google_credentials_file)?;
-    state.google.identity_from_code(&client, &callback_uri(state), code, &flow.code_verifier).await
+    state.google.identity_from_code(&client, &callback_uri(state, &client), code, &flow.code_verifier).await
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -237,6 +253,12 @@ pub async fn complete(
     let Some(ticket) = state.google.tickets.pop(&query.ticket) else {
         return Ok(to_login_page(&state, "expired").into_response());
     };
+
+    // ai: claude-sonnet-5-6 | 2026-12-27
+    if ticket.browser_state.as_deref().is_some_and(|expected| !started_oauth_flow(&headers, expected)) {
+        tracing::warn!("Google ticket presented by a browser that didn't start the flow; refused.");
+        return Ok(to_login_page(&state, "expired").into_response());
+    }
 
     if ticket.purpose == Purpose::SignIn {
         let Some(tenant_id) = ticket.tenant_id else {
@@ -388,12 +410,20 @@ mod tests {
     }
 
     async fn world(allowed: &[&str]) -> World {
+        world_with(allowed, false).await
+    }
+
+    async fn world_with(allowed: &[&str], web_client: bool) -> World {
         let db = TestDatabase::fresh().await;
         let google = fake_google().await;
         let mut state = db.state();
         let mut auth = test_auth();
         auth.allowed_emails = allowed.iter().map(|email| (*email).to_owned()).collect();
-        auth.google_credentials_file = google.credentials_file("google_credentials.json");
+        auth.google_credentials_file = if web_client {
+            google.web_credentials_file("google_credentials_web.json")
+        } else {
+            google.credentials_file("google_credentials.json")
+        };
         state.config = Arc::new(RuntimeConfig { auth, ..(*state.config).clone() });
         state.google = google.oauth();
         let app = crate::app::router(state);
@@ -438,6 +468,59 @@ mod tests {
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert_eq!(location(&headers), format!("{APP}/"));
         cookie_token(&headers).expect("a session cookie")
+    }
+
+    /// A GET carrying only the OAuth state cookie.
+    async fn get_holding(app: &Router, path: &str, oauth_state: &str) -> (StatusCode, axum::http::HeaderMap) {
+        use tower::ServiceExt;
+        let request = axum::http::Request::builder()
+            .uri(path)
+            .header("cookie", format!("recipe_oauth_state={oauth_state}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        (response.status(), response.headers().clone())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_web_client_redirects_to_the_public_address_and_only_the_starting_browser_can_finish() {
+        let world = world_with(&["cook@example.com"], true).await;
+        world.google.set_claims(json!({}));
+
+        let (_, headers, _) = send_raw(&world.app, Method::GET, "/auth/login", None, None, None).await;
+        let to_google = location(&headers);
+        assert_eq!(query_of(&to_google, "redirect_uri"), format!("{APP}/api/auth/callback"));
+        let oauth_state = query_of(&to_google, "state");
+        let cookie = headers.get(SET_COOKIE).unwrap().to_str().unwrap();
+        assert!(cookie.starts_with(&format!("recipe_oauth_state={oauth_state};")), "{cookie}");
+
+        let callback = format!("/auth/callback?code=abc&state={oauth_state}");
+        let (_, headers, _) = send_raw(&world.app, Method::GET, &callback, None, None, None).await;
+        assert_eq!(location(&headers), format!("{APP}/login?error=expired"));
+
+        // The refused visit didn't spend the flow.
+        let (_, headers) = get_holding(&world.app, &callback, &oauth_state).await;
+        let target = location(&headers);
+        let finish = format!("/auth/complete?ticket={}", query_of(&target, "ticket"));
+        let (_, headers) = get_holding(&world.app, &finish, &oauth_state).await;
+        assert!(cookie_token(&headers).is_some(), "signed in");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_web_client_ticket_is_worthless_in_another_browser() {
+        let world = world_with(&["cook@example.com"], true).await;
+        world.google.set_claims(json!({}));
+        let (_, headers, _) = send_raw(&world.app, Method::GET, "/auth/login", None, None, None).await;
+        let oauth_state = query_of(&location(&headers), "state");
+        let (_, headers) = get_holding(&world.app, &format!("/auth/callback?code=abc&state={oauth_state}"), &oauth_state).await;
+        let ticket = query_of(&location(&headers), "ticket");
+
+        let (_, headers, _) = send_raw(&world.app, Method::GET, &format!("/auth/complete?ticket={ticket}"), None, None, None).await;
+
+        assert_eq!(location(&headers), format!("{APP}/login?error=expired"));
+        assert!(cookie_token(&headers).is_none());
     }
 
     #[tokio::test]

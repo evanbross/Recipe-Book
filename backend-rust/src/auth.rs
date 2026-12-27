@@ -163,6 +163,30 @@ pub fn clearing_cookie() -> String {
     format!("{SESSION_COOKIE_NAME}=\"\"; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; HttpOnly; SameSite=Lax")
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// Holds the OAuth state in the browser that started a Web-client flow.
+const OAUTH_COOKIE_NAME: &str = "recipe_oauth_state";
+
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// The `Set-Cookie` value that ties an OAuth flow to this browser, for as long as the flow
+/// lasts. `SameSite=Lax` still sends it on Google's redirect back.
+pub fn oauth_cookie(oauth_state: &str, config: &AuthConfig) -> String {
+    let secure = if config.public_url.starts_with("https://") { "; Secure" } else { "" };
+    format!("{OAUTH_COOKIE_NAME}={oauth_state}; Max-Age=600; Path=/; HttpOnly; SameSite=Lax{secure}")
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// Whether this browser is the one that started the flow with `oauth_state`.
+pub fn started_oauth_flow(headers: &HeaderMap, oauth_state: &str) -> bool {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .any(|(name, value)| name == OAUTH_COOKIE_NAME && !value.is_empty() && value == oauth_state)
+}
+
 /// The detail the frontend keys on to ask for a fresh proof of identity.
 pub const REAUTH_REQUIRED: &str = "reauth_required";
 
@@ -288,6 +312,16 @@ mod tests {
             hash_session_token("recipe-token"),
             "e96a9b820189a5b9b67f3d9a0a834290ee6a8cd4d3a7918e1c95c84e8268e64d"
         );
+    }
+
+    #[test]
+    fn an_oauth_flow_belongs_only_to_the_browser_holding_its_state() {
+        let map = headers(&["theme=dark; recipe_oauth_state=abc"]);
+
+        assert!(started_oauth_flow(&map, "abc"));
+        assert!(!started_oauth_flow(&map, "other"));
+        assert!(!started_oauth_flow(&headers(&[]), "abc"));
+        assert!(!started_oauth_flow(&headers(&["recipe_oauth_state="]), ""));
     }
 
     #[test]

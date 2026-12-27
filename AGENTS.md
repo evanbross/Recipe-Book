@@ -46,7 +46,8 @@ so routes and services do **not** filter by tenant by hand. Rules when adding co
   router must be added to that list in `main.py`. Gmail is still one connection per server.
 - Sign-in is Google OAuth with the *Desktop* client: Google redirects to
   `http://localhost:<API_PORT>` (passed in by root `main.py`), and a one-time ticket hop
-  sets the cookie on the app's host. See `routes/auth.py`. Who may sign in:
+  sets the cookie on the app's host. See `routes/auth.py`. The Rust API also accepts a *Web* client
+  (redirects to `APP_PUBLIC_URL/api/...`, for self-hosting), picked by the credentials file's type. Who may sign in:
   `AUTH_ALLOWED_EMAILS` (joins the default household) or a household invite.
 - Stored images: keys under `tenants/<id>/`, served via `GET /images/{key}`; never return
   MinIO URLs. `tests/test_tenancy.py` holds the cross-household isolation tests.
