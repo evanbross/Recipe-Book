@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::Redirect;
+use axum::http::header::SET_COOKIE;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
 use chrono::{NaiveDateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use crate::app::AppState;
-use crate::auth::{AuthContext, TenantId};
+use crate::auth::{AuthContext, TenantId, oauth_cookie, started_oauth_flow};
 use crate::capture::{self, new_recipe};
 use crate::claude::ClaudeError;
 use crate::email_links::extract_recipe_links;
@@ -238,8 +239,9 @@ pub async fn auth_status(State(state): State<AppState>, _auth: AuthContext) -> J
     Json(AuthStatus { authenticated: state.config.email_scan.token_file.exists() })
 }
 
-fn callback_uri(state: &AppState) -> String {
-    format!("http://localhost:{}{CALLBACK_PATH}", state.api_port)
+// ai: claude-sonnet-5-6 | 2026-12-27
+fn callback_uri(state: &AppState, client: &ClientSecrets) -> String {
+    client.redirect_uri(&state.config.auth.public_url, &state.config.api_public_prefix, state.api_port, CALLBACK_PATH)
 }
 
 #[derive(Serialize)]
@@ -251,14 +253,19 @@ pub struct ConnectResponse {
 /// `GET /email/auth/connect`: the Google consent page to send the browser to. Asks for
 /// offline access and shows the consent screen every time, so Google always returns a
 /// refresh token.
-pub async fn auth_connect(State(state): State<AppState>, _auth: AuthContext) -> Result<Json<ConnectResponse>, ApiError> {
+pub async fn auth_connect(State(state): State<AppState>, _auth: AuthContext) -> Result<Response, ApiError> {
     let client = ClientSecrets::load(&state.config.auth.google_credentials_file).map_err(not_configured)?;
     let (auth_url, oauth_state, code_verifier) = state
         .google
-        .authorization_url(&client, &callback_uri(&state), &GMAIL_SCOPES, &[("include_granted_scopes", "true"), ("prompt", "consent")])
+        .authorization_url(&client, &callback_uri(&state, &client), &GMAIL_SCOPES, &[("include_granted_scopes", "true"), ("prompt", "consent")])
         .map_err(not_configured)?;
+    let cookie = client.is_web().then(|| oauth_cookie(&oauth_state, &state.config.auth));
     state.email_scan.pending_auths.add(oauth_state, code_verifier);
-    Ok(Json(ConnectResponse { auth_url }))
+    let body = Json(ConnectResponse { auth_url });
+    Ok(match cookie {
+        Some(cookie) => ([(SET_COOKIE, cookie)], body).into_response(),
+        None => body.into_response(),
+    })
 }
 
 fn not_configured(error: GoogleError) -> ApiError {
@@ -275,9 +282,10 @@ pub struct CallbackQuery {
 
 // ai: claude-sonnet-5-5 | 2026-12-19
 /// `GET /email/auth/callback`: Google sends the browser here after consent. Public: the
-/// pending OAuth state (single-use, ten minutes) is the authorization. Saves the token and
+/// pending OAuth state (single-use, ten minutes) is the authorization, and for a Web client
+/// the browser must also hold the cookie `auth_connect` gave it. Saves the token and
 /// sends the user back to the app with `?email_auth=success` or `error`.
-pub async fn auth_callback(State(state): State<AppState>, ValidQuery(query): ValidQuery<CallbackQuery>) -> Redirect {
+pub async fn auth_callback(State(state): State<AppState>, headers: HeaderMap, ValidQuery(query): ValidQuery<CallbackQuery>) -> Redirect {
     let result_page = format!("{}/add?email_auth=", state.config.auth.public_url);
     let failure = || Redirect::temporary(&format!("{result_page}error"));
 
@@ -285,10 +293,7 @@ pub async fn auth_callback(State(state): State<AppState>, ValidQuery(query): Val
         tracing::warn!("Gmail OAuth error: {}", query.error.as_deref().unwrap_or("no code"));
         return failure();
     };
-    let Some(code_verifier) = state.email_scan.pending_auths.pop(&query.state) else {
-        tracing::warn!("Gmail OAuth callback with an unknown or expired state.");
-        return failure();
-    };
+    // ai: claude-sonnet-5-6 | 2026-12-27
     let client = match ClientSecrets::load(&state.config.auth.google_credentials_file) {
         Ok(client) => client,
         Err(error) => {
@@ -296,7 +301,15 @@ pub async fn auth_callback(State(state): State<AppState>, ValidQuery(query): Val
             return failure();
         }
     };
-    let grant = match state.google.exchange_code(&client, &callback_uri(&state), &code, &code_verifier).await {
+    if client.is_web() && !started_oauth_flow(&headers, &query.state) {
+        tracing::warn!("Gmail OAuth callback from a browser that didn't start the flow; refused.");
+        return failure();
+    }
+    let Some(code_verifier) = state.email_scan.pending_auths.pop(&query.state) else {
+        tracing::warn!("Gmail OAuth callback with an unknown or expired state.");
+        return failure();
+    };
+    let grant = match state.google.exchange_code(&client, &callback_uri(&state, &client), &code, &code_verifier).await {
         Ok(grant) => grant,
         Err(error) => {
             tracing::warn!("Gmail OAuth token exchange failed: {error}");
@@ -1747,6 +1760,35 @@ mod tests {
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body["detail"].as_str().unwrap().contains("google_credentials.json not found"), "{body}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    async fn a_web_client_connects_gmail_only_from_the_browser_that_asked() {
+        use tower::ServiceExt;
+        let mut world = world("webclient", vec![]).await;
+        std::fs::remove_file(&world.token_path).unwrap();
+        let mut config = (*world.state.config).clone();
+        config.auth.google_credentials_file = world.google.web_credentials_file("webclient_web.json");
+        world.state.config = Arc::new(config);
+        world.app = crate::app::router(world.state.clone());
+        let oauth_state = pending_state(&world).await;
+        let path = format!("/email/auth/callback?code=the-code&state={oauth_state}");
+
+        let (_, location) = callback(&world, &format!("?code=the-code&state={oauth_state}")).await;
+        assert!(location.ends_with("email_auth=error"), "{location}");
+        assert!(!world.token_path.exists());
+
+        let request = axum::http::Request::builder()
+            .uri(path)
+            .header("cookie", format!("recipe_oauth_state={oauth_state}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = world.app.clone().oneshot(request).await.unwrap();
+        let location = response.headers().get(LOCATION).unwrap().to_str().unwrap();
+        assert!(location.ends_with("email_auth=success"), "{location}");
+        let form = world.google.forms.lock().unwrap().last().unwrap().clone();
+        assert_eq!(form["redirect_uri"], "http://recipe-box.localhost/api/email/auth/callback");
     }
 
     async fn callback(world: &World, query: &str) -> (StatusCode, String) {

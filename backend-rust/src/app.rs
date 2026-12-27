@@ -35,7 +35,7 @@ pub struct AppState {
     pub claude: ClaudeClient,
     pub fetcher: PageFetcher,
     pub google: GoogleOAuth,
-    /// The port this process really bound: Google redirects to `http://localhost:<it>/auth/callback`.
+    /// The port this process really bound: a Desktop OAuth client redirects to `http://localhost:<it>/...`.
     pub api_port: u16,
     /// Passkey ceremonies in progress, by flow id.
     pub passkey_flows: Arc<PendingStore<PasskeyFlow>>,

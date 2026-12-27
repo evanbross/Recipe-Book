@@ -23,7 +23,7 @@ verification email) signs in with an HttpOnly session cookie, recipes and notes 
 restart, `docker stop` ends the API in about a second, and `backup.sh` writes a database dump and the
 image manifest. A backup was also restored into an emptied stack (Docker 29 on Windows): the account,
 password, recipe, notes, tag and images all came back. **Not tested**: Tailscale, Cloudflare Tunnel,
-running on the Lenovo itself, and Google sign-in and Gmail from a remote browser (see below).
+running on the Lenovo itself, and Google sign-in and Gmail against real Google (see below).
 
 ## Set up
 
@@ -68,14 +68,30 @@ front of it. Don't expose the app directly without something like that.
   settings in `.env` first (any provider's SMTP relay will do), or set them as an admin in the app once
   you can sign in another way.
 - **Passkeys** work once the app is on its HTTPS address.
-- **Google sign-in and connecting Gmail do not work from a remote browser.** They use Google's Desktop
-  OAuth flow, which sends the browser back to `http://localhost:8001`, and on your phone that is the
-  phone. They work if that port reaches the server: the API's port 8001 is published on the server's
-  loopback only, so from a laptop run `ssh -L 8001:localhost:8001 <server>` first, then use Settings
-  as usual. Put the Google OAuth client file in the API's volume with
-  `docker compose cp google_credentials.json api:/data/credentials/` (not tested). Connecting Gmail once is
-  enough; the saved token stays in that volume. A proper fix, a Web OAuth client with a registered
-  redirect on the public address, is not built yet.
+- **Google sign-in and connecting Gmail from your phone or laptop** need a *Web application* OAuth client
+  (below). A *Desktop* client, like the one local development uses, sends the browser back to
+  `http://localhost:8001`, which on your phone is the phone.
+
+### Google sign-in and Gmail
+
+Not tested against real Google yet. Do this once `APP_PUBLIC_URL` is your HTTPS address.
+
+1. In Google Cloud Console, under **APIs & Services → Credentials**, create an **OAuth client ID** of type
+   **Web application**.
+2. Add both of these as **Authorized redirect URIs**, using your own `APP_PUBLIC_URL`:
+   ```
+   https://lenovo.your-tailnet.ts.net/api/auth/callback
+   https://lenovo.your-tailnet.ts.net/api/email/auth/callback
+   ```
+3. Download the client's JSON file, save it as `google_credentials.json` and copy it into the API's volume:
+   `docker compose cp google_credentials.json api:/data/credentials/`. The API reads it on each use, so no
+   restart is needed.
+4. For Gmail, the Google Cloud project needs the Gmail API enabled, and while the consent screen is in
+   *Testing* your address must be listed as a test user. Google expires a testing app's refresh tokens after
+   seven days, so publish the app if you don't want to reconnect every week.
+
+Only the Rust API handles a Web client. Keep the Desktop file in `backend/credentials/` for local
+development with the Python API.
 
 ## Updating
 
@@ -129,8 +145,8 @@ In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first, so `/in` isn't re
 | Gmail token, Google OAuth file | volume `appdata`, at `/data/credentials` |
 | Secrets | `deploy/.env`, which git ignores |
 
-Only two ports are published, both on the server's loopback: `8080` (the app) and `8001` (the API, for
-the Google redirect above). Postgres and MinIO are reachable only from the other containers.
+Only two ports are published, both on the server's loopback: `8080` (the app) and `8001` (the API, which
+only a Desktop OAuth client's redirect needs). Postgres and MinIO are reachable only from the other containers.
 
 `docker compose down` keeps your data; `docker compose down -v` deletes it.
 

@@ -2,9 +2,10 @@
 //! Google answers with. Port of `backend/app/services/google_oauth.py` (google-auth,
 //! google-auth-oauthlib there; the documented HTTP endpoints and `jsonwebtoken` here).
 //!
-//! Google redirects the browser to `http://localhost:<port>/auth/callback`, the API's own
-//! port (Desktop OAuth clients may only redirect to localhost), so this flow never sets a
-//! cookie: that happens later, on the app's own host (see `auth_routes.rs`).
+//! Where Google redirects the browser depends on the kind of client in the credentials file
+//! (see `ClientSecrets::redirect_uri`): a Desktop client to the API's own port on localhost,
+//! a Web client to the API under the app's public address. Either way the session cookie is
+//! set afterwards, by `/auth/complete` (see `auth_routes.rs`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -121,6 +122,8 @@ pub struct GoogleIdentity {
 /// identity for the link or re-auth the session started.
 #[derive(Clone, Debug)]
 pub struct Ticket {
+    /// For a Web client: the OAuth state the finishing browser must still hold.
+    pub browser_state: Option<String>,
     pub purpose: Purpose,
     pub user_id: i32,
     pub tenant_id: Option<i32>,
@@ -157,6 +160,17 @@ pub struct ClientSecrets {
     client_secret: String,
     pub auth_uri: String,
     pub token_uri: String,
+    kind: ClientKind,
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// The two kinds of OAuth client Google Cloud Console hands out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientKind {
+    /// "Desktop app": may only redirect to the machine the browser runs on.
+    Installed,
+    /// "Web application": redirects to an address registered in the console.
+    Web,
 }
 
 #[derive(Deserialize)]
@@ -179,22 +193,41 @@ impl ClientSecrets {
         &self.client_secret
     }
 
+    // ai: claude-sonnet-5-6 | 2026-12-27
+    /// A Web client redirects to a public address, so another person's browser can reach the
+    /// callback. Its flows must be tied to the browser that started them (`oauth_cookie`).
+    pub fn is_web(&self) -> bool {
+        self.kind == ClientKind::Web
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-27
+    /// Where Google sends the browser back to, for the API route `path`. A Web client needs
+    /// exactly this address registered as an authorized redirect URI.
+    pub fn redirect_uri(&self, public_url: &str, api_public_prefix: &str, api_port: u16, path: &str) -> String {
+        match self.kind {
+            ClientKind::Installed => format!("http://localhost:{api_port}{path}"),
+            ClientKind::Web => format!("{public_url}{api_public_prefix}{path}"),
+        }
+    }
+
     // ai: claude-sonnet-5-5 | 2026-12-18
     /// Reads the credentials file (an `installed` or `web` client).
     pub fn load(path: &Path) -> Result<Self, GoogleError> {
         let text = std::fs::read_to_string(path).map_err(|_| {
             GoogleError::NotConfigured(format!(
-                "{} not found in backend/credentials/. Download OAuth2 Desktop credentials from Google Cloud Console and save them there.",
+                "{} not found in backend/credentials/. Download OAuth client credentials (Desktop app, or Web application for a public address) from Google Cloud Console and save them there.",
                 path.file_name().and_then(|name| name.to_str()).unwrap_or("google_credentials.json")
             ))
         })?;
         let file: SecretsFile = serde_json::from_str(&text)
             .map_err(|error| GoogleError::NotConfigured(format!("the Google credentials file is not valid: {error}")))?;
-        let raw = file
+        // ai: claude-sonnet-5-6 | 2026-12-27
+        let (raw, kind) = file
             .installed
-            .or(file.web)
+            .map(|raw| (raw, ClientKind::Installed))
+            .or_else(|| file.web.map(|raw| (raw, ClientKind::Web)))
             .ok_or_else(|| GoogleError::NotConfigured("the Google credentials file has no 'installed' or 'web' client".to_owned()))?;
-        Ok(Self { client_id: raw.client_id, client_secret: raw.client_secret, auth_uri: raw.auth_uri, token_uri: raw.token_uri })
+        Ok(Self { client_id: raw.client_id, client_secret: raw.client_secret, auth_uri: raw.auth_uri, token_uri: raw.token_uri, kind })
     }
 }
 
@@ -429,6 +462,7 @@ mod tests {
             client_secret: "secret".to_owned(),
             auth_uri: "https://accounts.example/auth".to_owned(),
             token_uri: "https://accounts.example/token".to_owned(),
+            kind: ClientKind::Installed,
         };
         let google = GoogleOAuth::new().unwrap();
 
@@ -576,10 +610,19 @@ pub mod fake {
 
         /// A `google_credentials.json` for an "installed" client that talks to this fake.
         pub fn credentials_file(&self, name: &str) -> PathBuf {
+            self.write_credentials("installed", name)
+        }
+
+        /// The same for a "web" client.
+        pub fn web_credentials_file(&self, name: &str) -> PathBuf {
+            self.write_credentials("web", name)
+        }
+
+        fn write_credentials(&self, kind: &str, name: &str) -> PathBuf {
             let directory = std::env::temp_dir().join(format!("rbx-google-creds-{}", std::process::id()));
             std::fs::create_dir_all(&directory).unwrap();
             let path = directory.join(name);
-            let body = json!({"installed": {
+            let body = json!({kind: {
                 "client_id": CLIENT_ID,
                 "client_secret": "test-secret",
                 "auth_uri": format!("{}/auth", self.base),

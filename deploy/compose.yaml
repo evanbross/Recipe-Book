@@ -130,8 +130,8 @@ services:
       # Gmail's saved token and the Google OAuth client file live here.
       - appdata:/data
     ports:
-      # Loopback only. Google sign-in and the Gmail connect redirect the browser to
-      # localhost:8001 (see README.md), which has to reach this port.
+      # Loopback only. With a Desktop OAuth client, Google sign-in and the Gmail connect redirect the
+      # browser to localhost:8001, which has to reach this port (a Web client doesn't; see README.md).
       - "127.0.0.1:8001:8001"
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8001 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q 200"]

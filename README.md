@@ -435,7 +435,8 @@ route), `/capture/scan` (links on a page, each marked `likely_recipe` when it is
 with `scraper` (`page_parser.rs`), a complete JSON-LD recipe is used as is and anything else goes to Claude
 (`extraction.rs`), and the site's "Source" tag is created on demand (`sources.rs`).
 Sign-in is ported too: Google (`auth_routes.rs`, `google_oauth.rs`; it verifies Google's ID token against
-Google's published keys), password sign-in with email verification and reset (`password_routes.rs`, `passwords.rs`;
+Google's published keys; a Desktop OAuth client redirects to localhost, a Web client to `APP_PUBLIC_URL`, which
+only this API supports), password sign-in with email verification and reset (`password_routes.rs`, `passwords.rs`;
 argon2id hashes are the ones argon2-cffi wrote, in both directions), and passkeys (`passkey_routes.rs`,
 `webauthn.rs`; ES256, EdDSA and RS256 against the COSE keys py_webauthn stored, checked against py_webauthn itself
 in the tests). Account email goes through `mail.rs` (the SMTP relay settings an admin saves in Settings, encrypted
