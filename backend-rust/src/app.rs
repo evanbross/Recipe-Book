@@ -12,6 +12,7 @@ use crate::claude::ClaudeClient;
 use crate::config::RuntimeConfig;
 use crate::crawl::{self, CrawlState};
 use crate::email_scan::{self, EmailScanState};
+use crate::exclusions;
 use crate::google_oauth::{GoogleOAuth, PendingStore};
 use crate::households;
 use crate::images;
@@ -118,6 +119,7 @@ pub fn router(state: AppState) -> Router {
         .merge(admin::routes())
         .merge(email_scan::routes())
         .merge(crawl::routes())
+        .merge(exclusions::routes())
         .layer(middleware::from_fn_with_state(state.clone(), refuse_foreign_writes))
         .with_state(state)
 }

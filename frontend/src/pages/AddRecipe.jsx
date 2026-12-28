@@ -35,6 +35,7 @@ import EmailScanTab from '../components/EmailScanTab'
 import ReviewQueue from '../components/ReviewQueue'
 import FileImport from '../components/FileImport'  // ai: claude-sonnet-5-5 | 2026-12-19
 import SiteImport from '../components/SiteImport'  // ai: claude-sonnet-5-6 | 2026-12-28
+import ExcludeWords from '../components/ExcludeWords'  // ai: claude-sonnet-5-6 | 2026-12-28
 import styles from './AddRecipe.module.css'
 
 const TABS = [
@@ -112,14 +113,14 @@ export default function AddRecipe() {
       setScannedLinks(data.links)
       // Start with the probable recipes the book doesn't have; a page with none shows every link.
       setShowAllLinks(!data.links.some(l => l.likely_recipe))
-      setSelectedUrls(new Set(data.links.filter(l => l.likely_recipe && !l.already_have).map(l => l.url)))
+      setSelectedUrls(new Set(data.links.filter(l => l.likely_recipe && !l.already_have && !l.excluded_word).map(l => l.url)))
     },
     onError: (e) => toast.error(e?.response?.data?.detail || 'Scan failed'),
   })
 
   const shownLinks = scannedLinks ? scannedLinks.filter(l => showAllLinks || l.likely_recipe || l.already_have) : []
   // Ticked links that are on screen: a link hidden by "Only recipe links" is never captured.
-  const chosenUrls = shownLinks.filter(l => selectedUrls.has(l.url)).map(l => l.url)
+  const chosenUrls = shownLinks.filter(l => selectedUrls.has(l.url) && !l.excluded_word).map(l => l.url)
   const isLoading = urlMutation.isPending || manualMutation.isPending
 
   async function captureSelected() {
@@ -236,6 +237,8 @@ export default function AddRecipe() {
             </div>
 
             {/* ai: claude-sonnet-5-6 | 2026-12-28 */}
+            <ExcludeWords onSaved={() => { if (scannedLinks) scanMutation.mutate() }} />
+
             {scanMode === 'site' ? <SiteImport /> : (
               <>
                 {scanMode === 'url' ? (
@@ -317,7 +320,7 @@ export default function AddRecipe() {
                       <button
                         type="button"
                         className={styles.scanModeBtn}
-                        onClick={() => setSelectedUrls(new Set(shownLinks.filter(l => !l.already_have).map(l => l.url)))}
+                        onClick={() => setSelectedUrls(new Set(shownLinks.filter(l => !l.already_have && !l.excluded_word).map(l => l.url)))}
                       >
                         Select all
                       </button>
@@ -331,7 +334,7 @@ export default function AddRecipe() {
                     </div>
                   </div>
                   {shownLinks.map(link => {
-                    const checked = selectedUrls.has(link.url)
+                    const checked = selectedUrls.has(link.url) && !link.excluded_word
                     return (
                       <label
                         key={link.url}
@@ -340,6 +343,7 @@ export default function AddRecipe() {
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={!!link.excluded_word}
                           onChange={() => setSelectedUrls(prev => {
                             const next = new Set(prev)
                             if (next.has(link.url)) next.delete(link.url)
@@ -352,6 +356,7 @@ export default function AddRecipe() {
                           <div className={styles.linkUrl}>{link.url}</div>
                         </div>
                         {link.already_have && <span className={styles.externalBadge}>in your book</span>}
+                        {link.excluded_word && <span className={styles.externalBadge}>excluded: {link.excluded_word}</span>}
                         {!link.same_origin && <span className={styles.externalBadge}>external</span>}
                       </label>
                     )
@@ -484,7 +489,7 @@ export default function AddRecipe() {
               </div>
               <div className={styles.statCard}>
                 <span className={styles.statValue}>{captureProgress.skipped}</span>
-                <span className={styles.statLabel}>Already have</span>
+                <span className={styles.statLabel}>Skipped</span>
               </div>
               <div className={styles.statCard}>
                 <span className={styles.statValue}>{captureProgress.errors.length}</span>

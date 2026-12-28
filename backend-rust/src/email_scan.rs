@@ -370,7 +370,7 @@ pub async fn auth_disconnect(State(state): State<AppState>, _auth: AuthContext) 
 // ── Settings ──────────────────────────────────────────────────────────────────────────────
 
 /// A household's saved setting, or `default`.
-async fn get_setting(pool: &sqlx::PgPool, tenant: TenantId, key: &str, default: &str) -> Result<String, sqlx::Error> {
+pub(crate) async fn get_setting(pool: &sqlx::PgPool, tenant: TenantId, key: &str, default: &str) -> Result<String, sqlx::Error> {
     let value: Option<String> = sqlx::query_scalar("SELECT value FROM app_settings WHERE tenant_id = $1 AND key = $2")
         .bind(tenant.0)
         .bind(key)
@@ -380,7 +380,7 @@ async fn get_setting(pool: &sqlx::PgPool, tenant: TenantId, key: &str, default: 
 }
 
 /// One atomic upsert (no select-then-insert race on the primary key).
-async fn set_setting(connection: &mut PgConnection, tenant: TenantId, key: &str, value: &str) -> Result<(), sqlx::Error> {
+pub(crate) async fn set_setting(connection: &mut PgConnection, tenant: TenantId, key: &str, value: &str) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO app_settings (tenant_id, key, value) VALUES ($1, $2, $3) ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value")
         .bind(tenant.0)
         .bind(key)

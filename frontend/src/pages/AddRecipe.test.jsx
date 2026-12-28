@@ -80,6 +80,18 @@ describe('AddRecipe bulk import of an index page', () => {
     expect(captureForReview.mock.calls).toEqual([[{ url: 'https://blog.example/recipes/soup' }]])
   })
 
+  // ai: claude-sonnet-5-6 | 2026-12-28
+  it('will not tick a link with an excluded word', async () => {
+    const user = userEvent.setup()
+    const links = [...PAGE.links, link('/recipes/mushroom-risotto', 'Mushroom Risotto', { excluded_word: 'mushroom' })]
+    await scanTheIndexPage(user, { ...PAGE, links })
+
+    expect(screen.getByText('excluded: mushroom')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /Mushroom Risotto/ })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(screen.getByRole('button', { name: 'Capture 1 Recipe' })).toBeEnabled()
+  })
+
   it('lists every link when the page has no probable recipe link at all', async () => {
     const user = userEvent.setup()
     await scanTheIndexPage(user, { ...PAGE, links: PAGE.links.map(l => ({ ...l, likely_recipe: false, already_have: false })) })

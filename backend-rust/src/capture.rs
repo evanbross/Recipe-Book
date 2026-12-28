@@ -19,6 +19,7 @@ use crate::auth::{AuthContext, TenantId};
 use crate::auto_tag;
 use crate::email_scan::{self, PageToQueue, QueuedPage};
 use crate::error::{ApiError, FieldIssue};
+use crate::exclusions::Excluded;
 use crate::extract::ValidJson;
 use crate::extraction::{self, CaptureResult};
 use crate::images::{METADATA_TITLE_CHARS, SUPPORTED_IMAGE_MEDIA_TYPES, StoreImageError, clipped, store_image};
@@ -320,7 +321,7 @@ pub struct ReviewRequest {
 
 #[derive(Serialize)]
 pub struct ReviewResponse {
-    /// `queued` or `duplicate`.
+    /// `queued`, `duplicate` or `excluded`.
     status: &'static str,
     title: String,
     /// Why a duplicate was left out.
@@ -340,6 +341,11 @@ pub async fn capture_for_review(
     let fetched = fetch_page(&state, &payload.url).await?;
     let page = parse_page(fetched.text(), fetched.final_url.to_string()).await?;
     let extracted = extract(&state, &payload.url, &page).await?;
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    if let Some(word) = Excluded::load(&state.pool, auth.tenant_id).await?.word_in(&extracted.title) {
+        let reason = Some(format!("Title has the excluded word \"{word}\""));
+        return Ok((StatusCode::OK, Json(ReviewResponse { status: "excluded", title: extracted.title, reason })));
+    }
     let image_url = best_image_url(&page);
     let site_name = sources::resolve_source_name(&page.final_url, page.jsonld_recipe.as_ref()).filter(|name| !name.is_empty());
     let to_queue = PageToQueue { source_url: &payload.url, image_url: image_url.as_deref(), site_name: site_name.as_deref() };
@@ -413,6 +419,8 @@ pub struct ScannedLink {
     likely_recipe: bool,
     /// This address is already the source of a recipe in the household's book.
     already_have: bool,
+    /// The household's excluded word the link's title or address contains.
+    excluded_word: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -477,9 +485,20 @@ pub async fn scan_for_links(
             .await?
             .into_iter()
             .collect();
+    let excluded = Excluded::load(&state.pool, auth.tenant_id).await?;
     let links: Vec<ScannedLink> = links
         .into_iter()
         .map(|link| ScannedLink {
+            // ai: claude-sonnet-5-6 | 2026-12-28
+            // Some link texts are only "Read more", so the address is read too.
+            excluded_word: link
+                .title
+                .as_deref()
+                .and_then(|title| excluded.word_in(title))
+                .or_else(|| {
+                    excluded.word_in(&link.url.trim_end_matches('/').rsplit('/').next().unwrap_or_default().replace(['-', '_'], " "))
+                })
+                .map(str::to_owned),
             already_have: known.contains(&link.url),
             url: link.url,
             title: link.title,
@@ -1114,10 +1133,10 @@ mod tests {
             .unwrap();
         let expected = |base: &str| {
             json!({"links": [
-                {"url": format!("{base}/menu"), "title": "Menu", "same_origin": true, "likely_recipe": false, "already_have": false},
-                {"url": format!("{base}/a"), "title": "First", "same_origin": true, "likely_recipe": true, "already_have": false},
-                {"url": format!("{base}/c"), "title": "Cooked", "same_origin": true, "likely_recipe": true, "already_have": true},
-                {"url": "https://elsewhere.example/b", "title": "Out", "same_origin": false, "likely_recipe": false, "already_have": false},
+                {"url": format!("{base}/menu"), "title": "Menu", "same_origin": true, "likely_recipe": false, "already_have": false, "excluded_word": null},
+                {"url": format!("{base}/a"), "title": "First", "same_origin": true, "likely_recipe": true, "already_have": false, "excluded_word": null},
+                {"url": format!("{base}/c"), "title": "Cooked", "same_origin": true, "likely_recipe": true, "already_have": true, "excluded_word": null},
+                {"url": "https://elsewhere.example/b", "title": "Out", "same_origin": false, "likely_recipe": false, "already_have": false, "excluded_word": null},
             ], "total": 4, "source_url": format!("{base}/index")})
         };
 

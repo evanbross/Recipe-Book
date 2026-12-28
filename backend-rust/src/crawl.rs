@@ -26,6 +26,7 @@ use crate::auth::{AuthContext, TenantId};
 use crate::crawl_rules::{self, Robots};
 use crate::email_scan::{self, PageToQueue, QueuedPage};
 use crate::error::ApiError;
+use crate::exclusions::{EXCLUDED_DETAIL, Excluded};
 use crate::extract::{ValidJson, ValidPath};
 use crate::extraction;
 use crate::page_fetcher::{FetchError, Fetched};
@@ -359,6 +360,11 @@ impl Run {
         let Some(extracted) = extracted else {
             return Ok(Outcome::Skipped("No complete recipe on the page".to_owned()));
         };
+        // ai: claude-sonnet-5-6 | 2026-12-28
+        // Read for each recipe, so a word added during a run counts from then on.
+        if let Some(word) = Excluded::load(&self.state.pool, self.tenant).await?.word_in(&extracted.title) {
+            return Ok(Outcome::Skipped(format!("{EXCLUDED_DETAIL}{word}")));
+        }
         let site_name = sources::resolve_source_name(&parsed.final_url, parsed.jsonld_recipe.as_ref()).filter(|name| !name.is_empty());
         let image_url = capture::best_image_url(&parsed);
         let to_queue = PageToQueue { source_url: &page.crp_url, image_url: image_url.as_deref(), site_name: site_name.as_deref() };
@@ -775,6 +781,38 @@ mod tests {
         assert_eq!(queued_titles(&database, me.tenant_id).await, ["Soup", "Pie", "Cake"]);
         assert_eq!(counts(&second[0]), [0, 3, 0, 3, 0], "{second}");
         assert_eq!(*requested.lock().unwrap(), ["/robots.txt", "/sitemap_index.xml", "/posts.xml", "/cake"]);
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn excluded_words_leave_recipes_out_until_they_are_removed() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let (origin, port, _) = website(vec![
+            ("/sitemap.xml", 200, "<urlset><url><loc>{origin}/a</loc></url><url><loc>{origin}/b</loc></url></urlset>".to_owned()),
+            ("/a", 200, recipe("Mushroom Soup")),
+            ("/b", 200, recipe("Pork Soup")),
+        ])
+        .await;
+        let app = app_for(&database, port);
+        let token = me.token.as_str();
+
+        let words = json!({"words": [" Mushrooms ", "mushrooms", ""]});
+        let (status, saved) = send(&app, Method::PUT, "/import/exclusions", Some(token), None, Some(words)).await;
+        assert_eq!((status, saved), (StatusCode::OK, json!({"words": ["mushrooms"]})));
+        let (_, started) = send(&app, Method::POST, "/crawl", Some(token), None, Some(json!({"url": origin}))).await;
+        let first = finished(&app, token).await;
+
+        assert_eq!(queued_titles(&database, me.tenant_id).await, ["Pork Soup"]);
+        assert_eq!(counts(&first[0]), [0, 1, 0, 1, 0], "{first}");
+
+        send(&app, Method::PUT, "/import/exclusions", Some(token), None, Some(json!({"words": []}))).await;
+        send(&app, Method::POST, &format!("/crawl/{}/run", started["id"]), Some(token), None, Some(json!({}))).await;
+        let second = finished(&app, token).await;
+
+        assert_eq!(queued_titles(&database, me.tenant_id).await, ["Pork Soup", "Mushroom Soup"]);
+        assert_eq!(counts(&second[0]), [0, 2, 0, 0, 0], "{second}");
     }
 
     // ai: claude-sonnet-5-6 | 2026-12-28

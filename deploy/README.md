@@ -117,6 +117,16 @@ It takes only pages that publish complete recipe data, so reading them costs no 
 they wait in the review queue until you keep them. A run continues if you close the browser, but not
 if the `api` container restarts; press Resume afterwards. Rust backend only.
 
+## Restoring missing steps
+
+Recipes saved from pages that group their steps into sections once kept only the section names.
+This reads those pages again and restores the steps; text you have edited is left alone. Name a
+host to limit it to one site.
+
+```bash
+docker compose exec api recipe-api repair-instructions thewoksoflife.com
+```
+
 ## Categories
 
 New recipes are sorted into your tags by Claude (every tag except the ones under **Source**), which is a

@@ -17,6 +17,25 @@ import RecipeDetail from './RecipeDetail'
 vi.mock('../api/client')
 
 describe('RecipeDetail', () => {
+  // ai: claude-sonnet-5-6 | 2026-12-28
+  it('shows each instruction section under its heading, numbered by the list alone', async () => {
+    getRecipe.mockResolvedValue({
+      id: 5, title: 'Noodles', source_type: 'web', ingredients: null, tags: [],
+      instructions: 'Prepare:\n1. Soak the noodles.\n2. Beat the eggs.\nPut it together:\n1. Stir-fry.',
+    })
+    renderWithProviders(
+      <Routes><Route path="/recipes/:id" element={<RecipeDetail />} /></Routes>,
+      { route: '/recipes/5' },
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Prepare' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Put it together' })).toBeInTheDocument()
+    const lists = screen.getAllByRole('list')
+    const steps = lists.map(list => [...list.querySelectorAll('li')].map(item => item.textContent))
+    expect(steps).toContainEqual(['Soak the noodles.', 'Beat the eggs.'])
+    expect(steps).toContainEqual(['Stir-fry.'])
+  })
+
   it('links each tag to a search filtered by that tag id', async () => {
     getRecipe.mockResolvedValue({
       id: 5, title: 'Cacio e Pepe', source_type: 'manual', ingredients: null, instructions: null,
