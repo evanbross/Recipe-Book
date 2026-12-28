@@ -97,7 +97,8 @@ pub fn needs_rehash(stored_hash: &str) -> bool {
     let same_parameters = Params::try_from(&parsed).is_ok_and(|params| params == current);
     let same_algorithm = parsed.algorithm == Algorithm::Argon2id.ident();
     let same_version = parsed.version == Some(Version::V0x13.into());
-    let same_lengths = parsed.salt.as_ref().is_some_and(|salt| salt.len() == SALT_LENGTH) && parsed.hash.as_ref().is_some_and(|hash| hash.len() == HASH_LENGTH);
+    let same_lengths = parsed.salt.as_ref().is_some_and(|salt| salt.len() == SALT_LENGTH)
+        && parsed.hash.as_ref().is_some_and(|hash| hash.len() == HASH_LENGTH);
     !(same_algorithm && same_version && same_parameters && same_lengths)
 }
 

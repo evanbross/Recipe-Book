@@ -8,7 +8,7 @@
 # parts of the repo this push changes:
 #   backend/   -> uv run pytest -q      (needs the POSTGRES_TEST_* database up)
 #   frontend/  -> npm run lint && npm test && npm run build
-#   backend-rust/ -> cargo clippy + cargo test (plus the Postgres/Caddy contract tests
+#   backend-rust/ -> cargo fmt --check + cargo clippy + cargo test (plus the Postgres/Caddy contract tests
 #                 when TEST_DATABASE_URL is set; they rebuild that database's schema)
 # Enable once per clone:     git config core.hooksPath .githooks
 # Skip for a single push:    git push --no-verify
@@ -61,7 +61,8 @@ if [ "$run_backend" = yes ]; then
 fi
 
 if [ "$run_rust" = yes ]; then
-    echo "pre-push: rust clippy + tests"
+    echo "pre-push: rust format + clippy + tests"
+    (cd "$repo_root/backend-rust" && cargo fmt --all -- --check)  # ai: claude-sonnet-5-6 | 2026-12-28
     (cd "$repo_root/backend-rust" && cargo clippy --locked --all-targets -- -D warnings)
     if [ -n "${TEST_DATABASE_URL:-}" ] && [ -n "${TEST_MINIO_ENDPOINT:-}" ] \
         && [ -n "${TEST_MINIO_ACCESS_KEY:-}" ] && [ -n "${TEST_MINIO_SECRET_KEY:-}" ]; then

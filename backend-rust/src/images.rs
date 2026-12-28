@@ -40,11 +40,7 @@ pub fn storage_unavailable() -> ApiError {
 /// `GET /images/{key}`. The bucket stays private: an object is served only when one of the
 /// household's own recipes references its key, so another household's key is a 404,
 /// indistinguishable from a key that doesn't exist.
-pub async fn get_image(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    ValidPath(key): ValidPath<String>,
-) -> Result<Response, ApiError> {
+pub async fn get_image(State(state): State<AppState>, auth: AuthContext, ValidPath(key): ValidPath<String>) -> Result<Response, ApiError> {
     if !RecipeRepository::new(&state.pool).references_image(auth.tenant_id, &key).await? {
         return Err(image_not_found());
     }
@@ -56,13 +52,8 @@ pub async fn get_image(
             return Err(storage_unavailable());
         }
     };
-    let content_type = HeaderValue::from_str(&object.content_type)
-        .unwrap_or_else(|_| HeaderValue::from_static(FALLBACK_CONTENT_TYPE));
-    Ok((
-        [(CONTENT_TYPE, content_type), (CACHE_CONTROL, HeaderValue::from_static(CACHE_CONTROL_VALUE))],
-        object.content,
-    )
-        .into_response())
+    let content_type = HeaderValue::from_str(&object.content_type).unwrap_or_else(|_| HeaderValue::from_static(FALLBACK_CONTENT_TYPE));
+    Ok(([(CONTENT_TYPE, content_type), (CACHE_CONTROL, HeaderValue::from_static(CACHE_CONTROL_VALUE))], object.content).into_response())
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -196,10 +187,7 @@ pub async fn select_image(
         ApiError::Detail(StatusCode::UNPROCESSABLE_ENTITY, format!("Failed to fetch image: {error}"))
     })?;
     if !SUPPORTED_IMAGE_MEDIA_TYPES.contains(&fetched.content_type.as_str()) {
-        return Err(ApiError::Detail(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            format!("Unsupported image type: {}", fetched.content_type),
-        ));
+        return Err(ApiError::Detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("Unsupported image type: {}", fetched.content_type)));
     }
 
     let short_title = clipped(&title, METADATA_TITLE_CHARS);
@@ -209,12 +197,7 @@ pub async fn select_image(
         auth.tenant_id,
         fetched.bytes,
         &fetched.content_type,
-        &[
-            ("source-type", "email"),
-            ("recipe-title", &short_title),
-            ("captured-at", &captured_at),
-            ("app-name", "recipe-box"),
-        ],
+        &[("source-type", "email"), ("recipe-title", &short_title), ("captured-at", &captured_at), ("app-name", "recipe-box")],
     )
     .await
     .map_err(|error| error.into_api_error(&format!("recipe {recipe_id}")))?;
@@ -266,9 +249,7 @@ mod tests {
     use image::ImageFormat;
 
     use crate::page_fetcher::PageFetcher;
-    use crate::test_support::{
-        TestDatabase, TestStorage, encoded_image, get, send, send_raw, serve, unreachable_storage,
-    };
+    use crate::test_support::{TestDatabase, TestStorage, encoded_image, get, send, send_raw, serve, unreachable_storage};
 
     const ORIGINAL: &str = "tenants/1/originals/aaa.jpg";
     const THUMBNAIL: &str = "tenants/1/thumbnails/aaa.jpg";
@@ -310,12 +291,7 @@ mod tests {
         assert_eq!(thumb, b"thumb-bytes", "a thumbnail key is served too");
 
         let missing = json!({"detail": "Image not found"});
-        for key in [
-            "tenants/2/originals/bbb.png",
-            "tenants/1/originals/unreferenced.jpg",
-            "tenants/1/originals/missing.jpg",
-            "nonsense",
-        ] {
+        for key in ["tenants/2/originals/bbb.png", "tenants/1/originals/unreferenced.jpg", "tenants/1/originals/missing.jpg", "nonsense"] {
             let (status, body) = get(&app, &format!("/images/{key}"), Some(&me.token)).await;
             assert_eq!((status, body), (StatusCode::NOT_FOUND, missing.clone()), "{key}");
         }
@@ -346,7 +322,8 @@ mod tests {
         let bucket = TestStorage::fresh().await;
         let me = database.signed_in("ours", false).await;
         let id = recipe_with_image(&database, me.tenant_id, "Mine", ORIGINAL, THUMBNAIL).await;
-        let keep = recipe_with_image(&database, me.tenant_id, "Keep", "tenants/1/originals/keep.jpg", "tenants/1/thumbnails/keep.jpg").await;
+        let keep =
+            recipe_with_image(&database, me.tenant_id, "Keep", "tenants/1/originals/keep.jpg", "tenants/1/thumbnails/keep.jpg").await;
         for key in [ORIGINAL, THUMBNAIL, "tenants/1/originals/keep.jpg", "tenants/1/thumbnails/keep.jpg"] {
             bucket.put(key, b"x", "image/jpeg").await;
         }
@@ -394,7 +371,12 @@ mod tests {
                 "INSERT INTO recipe_image_candidates (tenant_id, recipe_id, image_url, score, rank, selected, sender_domain, created_at) \
                  VALUES ($1, $2, $3, $4, $5, false, $6, now() AT TIME ZONE 'UTC')",
             )
-            .bind(tenant).bind(recipe).bind(url).bind(score).bind(rank).bind(domain)
+            .bind(tenant)
+            .bind(recipe)
+            .bind(url)
+            .bind(score)
+            .bind(rank)
+            .bind(domain)
             .execute(&database.pool)
             .await
             .unwrap();
@@ -447,11 +429,8 @@ mod tests {
 
         let (status, body) = send(&app, Method::DELETE, &format!("/recipes/{theirs}/image-pending"), token, None, None).await;
         assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({"detail": "Recipe not found"})));
-        let still: bool = sqlx::query_scalar("SELECT image_pending FROM recipes WHERE id = $1")
-            .bind(theirs)
-            .fetch_one(&database.pool)
-            .await
-            .unwrap();
+        let still: bool =
+            sqlx::query_scalar("SELECT image_pending FROM recipes WHERE id = $1").bind(theirs).fetch_one(&database.pool).await.unwrap();
         assert!(still, "another household's flag is untouched");
     }
 
@@ -482,7 +461,11 @@ mod tests {
             "INSERT INTO recipe_image_candidates (tenant_id, recipe_id, image_url, score, rank, selected, sender_domain, created_at) \
              VALUES ($1, $2, $3, 50, $4, false, $5, now() AT TIME ZONE 'UTC')",
         )
-        .bind(tenant).bind(recipe).bind(url).bind(rank).bind(sender)
+        .bind(tenant)
+        .bind(recipe)
+        .bind(url)
+        .bind(rank)
+        .bind(sender)
         .execute(&database.pool)
         .await
         .unwrap();
@@ -508,10 +491,8 @@ mod tests {
         let app = database.app_with_fetcher(bucket.storage.clone(), PageFetcher::for_tests(&[port], 1 << 20));
         let token = Some(me.token.as_str());
 
-        let (status, recipe_out) = send(
-            &app, Method::POST, &format!("/recipes/{recipe}/select-image"), token, None, Some(json!({"image_url": first})),
-        )
-        .await;
+        let (status, recipe_out) =
+            send(&app, Method::POST, &format!("/recipes/{recipe}/select-image"), token, None, Some(json!({"image_url": first}))).await;
 
         assert_eq!(status, StatusCode::OK, "{recipe_out}");
         assert_eq!(recipe_out["image_pending"], false);
@@ -541,7 +522,9 @@ mod tests {
         assert_eq!((tags.tag_set()[0].key(), tags.tag_set()[0].value()), ("recipe-id", recipe.to_string().as_str()));
 
         let picked: Vec<(String, bool)> = sqlx::query_as("SELECT image_url, selected FROM recipe_image_candidates ORDER BY rank")
-            .fetch_all(&database.pool).await.unwrap();
+            .fetch_all(&database.pool)
+            .await
+            .unwrap();
         assert_eq!(picked, [(first.clone(), true), (second.clone(), false)]);
         let preference = |database: &TestDatabase| {
             let pool = database.pool.clone();
@@ -549,17 +532,17 @@ mod tests {
                 sqlx::query_as::<_, (String, Option<String>, Option<i32>, i32)>(
                     "SELECT sender_domain, url_domain, preferred_rank, selection_count FROM email_image_preferences",
                 )
-                .fetch_all(&pool).await.unwrap()
+                .fetch_all(&pool)
+                .await
+                .unwrap()
             }
         };
         assert_eq!(preference(&database).await, [("news.example".to_owned(), Some(format!("127.0.0.1:{port}")), Some(0), 1)]);
 
         // Choosing again replaces the image: the previous objects are removed, the
         // preference is updated in place, and the flag stays cleared.
-        let (status, again) = send(
-            &app, Method::POST, &format!("/recipes/{recipe}/select-image"), token, None, Some(json!({"image_url": second})),
-        )
-        .await;
+        let (status, again) =
+            send(&app, Method::POST, &format!("/recipes/{recipe}/select-image"), token, None, Some(json!({"image_url": second}))).await;
         assert_eq!(status, StatusCode::OK, "{again}");
         assert!(again["image_url"].as_str().unwrap().ends_with(".jpg"));
         assert!(!bucket.exists(image_key).await && !bucket.exists(thumbnail_key).await, "the replaced image is gone");
@@ -580,7 +563,11 @@ mod tests {
         let app = database.app_with_fetcher(bucket.storage.clone(), PageFetcher::for_tests(&[port], 1 << 20));
 
         let (status, _) = send(
-            &app, Method::POST, &format!("/recipes/{recipe}/select-image"), Some(&me.token), None,
+            &app,
+            Method::POST,
+            &format!("/recipes/{recipe}/select-image"),
+            Some(&me.token),
+            None,
             Some(json!({"image_url": format!("http://127.0.0.1:{port}/a.png")})),
         )
         .await;
@@ -589,7 +576,9 @@ mod tests {
         let (preferences, selected): (i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM email_image_preferences), (SELECT count(*) FROM recipe_image_candidates WHERE selected)",
         )
-        .fetch_one(&database.pool).await.unwrap();
+        .fetch_one(&database.pool)
+        .await
+        .unwrap();
         assert_eq!((preferences, selected), (0, 0));
         bucket.cleanup().await;
     }
@@ -658,7 +647,11 @@ mod tests {
 
         let started = Instant::now();
         let (status, body) = send(
-            &app, Method::POST, &format!("/recipes/{recipe}/select-image"), Some(&me.token), None,
+            &app,
+            Method::POST,
+            &format!("/recipes/{recipe}/select-image"),
+            Some(&me.token),
+            None,
             Some(json!({"image_url": format!("http://127.0.0.1:{port}/a.png")})),
         )
         .await;
@@ -695,7 +688,11 @@ mod tests {
         let app = database.app_with_fetcher(bucket.storage.clone(), PageFetcher::for_tests(&[port], 1 << 20));
 
         let (status, body) = send(
-            &app, Method::POST, &format!("/recipes/{recipe}/select-image"), Some(&me.token), None,
+            &app,
+            Method::POST,
+            &format!("/recipes/{recipe}/select-image"),
+            Some(&me.token),
+            None,
             Some(json!({"image_url": format!("http://127.0.0.1:{port}/a.png")})),
         )
         .await;

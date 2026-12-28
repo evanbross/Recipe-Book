@@ -225,7 +225,10 @@ mod tests {
         let (port, _) = fake::relay(Some("550 mailbox unavailable")).await;
         let rejected = send_email(&settings(port), "cook@example.com", "s", "b").await.unwrap_err();
 
-        assert!(nothing_listening.to_string().starts_with("Could not send through the SMTP relay \"127.0.0.1\" port 1: "), "{nothing_listening}");
+        assert!(
+            nothing_listening.to_string().starts_with("Could not send through the SMTP relay \"127.0.0.1\" port 1: "),
+            "{nothing_listening}"
+        );
         assert!(rejected.to_string().contains("port"), "{rejected}");
         for error in [nothing_listening, rejected] {
             assert!(!error.to_string().contains("hunter2"), "{error}");

@@ -41,11 +41,11 @@ mod storage;
 mod system_settings;
 mod tagger;
 mod tags;
+#[cfg(test)]
+mod test_support;
 mod watchlist;
 mod webauthn;
 mod wire;
-#[cfg(test)]
-mod test_support;
 
 use std::env::{self, VarError};
 use std::error::Error;
@@ -121,11 +121,7 @@ const STANDALONE_VAR: &str = "RECIPE_STANDALONE";
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     // Filename and line number in every record, per COMMON_CODING_STANDARDS "Logging Format".
-    tracing_subscriber::fmt()
-        .with_target(true)
-        .with_file(true)
-        .with_line_number(true)
-        .init();
+    tracing_subscriber::fmt().with_target(true).with_file(true).with_line_number(true).init();
 
     let preferred_port = env_or("API_PORT", DEFAULT_PREFERRED_PORT)?;
     let app_name = env_or("CADDY_APP_NAME", DEFAULT_APP_NAME.to_owned())?;
@@ -136,11 +132,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // leave a server that registers with Caddy and then fails every request.
     // ai: claude-sonnet-5-5 | 2026-12-17
     let settings = config::Settings::from_env()?;
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .acquire_timeout(Duration::from_secs(10))
-        .connect(&settings.database_url)
-        .await?;
+    let pool = PgPoolOptions::new().max_connections(5).acquire_timeout(Duration::from_secs(10)).connect(&settings.database_url).await?;
     // Like the Python backend, refuse to start if image storage isn't there, instead of
     // failing later on the first image.
     let storage = storage::Storage::new(&settings.storage);
@@ -155,11 +147,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         auto_tag::categorize_all(&pool, &claude, only.as_deref()).await?;
         return Ok(());
     }
-    let listener = if standalone {
-        listener::bind_exact(preferred_port).await?
-    } else {
-        listener::bind_first_free(preferred_port).await?
-    };
+    let listener = if standalone { listener::bind_exact(preferred_port).await? } else { listener::bind_first_free(preferred_port).await? };
     let port = listener.local_addr()?.port();
     if port != preferred_port {
         tracing::info!("port {preferred_port} is unavailable; using {port}");
@@ -202,9 +190,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (stop_reconciler, shutdown) = watch::channel(false);
     let (served, ()) = tokio::join!(
         async {
-            let served = axum::serve(listener, router(state))
-                .with_graceful_shutdown(shutdown_signal())
-                .await;
+            let served = axum::serve(listener, router(state)).with_graceful_shutdown(shutdown_signal()).await;
             // Let the reconciler finish before the route is removed, so it can't re-add it.
             let _ = stop_reconciler.send(true);
             served

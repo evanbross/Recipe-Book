@@ -25,16 +25,16 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use crate::app::AppState;
-use crate::auto_tag;
 use crate::auth::{AuthContext, TenantId, oauth_cookie, started_oauth_flow};
+use crate::auto_tag;
 use crate::capture::{self, new_recipe};
 use crate::claude::ClaudeError;
 use crate::email_links::extract_recipe_links;
 use crate::email_parser::{parse_recipe_from_email, parse_recipe_from_page};
+use crate::email_rules::{self, FolderState, RuleMode, SenderRule};
 use crate::error::ApiError;
 use crate::extract::{ValidJson, ValidPath, ValidQuery};
 use crate::extraction::{CaptureResult, extract_from_jsonld};
-use crate::email_rules::{self, FolderState, RuleMode, SenderRule};
 use crate::gmail::{self, GmailClient, GmailError};
 use crate::google_oauth::{ClientSecrets, GoogleError, PendingStore};
 use crate::image_candidates::{gather_candidates, maybe_auto_apply, store_candidates};
@@ -224,7 +224,12 @@ impl Drop for ScanFinished<'_> {
             status.running = false;
             status.current_folder = None;
             status.last_completed = Some(now_text());
-            tracing::info!("Email scan complete. imported={} no_recipe={} errors={}", status.imported, status.no_recipe, status.errors.len());
+            tracing::info!(
+                "Email scan complete. imported={} no_recipe={} errors={}",
+                status.imported,
+                status.no_recipe,
+                status.errors.len()
+            );
         });
     }
 }
@@ -259,7 +264,12 @@ pub async fn auth_connect(State(state): State<AppState>, _auth: AuthContext) -> 
     let client = ClientSecrets::load(&state.config.auth.google_credentials_file).map_err(not_configured)?;
     let (auth_url, oauth_state, code_verifier) = state
         .google
-        .authorization_url(&client, &callback_uri(&state, &client), &GMAIL_SCOPES, &[("include_granted_scopes", "true"), ("prompt", "consent")])
+        .authorization_url(
+            &client,
+            &callback_uri(&state, &client),
+            &GMAIL_SCOPES,
+            &[("include_granted_scopes", "true"), ("prompt", "consent")],
+        )
         .map_err(not_configured)?;
     let cookie = client.is_web().then(|| oauth_cookie(&oauth_state, &state.config.auth));
     state.email_scan.pending_auths.add(oauth_state, code_verifier);
@@ -567,8 +577,15 @@ pub async fn reset_scan_history(State(state): State<AppState>, auth: AuthContext
         return Err(ApiError::conflict("Cannot reset while a scan is running."));
     }
     let mut transaction = state.pool.begin().await?;
-    sqlx::query("DELETE FROM email_recipe_candidates WHERE tenant_id = $1 AND scanned_email_id IS NOT NULL").bind(auth.tenant_id.0).execute(&mut *transaction).await?;
-    let deleted = sqlx::query("DELETE FROM scanned_emails WHERE tenant_id = $1").bind(auth.tenant_id.0).execute(&mut *transaction).await?.rows_affected();
+    sqlx::query("DELETE FROM email_recipe_candidates WHERE tenant_id = $1 AND scanned_email_id IS NOT NULL")
+        .bind(auth.tenant_id.0)
+        .execute(&mut *transaction)
+        .await?;
+    let deleted = sqlx::query("DELETE FROM scanned_emails WHERE tenant_id = $1")
+        .bind(auth.tenant_id.0)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
     transaction.commit().await?;
     tracing::info!("Admin: scan history reset, {deleted} scanned_emails rows deleted.");
     Ok(Json(json!({"deleted": deleted})))
@@ -705,7 +722,11 @@ pub async fn import_candidate(
                     ..candidate_recipe(&locked)
                 }
             }
-            None => NewRecipe { source_type: "email".to_owned(), source_originator: sources::originator_from_sender(&sender), ..candidate_recipe(&locked) },
+            None => NewRecipe {
+                source_type: "email".to_owned(),
+                source_originator: sources::originator_from_sender(&sender),
+                ..candidate_recipe(&locked)
+            },
         };
         let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &recipe, &tag_ids).await?;
         let has_candidates = store_candidates(&mut transaction, tenant, recipe_id, &sender, scored.clone()).await?;
@@ -806,11 +827,13 @@ pub async fn discard_candidate(
     ValidPath(candidate_id): ValidPath<i32>,
 ) -> Result<StatusCode, ApiError> {
     let mut transaction = state.pool.begin().await?;
-    let discarded: Option<Option<i32>> = sqlx::query_scalar("UPDATE email_recipe_candidates SET status = 'discarded' WHERE id = $1 AND tenant_id = $2 RETURNING scanned_email_id")
-        .bind(candidate_id)
-        .bind(auth.tenant_id.0)
-        .fetch_optional(&mut *transaction)
-        .await?;
+    let discarded: Option<Option<i32>> = sqlx::query_scalar(
+        "UPDATE email_recipe_candidates SET status = 'discarded' WHERE id = $1 AND tenant_id = $2 RETURNING scanned_email_id",
+    )
+    .bind(candidate_id)
+    .bind(auth.tenant_id.0)
+    .fetch_optional(&mut *transaction)
+    .await?;
     // A candidate made from a page has no email to mark.
     let scanned_email_id = discarded.ok_or_else(candidate_not_found)?;
     if let Some(scanned_email_id) = scanned_email_id {
@@ -901,7 +924,11 @@ fn add_folder(folders: &mut Folders, name: String, ids: Vec<String>, joiner: &st
 // ai: claude-sonnet-5-5 | 2026-12-19
 /// Every message carrying a label whose state is ignore (see `email_rules::folder_state`). Left
 /// out of every folder, so a message that is in a scanned folder and an ignored one is not scanned.
-async fn ignored_messages(gmail: &GmailClient, labels: &[(String, String)], settings: &EmailSettings) -> Result<HashSet<String>, GmailError> {
+async fn ignored_messages(
+    gmail: &GmailClient,
+    labels: &[(String, String)],
+    settings: &EmailSettings,
+) -> Result<HashSet<String>, GmailError> {
     let mut blocked = HashSet::new();
     for (label_name, label_id) in labels {
         if email_rules::folder_state(label_name, &settings.labels, &settings.ignored_labels) == Some(FolderState::Ignore) {
@@ -956,10 +983,11 @@ async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSet
 
     if settings.scan_inbox {
         in_folder("Listing: Inbox".to_owned());
-        let ids = gmail.list_inbox_messages(settings.inbox_lookback_days, settings.inbox_unread_only, &exclude).await.unwrap_or_else(|error| {
-            tracing::warn!("Email scan: failed to list inbox: {error}");
-            Vec::new()
-        });
+        let ids =
+            gmail.list_inbox_messages(settings.inbox_lookback_days, settings.inbox_unread_only, &exclude).await.unwrap_or_else(|error| {
+                tracing::warn!("Email scan: failed to list inbox: {error}");
+                Vec::new()
+            });
         add_folder(&mut folders, "Inbox".to_owned(), without_blocked(ids), " + ");
     }
     Ok(folders)
@@ -974,7 +1002,11 @@ fn choose_messages(listed: &[(String, Vec<String>)], already_scanned: &HashSet<S
         let unscanned: Vec<&String> = ids.iter().filter(|id| !already_scanned.contains(*id) && !queued.contains(id.as_str())).collect();
         let take = if max_per_folder > 0 { unscanned.len().min(max_per_folder as usize) } else { unscanned.len() };
         if unscanned.len() > take {
-            tracing::info!("Folder {folder:?}: {} unscanned messages, capped at {max_per_folder}; {} deferred to future scans.", unscanned.len(), unscanned.len() - take);
+            tracing::info!(
+                "Folder {folder:?}: {} unscanned messages, capped at {max_per_folder}; {} deferred to future scans.",
+                unscanned.len(),
+                unscanned.len() - take
+            );
         }
         for id in unscanned.into_iter().take(take) {
             queued.insert(id);
@@ -994,7 +1026,9 @@ async fn scan_folders(state: &AppState, gmail: &GmailClient, tenant: TenantId, s
                 GmailError::ApiDisabled { .. } => format!(" {error}"),
                 _ => String::new(),
             };
-            state.email_scan.update(|status| status.errors.push(format!("Could not read your Gmail folders, so nothing was scanned.{cause}")));
+            state
+                .email_scan
+                .update(|status| status.errors.push(format!("Could not read your Gmail folders, so nothing was scanned.{cause}")));
             return;
         }
     };
@@ -1097,7 +1131,8 @@ async fn insert_candidate(
 }
 
 fn has_body(extracted: &CaptureResult) -> bool {
-    extracted.ingredients.as_deref().is_some_and(|text| !text.is_empty()) || extracted.instructions.as_deref().is_some_and(|text| !text.is_empty())
+    extracted.ingredients.as_deref().is_some_and(|text| !text.is_empty())
+        || extracted.instructions.as_deref().is_some_and(|text| !text.is_empty())
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-20
@@ -1238,7 +1273,9 @@ async fn process_one_message(
     });
     if let Some(extracted) = extracted {
         // The same recipe may already be in the book from another email or another site.
-        if let Some(existing) = known_recipe_with_ingredients(&state.pool, tenant, &ingredients_key(extracted.ingredients.as_deref())).await? {
+        if let Some(existing) =
+            known_recipe_with_ingredients(&state.pool, tenant, &ingredients_key(extracted.ingredients.as_deref())).await?
+        {
             entry.result = "duplicate".to_owned();
             entry.title = Some(extracted.title.clone());
             entry.reason = Some(format!("Already in your recipe book as \"{existing}\" (same ingredients)"));
@@ -1257,7 +1294,13 @@ async fn process_one_message(
         let mut saved_recipe = None;
         let mut created = Vec::new();
         if auto_import {
-            let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &new_recipe(extracted, None, "email", sources::originator_from_sender(&sender)), &[]).await?;
+            let recipe_id = RecipeRepository::create_in(
+                &mut transaction,
+                tenant,
+                &new_recipe(extracted, None, "email", sources::originator_from_sender(&sender)),
+                &[],
+            )
+            .await?;
             created.push(recipe_id);
             if store_candidates(&mut transaction, tenant, recipe_id, &sender, scored).await? {
                 RecipeRepository::mark_image_pending(&mut transaction, tenant, recipe_id).await?;
@@ -1291,7 +1334,8 @@ async fn process_one_message(
             state.email_scan.update(|status| status.imported += count);
         } else if duplicates > 0 {
             entry.result = "duplicate".to_owned();
-            entry.reason = Some(format!("Already in your recipe book ({duplicates} linked recipe{})", if duplicates > 1 { "s" } else { "" }));
+            entry.reason =
+                Some(format!("Already in your recipe book ({duplicates} linked recipe{})", if duplicates > 1 { "s" } else { "" }));
             state.email_scan.update(|status| status.duplicates += 1);
         } else {
             entry.result = "no_recipe".to_owned();
@@ -1370,7 +1414,8 @@ async fn read_linked_recipes(state: &AppState, tenant: TenantId, urls: &[String]
         }
 
         let complete = |extracted: &CaptureResult| {
-            extracted.ingredients.as_deref().is_some_and(|text| !text.is_empty()) && extracted.instructions.as_deref().is_some_and(|text| !text.is_empty())
+            extracted.ingredients.as_deref().is_some_and(|text| !text.is_empty())
+                && extracted.instructions.as_deref().is_some_and(|text| !text.is_empty())
         };
         let from_jsonld = page.jsonld_recipe.as_ref().map(extract_from_jsonld).filter(complete);
         let extracted = match from_jsonld {
@@ -1463,7 +1508,8 @@ async fn save_linked_recipes(
         let mut recipe_ids = Vec::new();
         for recipe in &linked {
             if auto_import {
-                let mut new = new_recipe(recipe.extracted.clone(), Some(recipe.final_url.clone()), "email", sources::originator_from_sender(sender));
+                let mut new =
+                    new_recipe(recipe.extracted.clone(), Some(recipe.final_url.clone()), "email", sources::originator_from_sender(sender));
                 match &recipe.stored {
                     Some(stored) => {
                         new.image_key = Some(stored.image_key.clone());
@@ -1550,7 +1596,10 @@ mod tests {
         assert_eq!(ingredients_key(Some("  1 cup flour\r\n\r\n- 2 eggs  ")), "1 cup flour 2 eggs");
         assert_eq!(ingredients_key(Some("flour eggs")), ingredients_key(Some("Flour\nEggs")));
         assert_ne!(ingredients_key(Some("flour\nmilk")), ingredients_key(Some("flour\neggs")));
-        assert_eq!((ingredients_key(Some("")), ingredients_key(Some(" ,. ")), ingredients_key(None)), (String::new(), String::new(), String::new()));
+        assert_eq!(
+            (ingredients_key(Some("")), ingredients_key(Some(" ,. ")), ingredients_key(None)),
+            (String::new(), String::new(), String::new())
+        );
     }
 
     // ai: claude-sonnet-5-5 | 2026-12-20
@@ -1558,7 +1607,9 @@ mod tests {
     async fn candidate(db: &TestDatabase, tenant_id: i32, message_id: &str, title: &str, ingredients: &str, status: &str) {
         let mut connection = db.pool.acquire().await.unwrap();
         let scanned_email_id =
-            insert_scanned_email(&mut connection, TenantId(tenant_id), message_id, "Subject", "cook@example.com", "candidate").await.unwrap();
+            insert_scanned_email(&mut connection, TenantId(tenant_id), message_id, "Subject", "cook@example.com", "candidate")
+                .await
+                .unwrap();
         sqlx::query(
             "INSERT INTO email_recipe_candidates (tenant_id, scanned_email_id, title, ingredients, status, created_at) \
              VALUES ($1, $2, $3, $4, $5, now() AT TIME ZONE 'UTC')",
@@ -1676,7 +1727,17 @@ mod tests {
         state.config = Arc::new(config);
         state.google = google.oauth();
         let me = db.signed_in("smiths", true).await;
-        World { app: crate::app::router(state.clone()), state, db, gmail, google, claude_seen, token_path, me, site: format!("http://127.0.0.1:{site_port}") }
+        World {
+            app: crate::app::router(state.clone()),
+            state,
+            db,
+            gmail,
+            google,
+            claude_seen,
+            token_path,
+            me,
+            site: format!("http://127.0.0.1:{site_port}"),
+        }
     }
 
     fn an_hour_from_now_text() -> String {
@@ -1886,12 +1947,19 @@ mod tests {
         let defaults = json!({"auto_import": true, "labels": ["Cooking"], "scan_inbox": false, "inbox_unread_only": true, "inbox_lookback_days": 30, "max_per_folder": 50, "ignored_labels": [], "sender_rules": []});
         assert_eq!(world.call(Method::GET, "/email/settings").await, (StatusCode::OK, defaults));
 
-        let (status, saved) = world.patch_settings(json!({"labels": [" Dinner ", "Cooking/Italian"], "scan_inbox": true, "max_per_folder": 0})).await;
+        let (status, saved) =
+            world.patch_settings(json!({"labels": [" Dinner ", "Cooking/Italian"], "scan_inbox": true, "max_per_folder": 0})).await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(saved, json!({"auto_import": true, "labels": ["Dinner", "Cooking/Italian"], "scan_inbox": true, "inbox_unread_only": true, "inbox_lookback_days": 30, "max_per_folder": 0, "ignored_labels": [], "sender_rules": []}));
+        assert_eq!(
+            saved,
+            json!({"auto_import": true, "labels": ["Dinner", "Cooking/Italian"], "scan_inbox": true, "inbox_unread_only": true, "inbox_lookback_days": 30, "max_per_folder": 0, "ignored_labels": [], "sender_rules": []})
+        );
         let (_, more) = world.patch_settings(json!({"auto_import": false, "inbox_lookback_days": 7, "inbox_unread_only": false})).await;
-        assert_eq!((&more["auto_import"], &more["inbox_lookback_days"], &more["scan_inbox"], &more["inbox_unread_only"]), (&json!(false), &json!(7), &json!(true), &json!(false)));
+        assert_eq!(
+            (&more["auto_import"], &more["inbox_lookback_days"], &more["scan_inbox"], &more["inbox_unread_only"]),
+            (&json!(false), &json!(7), &json!(true), &json!(false))
+        );
         let (_, theirs) = send(&world.app, Method::GET, "/email/settings", Some(&other.token), None, None).await;
         assert_eq!(theirs["auto_import"], true, "another household still has the defaults");
         let (_, blank) = world.patch_settings(json!({"labels": ["", "  "]})).await;
@@ -1904,7 +1972,9 @@ mod tests {
     async fn settings_refuse_a_lookback_under_one_day_a_negative_cap_and_the_wrong_types_and_change_nothing() {
         let world = world("badsettings", vec![]).await;
 
-        for body in [json!({"inbox_lookback_days": 0}), json!({"max_per_folder": -1}), json!({"labels": "Cooking"}), json!({"auto_import": "yes"})] {
+        for body in
+            [json!({"inbox_lookback_days": 0}), json!({"max_per_folder": -1}), json!({"labels": "Cooking"}), json!({"auto_import": "yes"})]
+        {
             let (status, _) = world.patch_settings(body.clone()).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         }
@@ -1914,7 +1984,6 @@ mod tests {
         assert_eq!(world.call(Method::GET, "/email/settings").await.1["scan_inbox"], false, "the valid field was not applied either");
         assert_eq!(world.count("app_settings").await, 0);
     }
-
 
     // ── Folder choices and sender rules ──
 
@@ -1971,7 +2040,8 @@ mod tests {
             let (status, answer) = world.patch_settings(body.clone()).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {answer}");
         }
-        let (status, answer) = world.patch_settings(json!({"scan_inbox": true, "sender_rules": [{"pattern": "bad pattern", "mode": "never"}]})).await;
+        let (status, answer) =
+            world.patch_settings(json!({"scan_inbox": true, "sender_rules": [{"pattern": "bad pattern", "mode": "never"}]})).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(answer["detail"][0]["loc"], json!(["body", "sender_rules"]));
         assert_eq!(world.count("app_settings").await, 0, "the valid field was not applied either");
@@ -2121,9 +2191,16 @@ mod tests {
             for id in ["s1", "s2"] {
                 mailbox.messages.insert(id.to_owned(), message(id, "Serious Eats <hi@seriouseats.com>", vec![part("text/plain", "hello")]));
             }
-            mailbox.by_query.insert("from:seriouseats.com -from:(promo.example.com)".to_owned(), vec!["s1".to_owned(), "s2".to_owned(), "a".to_owned()]);
+            mailbox.by_query.insert(
+                "from:seriouseats.com -from:(promo.example.com)".to_owned(),
+                vec!["s1".to_owned(), "s2".to_owned(), "a".to_owned()],
+            );
         }
-        world.patch_settings(rules(json!([{"pattern": "seriouseats.com", "mode": "always"}, {"pattern": "promo.example.com", "mode": "never"}]))).await;
+        world
+            .patch_settings(rules(
+                json!([{"pattern": "seriouseats.com", "mode": "always"}, {"pattern": "promo.example.com", "mode": "never"}]),
+            ))
+            .await;
         world.patch_settings(json!({"labels": ["Cooking"], "scan_inbox": false})).await;
 
         let status = world.scan().await;
@@ -2132,11 +2209,18 @@ mod tests {
         assert_eq!(scanned_subjects(&world).await, ["a", "b", "c", "s1", "s2"], "{status}");
         let (_, report) = world.call(Method::GET, "/email/scan/report").await;
         let folders: Vec<&str> = report["entries"].as_array().unwrap().iter().map(|entry| entry["folder"].as_str().unwrap()).collect();
-        assert_eq!(folders, ["Cooking, From seriouseats.com", "Cooking", "Cooking/Dessert", "From seriouseats.com", "From seriouseats.com"]);
+        assert_eq!(
+            folders,
+            ["Cooking, From seriouseats.com", "Cooking", "Cooking/Dessert", "From seriouseats.com", "From seriouseats.com"]
+        );
         let requests = world.gmail.mailbox.lock().unwrap().requests.clone();
-        let searches: Vec<String> = requests.iter().filter_map(|(path, query, _)| (path == "messages").then(|| query.get("q").cloned()).flatten()).collect();
+        let searches: Vec<String> =
+            requests.iter().filter_map(|(path, query, _)| (path == "messages").then(|| query.get("q").cloned()).flatten()).collect();
         assert!(searches.contains(&"-from:(promo.example.com)".to_owned()), "the label listing leaves the never sender out: {searches:?}");
-        assert!(searches.contains(&"from:seriouseats.com -from:(promo.example.com)".to_owned()), "and so does the sender listing: {searches:?}");
+        assert!(
+            searches.contains(&"from:seriouseats.com -from:(promo.example.com)".to_owned()),
+            "and so does the sender listing: {searches:?}"
+        );
     }
 
     // ── Scanning ──
@@ -2159,7 +2243,13 @@ mod tests {
         let status = world.scan().await;
 
         assert_eq!(
-            (status["total"].as_i64(), status["processed"].as_i64(), status["imported"].as_i64(), status["no_recipe"].as_i64(), status["already_scanned"].as_i64()),
+            (
+                status["total"].as_i64(),
+                status["processed"].as_i64(),
+                status["imported"].as_i64(),
+                status["no_recipe"].as_i64(),
+                status["already_scanned"].as_i64()
+            ),
             (Some(3), Some(3), Some(2), Some(1), Some(0))
         );
         assert_eq!(status["errors"], json!([]));
@@ -2168,23 +2258,52 @@ mod tests {
 
         // The recipe in the text, with its picture offered for the user to pick.
         let (title, source_type, source_url, pending): (String, String, Option<String>, bool) =
-            sqlx::query_as("SELECT title, source_type, source_url, image_pending FROM recipes WHERE title = 'Pancakes'").fetch_one(&world.db.pool).await.unwrap();
+            sqlx::query_as("SELECT title, source_type, source_url, image_pending FROM recipes WHERE title = 'Pancakes'")
+                .fetch_one(&world.db.pool)
+                .await
+                .unwrap();
         assert_eq!((title.as_str(), source_type.as_str(), source_url, pending), ("Pancakes", "email", None, true));
         let originators: Vec<Option<String>> =
-            sqlx::query_scalar("SELECT source_originator FROM recipes WHERE title IN ('Pancakes', 'Linked Soup') ORDER BY title").fetch_all(&world.db.pool).await.unwrap();
-        assert_eq!(originators, [Some("Chef".to_owned()), Some("Chef".to_owned())], "the sender's name, for a recipe in the text and one from a link");
+            sqlx::query_scalar("SELECT source_originator FROM recipes WHERE title IN ('Pancakes', 'Linked Soup') ORDER BY title")
+                .fetch_all(&world.db.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            originators,
+            [Some("Chef".to_owned()), Some("Chef".to_owned())],
+            "the sender's name, for a recipe in the text and one from a link"
+        );
         let candidates: Vec<(String, i32, i32, Option<String>)> =
-            sqlx::query_as("SELECT image_url, score, rank, sender_domain FROM recipe_image_candidates ORDER BY rank").fetch_all(&world.db.pool).await.unwrap();
-        assert_eq!(candidates, [("https://img.example.com/hero.jpg".to_owned(), 30 + 30 + 18 + 12, 0, Some("news.example.com".to_owned()))]);
+            sqlx::query_as("SELECT image_url, score, rank, sender_domain FROM recipe_image_candidates ORDER BY rank")
+                .fetch_all(&world.db.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            candidates,
+            [("https://img.example.com/hero.jpg".to_owned(), 30 + 30 + 18 + 12, 0, Some("news.example.com".to_owned()))]
+        );
         // The recipe from the linked page: JSON-LD, so Claude wasn't asked, saved under its final address.
         let linked: (String, String, Option<String>, Option<String>) =
-            sqlx::query_as("SELECT title, source_type, source_url, image_url FROM recipes WHERE title = 'Linked Soup'").fetch_one(&world.db.pool).await.unwrap();
+            sqlx::query_as("SELECT title, source_type, source_url, image_url FROM recipes WHERE title = 'Linked Soup'")
+                .fetch_one(&world.db.pool)
+                .await
+                .unwrap();
         assert_eq!(linked.2.as_deref(), Some(format!("{}/recipes/soup", world.site).as_str()));
-        assert_eq!(linked.3.as_deref(), Some(format!("{}/hero.jpg", world.site).as_str()), "storage was down, so the page's picture is linked");
+        assert_eq!(
+            linked.3.as_deref(),
+            Some(format!("{}/hero.jpg", world.site).as_str()),
+            "storage was down, so the page's picture is linked"
+        );
         assert_eq!(world.count("recipes").await, 2);
         let scanned: Vec<(String, String)> =
-            sqlx::query_as("SELECT gmail_message_id, disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
-        assert_eq!(scanned, [("m1".to_owned(), "imported".to_owned()), ("m2".to_owned(), "imported".to_owned()), ("m3".to_owned(), "no_recipe".to_owned())]);
+            sqlx::query_as("SELECT gmail_message_id, disposition FROM scanned_emails ORDER BY gmail_message_id")
+                .fetch_all(&world.db.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            scanned,
+            [("m1".to_owned(), "imported".to_owned()), ("m2".to_owned(), "imported".to_owned()), ("m3".to_owned(), "no_recipe".to_owned())]
+        );
         assert_eq!(world.claude_calls(), 3, "one call per email, none for the linked page's JSON-LD");
 
         let (_, report) = world.call(Method::GET, "/email/scan/report").await;
@@ -2193,7 +2312,10 @@ mod tests {
             (Some(3), Some(2), Some(1), Some(0))
         );
         let entries = report["entries"].as_array().unwrap();
-        assert_eq!(entries[0], json!({"sender": "Chef <chef@news.example.com>", "subject": "Weekend brunch", "folder": "Cooking", "result": "imported", "title": "Pancakes", "reason": null}));
+        assert_eq!(
+            entries[0],
+            json!({"sender": "Chef <chef@news.example.com>", "subject": "Weekend brunch", "folder": "Cooking", "result": "imported", "title": "Pancakes", "reason": null})
+        );
         assert_eq!(entries[1]["title"], "1 recipe via links: Linked Soup");
         assert_eq!(entries[2]["result"], "no_recipe");
         assert_eq!(entries[2]["reason"], "No recipe content detected");
@@ -2227,19 +2349,28 @@ mod tests {
         assert!(listed[1]["created_at"].is_string());
         let pancakes = listed[1]["id"].as_i64().unwrap();
         let soup = listed[0]["id"].as_i64().unwrap();
-        let dispositions: Vec<String> = sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
+        let dispositions: Vec<String> =
+            sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(dispositions, ["candidate", "candidate"]);
 
         let (code, recipe) = world.call(Method::POST, &format!("/email/candidates/{pancakes}/import")).await;
         assert_eq!(code, StatusCode::CREATED, "{recipe}");
-        assert_eq!((recipe["title"].as_str(), recipe["source_type"].as_str(), recipe["image_pending"].as_bool()), (Some("Pancakes"), Some("email"), Some(true)));
+        assert_eq!(
+            (recipe["title"].as_str(), recipe["source_type"].as_str(), recipe["image_pending"].as_bool()),
+            (Some("Pancakes"), Some("email"), Some(true))
+        );
         assert_eq!(recipe["source_originator"], "Chef", "a candidate imported later still names who sent it");
         assert_eq!(recipe["ingredients"], "flour\neggs");
         // The picture candidates came from the email, read from Gmail again.
-        let offered: Vec<String> = sqlx::query_scalar("SELECT image_url FROM recipe_image_candidates").fetch_all(&world.db.pool).await.unwrap();
+        let offered: Vec<String> =
+            sqlx::query_scalar("SELECT image_url FROM recipe_image_candidates").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(offered, ["https://img.example.com/hero.jpg"]);
         let (kept_status, recipe_id): (String, Option<i32>) =
-            sqlx::query_as("SELECT status, recipe_id FROM email_recipe_candidates WHERE id = $1").bind(pancakes as i32).fetch_one(&world.db.pool).await.unwrap();
+            sqlx::query_as("SELECT status, recipe_id FROM email_recipe_candidates WHERE id = $1")
+                .bind(pancakes as i32)
+                .fetch_one(&world.db.pool)
+                .await
+                .unwrap();
         assert_eq!((kept_status.as_str(), recipe_id), ("imported", Some(recipe["id"].as_i64().unwrap() as i32)));
         assert_eq!(
             world.call(Method::POST, &format!("/email/candidates/{pancakes}/import")).await,
@@ -2253,9 +2384,16 @@ mod tests {
             (StatusCode::CONFLICT, json!({"detail": "Candidate already discarded."}))
         );
         assert_eq!(world.call(Method::GET, "/email/candidates").await.1, json!([]));
-        assert_eq!(world.call(Method::DELETE, "/email/candidates/99999").await, (StatusCode::NOT_FOUND, json!({"detail": "Candidate not found."})));
-        assert_eq!(world.call(Method::POST, "/email/candidates/99999/import").await, (StatusCode::NOT_FOUND, json!({"detail": "Candidate not found."})));
-        let dispositions: Vec<String> = sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
+        assert_eq!(
+            world.call(Method::DELETE, "/email/candidates/99999").await,
+            (StatusCode::NOT_FOUND, json!({"detail": "Candidate not found."}))
+        );
+        assert_eq!(
+            world.call(Method::POST, "/email/candidates/99999/import").await,
+            (StatusCode::NOT_FOUND, json!({"detail": "Candidate not found."}))
+        );
+        let dispositions: Vec<String> =
+            sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(dispositions, ["imported", "discarded"]);
     }
 
@@ -2295,7 +2433,8 @@ mod tests {
         assert_eq!(report["entries"][0]["subject"], "(message ID: bad)", "nothing was read of it");
         assert!(report["entries"][0]["reason"].as_str().unwrap().contains("HTTP 500"));
         assert_eq!(report["entries"][1]["result"], "imported");
-        let scanned: Vec<String> = sqlx::query_scalar("SELECT gmail_message_id FROM scanned_emails").fetch_all(&world.db.pool).await.unwrap();
+        let scanned: Vec<String> =
+            sqlx::query_scalar("SELECT gmail_message_id FROM scanned_emails").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(scanned, ["m2"], "the failed one will be tried again");
 
         // Gmail recovers: the next scan reads just the one that failed.
@@ -2307,7 +2446,11 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
     async fn a_claude_failure_is_a_per_email_error_and_saves_nothing() {
-        let world = world("claudedown", vec![(401, json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}))]).await;
+        let world = world(
+            "claudedown",
+            vec![(401, json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}))],
+        )
+        .await;
         world.mail("m1", "Weekend brunch", INLINE_RECIPE);
 
         let status = world.scan().await;
@@ -2338,8 +2481,13 @@ mod tests {
 
         let status = world.scan().await;
 
-        assert_eq!((status["imported"].as_i64(), status["duplicates"].as_i64(), status["no_recipe"].as_i64()), (Some(1), Some(1), Some(0)), "{status}");
-        let recipes: Vec<(String, Option<String>)> = sqlx::query_as("SELECT title, ingredients FROM recipes ORDER BY id").fetch_all(&world.db.pool).await.unwrap();
+        assert_eq!(
+            (status["imported"].as_i64(), status["duplicates"].as_i64(), status["no_recipe"].as_i64()),
+            (Some(1), Some(1), Some(0)),
+            "{status}"
+        );
+        let recipes: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT title, ingredients FROM recipes ORDER BY id").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(
             recipes,
             [("Pancakes".to_owned(), Some("flour\neggs".to_owned())), ("Pancakes".to_owned(), Some("flour\nmilk".to_owned()))],
@@ -2349,7 +2497,8 @@ mod tests {
         let crepes = &report["entries"][0];
         assert_eq!((&crepes["result"], &crepes["title"]), (&json!("duplicate"), &json!("Crepes")), "{report}");
         assert_eq!(crepes["reason"], "Already in your recipe book as \"Pancakes\" (same ingredients)");
-        let dispositions: Vec<String> = sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
+        let dispositions: Vec<String> =
+            sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(dispositions, ["imported", "no_recipe", "imported"], "the duplicate is remembered, so it is not read again");
         let again = world.scan().await;
         assert_eq!(again["total"], 0);
@@ -2361,7 +2510,11 @@ mod tests {
     async fn a_recipe_waiting_in_the_review_queue_counts_as_known_but_a_discarded_one_does_not() {
         let world = world(
             "queueddup",
-            vec![claude_says(&recipe_json("Pancakes")), claude_says(&recipe_json("Pancakes again")), claude_says(&recipe_json("Pancakes once more"))],
+            vec![
+                claude_says(&recipe_json("Pancakes")),
+                claude_says(&recipe_json("Pancakes again")),
+                claude_says(&recipe_json("Pancakes once more")),
+            ],
         )
         .await;
         world.patch_settings(json!({"auto_import": false})).await;
@@ -2378,7 +2531,11 @@ mod tests {
         assert_eq!(code, StatusCode::NO_CONTENT);
         world.mail("m3", "Third", INLINE_RECIPE);
         let status = world.scan().await;
-        assert_eq!((status["imported"].as_i64(), status["duplicates"].as_i64()), (Some(1), Some(0)), "a recipe the user discarded can come back");
+        assert_eq!(
+            (status["imported"].as_i64(), status["duplicates"].as_i64()),
+            (Some(1), Some(0)),
+            "a recipe the user discarded can come back"
+        );
     }
 
     #[tokio::test]
@@ -2386,8 +2543,16 @@ mod tests {
     async fn linked_pages_that_hold_no_recipe_are_scanned_as_no_recipe_and_duplicates_are_skipped() {
         let world = world("links", vec![claude_says(NO_RECIPE)]).await;
         // Two addresses for the same page, then a page with nothing and a dead link, then the soup again.
-        world.mail("m1", "Soup twice", &format!("{}{}", newsletter_linking(&world.site, "/recipes/soup"), newsletter_linking(&world.site, "/recipes/soup?utm=2")));
-        world.mail("m2", "Dead ends", &format!("{}{}", newsletter_linking(&world.site, "/recipes/empty"), newsletter_linking(&world.site, "/recipes/missing")));
+        world.mail(
+            "m1",
+            "Soup twice",
+            &format!("{}{}", newsletter_linking(&world.site, "/recipes/soup"), newsletter_linking(&world.site, "/recipes/soup?utm=2")),
+        );
+        world.mail(
+            "m2",
+            "Dead ends",
+            &format!("{}{}", newsletter_linking(&world.site, "/recipes/empty"), newsletter_linking(&world.site, "/recipes/missing")),
+        );
         world.mail("m3", "Soup again", &newsletter_linking(&world.site, "/recipes/soup"));
 
         let status = world.scan().await;
@@ -2397,9 +2562,13 @@ mod tests {
         assert_eq!(titles, ["Linked Soup"], "one recipe despite three links to it");
         let (_, report) = world.call(Method::GET, "/email/scan/report").await;
         assert_eq!(report["entries"][1]["reason"], "Followed 2 link(s) but found no recipe content");
-        assert_eq!((&report["entries"][2]["result"], &report["entries"][2]["reason"]), (&json!("duplicate"), &json!("Already in your recipe book (1 linked recipe)")));
+        assert_eq!(
+            (&report["entries"][2]["result"], &report["entries"][2]["reason"]),
+            (&json!("duplicate"), &json!("Already in your recipe book (1 linked recipe)"))
+        );
         assert_eq!(report["duplicates"], 1);
-        let dispositions: Vec<String> = sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
+        let dispositions: Vec<String> =
+            sqlx::query_scalar("SELECT disposition FROM scanned_emails ORDER BY gmail_message_id").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(dispositions, ["imported", "no_recipe", "no_recipe"]);
     }
 
@@ -2451,7 +2620,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
     async fn with_no_limit_nothing_waits_and_what_an_earlier_scan_read_is_not_counted_as_waiting() {
-        let world = world("nowaiting", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
+        let world =
+            world("nowaiting", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
         {
             let mut mailbox = world.gmail.mailbox.lock().unwrap();
             mailbox.labels = vec![("L0".to_owned(), "Cooking".to_owned())];
@@ -2462,7 +2632,10 @@ mod tests {
         }
         world.patch_settings(json!({"max_per_folder": 0})).await;
         let unlimited = world.scan().await;
-        assert_eq!((&unlimited["found"], &unlimited["total"], &unlimited["waiting"], &unlimited["per_folder_limit"]), (&json!(4), &json!(4), &json!(0), &json!(0)));
+        assert_eq!(
+            (&unlimited["found"], &unlimited["total"], &unlimited["waiting"], &unlimited["per_folder_limit"]),
+            (&json!(4), &json!(4), &json!(0), &json!(0))
+        );
 
         // The same four again: all found, none new, none waiting.
         let again = world.scan().await;
@@ -2492,7 +2665,10 @@ mod tests {
         world.mail("m1", "x", "<p>x</p>");
 
         std::fs::remove_file(&world.token_path).unwrap();
-        assert_eq!(world.call(Method::POST, "/email/scan").await, (StatusCode::UNAUTHORIZED, json!({"detail": "Not authenticated with Gmail."})));
+        assert_eq!(
+            world.call(Method::POST, "/email/scan").await,
+            (StatusCode::UNAUTHORIZED, json!({"detail": "Not authenticated with Gmail."}))
+        );
         world.gmail.write_token(&world.token_path, Some(&an_hour_from_now()), Some("t"));
 
         // Another household's scan is under way: this one waits, and so does the history reset.
@@ -2547,7 +2723,14 @@ mod tests {
         let scan = EmailScanState::new();
         scan.try_start(TenantId(1));
         scan.update(|status| status.imported = 4);
-        scan.add_log(ScanLogEntry { sender: "s".into(), subject: "t".into(), folder: "f".into(), result: "imported".into(), title: None, reason: None });
+        scan.add_log(ScanLogEntry {
+            sender: "s".into(),
+            subject: "t".into(),
+            folder: "f".into(),
+            result: "imported".into(),
+            title: None,
+            reason: None,
+        });
         drop(ScanFinished(&scan));
         let finished = scan.status_for(TenantId(1)).last_completed;
 
@@ -2570,11 +2753,13 @@ mod tests {
         world.scan().await;
         let candidate = world.call(Method::GET, "/email/candidates").await.1[0]["id"].as_i64().unwrap();
         // The other household has a scanned email of its own.
-        sqlx::query("INSERT INTO scanned_emails (tenant_id, gmail_message_id, disposition, scanned_at) VALUES ($1, 'theirs', 'no_recipe', now())")
-            .bind(other.tenant_id)
-            .execute(&world.db.pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO scanned_emails (tenant_id, gmail_message_id, disposition, scanned_at) VALUES ($1, 'theirs', 'no_recipe', now())",
+        )
+        .bind(other.tenant_id)
+        .execute(&world.db.pool)
+        .await
+        .unwrap();
         let as_other = |method: Method, path: String| {
             let app = world.app.clone();
             let token = other.token.clone();
@@ -2588,7 +2773,11 @@ mod tests {
         assert_eq!((report["entries"].clone(), report["total_processed"].clone()), (json!([]), json!(0)));
         assert_eq!(as_other(Method::POST, format!("/email/candidates/{candidate}/import")).await.0, StatusCode::NOT_FOUND);
         assert_eq!(as_other(Method::DELETE, format!("/email/candidates/{candidate}")).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(world.call(Method::GET, "/email/candidates").await.1.as_array().unwrap().len(), 1, "still pending for its own household");
+        assert_eq!(
+            world.call(Method::GET, "/email/candidates").await.1.as_array().unwrap().len(),
+            1,
+            "still pending for its own household"
+        );
 
         assert_eq!(as_other(Method::DELETE, "/email/admin/reset-scan-history".to_owned()).await, (StatusCode::OK, json!({"deleted": 1})));
         assert_eq!(world.count("scanned_emails").await, 1, "the other household's reset left ours");
@@ -2636,7 +2825,10 @@ mod tests {
         world.scan().await;
 
         let (image_key, thumbnail_key, image_url): (Option<String>, Option<String>, Option<String>) =
-            sqlx::query_as("SELECT image_key, thumbnail_key, image_url FROM recipes WHERE title = 'Linked Soup'").fetch_one(&world.db.pool).await.unwrap();
+            sqlx::query_as("SELECT image_key, thumbnail_key, image_url FROM recipes WHERE title = 'Linked Soup'")
+                .fetch_one(&world.db.pool)
+                .await
+                .unwrap();
         let (image_key, thumbnail_key) = (image_key.expect("a stored image"), thumbnail_key.expect("a thumbnail"));
         assert!(image_key.starts_with(&format!("tenants/{}/originals/", world.me.tenant_id)), "{image_key}");
         assert_eq!(image_url, None);
@@ -2648,7 +2840,8 @@ mod tests {
     #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
     async fn a_candidate_import_applies_the_senders_usual_picture_without_asking_and_a_candidate_never_stores_one() {
         let bucket = TestStorage::fresh().await;
-        let world = world_with("autoapply", vec![claude_says(&recipe_json("Pancakes")), claude_says(NO_RECIPE)], bucket.storage.clone()).await;
+        let world =
+            world_with("autoapply", vec![claude_says(&recipe_json("Pancakes")), claude_says(NO_RECIPE)], bucket.storage.clone()).await;
         // A recipe email linking to a page whose picture (92) is the top candidate, from a sender
         // whose past choices (3) allow applying it unasked.
         let html = format!("{}{}", newsletter_linking(&world.site, "/recipes/soup"), INLINE_RECIPE);

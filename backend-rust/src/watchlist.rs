@@ -53,26 +53,20 @@ impl<'a> WatchedSiteRepository<'a> {
     pub async fn list(&self, tenant: TenantId, only_due: bool) -> Result<Vec<WatchedSiteOut>, sqlx::Error> {
         // The due list's order isn't specified by the Python route (it reads in table
         // order); name order is what the full list uses and is the stable choice.
-        let sites: Vec<WatchedSiteOut> = sqlx::query_as(concat!(
-            "SELECT ", site_columns!(), " FROM watched_sites WHERE tenant_id = $1 ORDER BY name, id"
-        ))
-        .bind(tenant.0)
-        .fetch_all(self.pool)
-        .await?;
+        let sites: Vec<WatchedSiteOut> =
+            sqlx::query_as(concat!("SELECT ", site_columns!(), " FROM watched_sites WHERE tenant_id = $1 ORDER BY name, id"))
+                .bind(tenant.0)
+                .fetch_all(self.pool)
+                .await?;
         Ok(if only_due { sites.into_iter().filter(|site| site.due).collect() } else { sites })
     }
 
-    pub async fn create(
-        &self,
-        tenant: TenantId,
-        name: &str,
-        url: &str,
-        check_every_days: i32,
-    ) -> Result<WatchedSiteOut, sqlx::Error> {
+    pub async fn create(&self, tenant: TenantId, name: &str, url: &str, check_every_days: i32) -> Result<WatchedSiteOut, sqlx::Error> {
         // `created_at` has a Python-side default only, so it is set here.
         sqlx::query_as(concat!(
             "INSERT INTO watched_sites (tenant_id, name, url, check_every_days, created_at) \
-             VALUES ($1, $2, $3, $4, now() AT TIME ZONE 'UTC') RETURNING ", site_columns!()
+             VALUES ($1, $2, $3, $4, now() AT TIME ZONE 'UTC') RETURNING ",
+            site_columns!()
         ))
         .bind(tenant.0)
         .bind(name)
@@ -94,7 +88,8 @@ impl<'a> WatchedSiteRepository<'a> {
         sqlx::query_as(concat!(
             "UPDATE watched_sites SET name = COALESCE($3, name), url = COALESCE($4, url), \
              check_every_days = COALESCE($5, check_every_days) \
-             WHERE id = $1 AND tenant_id = $2 RETURNING ", site_columns!()
+             WHERE id = $1 AND tenant_id = $2 RETURNING ",
+            site_columns!()
         ))
         .bind(site_id)
         .bind(tenant.0)
@@ -118,7 +113,8 @@ impl<'a> WatchedSiteRepository<'a> {
     pub async fn mark_visited(&self, tenant: TenantId, site_id: i32) -> Result<Option<WatchedSiteOut>, sqlx::Error> {
         sqlx::query_as(concat!(
             "UPDATE watched_sites SET last_visited_at = now() AT TIME ZONE 'UTC' \
-             WHERE id = $1 AND tenant_id = $2 RETURNING ", site_columns!()
+             WHERE id = $1 AND tenant_id = $2 RETURNING ",
+            site_columns!()
         ))
         .bind(site_id)
         .bind(tenant.0)
@@ -129,10 +125,7 @@ impl<'a> WatchedSiteRepository<'a> {
 
 fn check_every_days_at_least_one(days: i32) -> Result<i32, ApiError> {
     if days < 1 {
-        return Err(ApiError::Validation(vec![FieldIssue::body_field(
-            "check_every_days",
-            "Input should be greater than or equal to 1",
-        )]));
+        return Err(ApiError::Validation(vec![FieldIssue::body_field("check_every_days", "Input should be greater than or equal to 1")]));
     }
     Ok(days)
 }
@@ -142,18 +135,12 @@ fn site_not_found() -> ApiError {
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
-pub async fn list_sites(
-    State(state): State<AppState>,
-    auth: AuthContext,
-) -> Result<Json<Vec<WatchedSiteOut>>, ApiError> {
+pub async fn list_sites(State(state): State<AppState>, auth: AuthContext) -> Result<Json<Vec<WatchedSiteOut>>, ApiError> {
     Ok(Json(WatchedSiteRepository::new(&state.pool).list(auth.tenant_id, false).await?))
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
-pub async fn list_due_sites(
-    State(state): State<AppState>,
-    auth: AuthContext,
-) -> Result<Json<Vec<WatchedSiteOut>>, ApiError> {
+pub async fn list_due_sites(State(state): State<AppState>, auth: AuthContext) -> Result<Json<Vec<WatchedSiteOut>>, ApiError> {
     Ok(Json(WatchedSiteRepository::new(&state.pool).list(auth.tenant_id, true).await?))
 }
 
@@ -176,9 +163,7 @@ pub async fn create_site(
     ValidJson(payload): ValidJson<WatchedSiteCreate>,
 ) -> Result<(StatusCode, Json<WatchedSiteOut>), ApiError> {
     let days = check_every_days_at_least_one(payload.check_every_days)?;
-    let site = WatchedSiteRepository::new(&state.pool)
-        .create(auth.tenant_id, &payload.name, &payload.url, days)
-        .await?;
+    let site = WatchedSiteRepository::new(&state.pool).create(auth.tenant_id, &payload.name, &payload.url, days).await?;
     Ok((StatusCode::CREATED, Json(site)))
 }
 
@@ -224,11 +209,7 @@ pub async fn mark_visited(
     auth: AuthContext,
     ValidPath(site_id): ValidPath<i32>,
 ) -> Result<Json<WatchedSiteOut>, ApiError> {
-    WatchedSiteRepository::new(&state.pool)
-        .mark_visited(auth.tenant_id, site_id)
-        .await?
-        .map(Json)
-        .ok_or_else(site_not_found)
+    WatchedSiteRepository::new(&state.pool).mark_visited(auth.tenant_id, site_id).await?.map(Json).ok_or_else(site_not_found)
 }
 
 #[cfg(test)]
@@ -247,11 +228,8 @@ mod tests {
         let app = database.app();
         let token = Some(me.token.as_str());
 
-        let (status, created) = send(
-            &app, Method::POST, "/watchlist", token, None,
-            Some(json!({"name": "Zeta Kitchen", "url": "https://zeta.example"})),
-        )
-        .await;
+        let (status, created) =
+            send(&app, Method::POST, "/watchlist", token, None, Some(json!({"name": "Zeta Kitchen", "url": "https://zeta.example"}))).await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(created["check_every_days"], 7);
         assert_eq!((&created["last_visited_at"], &created["due"]), (&json!(null), &json!(true)));
@@ -260,7 +238,11 @@ mod tests {
         let id = created["id"].as_i64().unwrap();
 
         send(
-            &app, Method::POST, "/watchlist", token, None,
+            &app,
+            Method::POST,
+            "/watchlist",
+            token,
+            None,
             Some(json!({"name": "Alpha Eats", "url": "https://alpha.example", "check_every_days": 3})),
         )
         .await;
@@ -280,19 +262,21 @@ mod tests {
         assert_eq!(due[0]["name"], "Alpha Eats");
 
         // A visit longer ago than the interval makes it due again.
-        sqlx::query(
-            "UPDATE watched_sites SET last_visited_at = (now() AT TIME ZONE 'UTC') - interval '8 days' WHERE id = $1",
-        )
-        .bind(id as i32)
-        .execute(&database.pool)
-        .await
-        .unwrap();
+        sqlx::query("UPDATE watched_sites SET last_visited_at = (now() AT TIME ZONE 'UTC') - interval '8 days' WHERE id = $1")
+            .bind(id as i32)
+            .execute(&database.pool)
+            .await
+            .unwrap();
         let (_, due) = get(&app, "/watchlist/due", token).await;
         assert_eq!(due.as_array().unwrap().len(), 2);
 
         // PATCH changes only what is sent; null leaves a field alone.
         let (status, patched) = send(
-            &app, Method::PATCH, &format!("/watchlist/{id}"), token, None,
+            &app,
+            Method::PATCH,
+            &format!("/watchlist/{id}"),
+            token,
+            None,
             Some(json!({"url": "https://zeta.example/new", "name": null, "check_every_days": 30})),
         )
         .await;
@@ -302,10 +286,8 @@ mod tests {
             (&json!("Zeta Kitchen"), &json!("https://zeta.example/new"), &json!(30), &json!(false))
         );
 
-        let (status, body) = send(
-            &app, Method::PATCH, &format!("/watchlist/{id}"), token, None, Some(json!({"check_every_days": 0})),
-        )
-        .await;
+        let (status, body) =
+            send(&app, Method::PATCH, &format!("/watchlist/{id}"), token, None, Some(json!({"check_every_days": 0}))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["detail"][0]["loc"], json!(["body", "check_every_days"]));
         let (status, _) = send(&app, Method::POST, "/watchlist", token, None, Some(json!({"name": "x"}))).await;

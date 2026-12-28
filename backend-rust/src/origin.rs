@@ -1,8 +1,8 @@
+use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::json;
 
 use crate::app::AppState;
@@ -16,9 +16,7 @@ use crate::app::AppState;
 fn is_foreign_write(method: &Method, origin: Option<&str>, trusted_origins: &[String]) -> bool {
     let writes = matches!(*method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
     let Some(origin) = origin else { return false };
-    writes
-        && !trusted_origins.iter().any(|trusted| trusted == origin)
-        && !origin.starts_with("chrome-extension://")
+    writes && !trusted_origins.iter().any(|trusted| trusted == origin) && !origin.starts_with("chrome-extension://")
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -26,11 +24,7 @@ pub async fn refuse_foreign_writes(State(state): State<AppState>, request: Reque
     let origin = request.headers().get("origin").and_then(|value| value.to_str().ok());
     if is_foreign_write(request.method(), origin, &state.config.trusted_origins) {
         tracing::warn!("refused {} {} from origin {origin:?}", request.method(), request.uri().path());
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({"detail": "Request from an untrusted origin."})),
-        )
-            .into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({"detail": "Request from an untrusted origin."}))).into_response();
     }
     next.run(request).await
 }

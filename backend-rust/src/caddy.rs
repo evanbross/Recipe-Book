@@ -33,10 +33,7 @@ impl fmt::Display for CaddyError {
         match self {
             Self::Unreachable(detail) => write!(formatter, "Caddy admin API unreachable: {detail}"),
             Self::Rejected(status) => write!(formatter, "Caddy admin API returned {status}"),
-            Self::InvalidAppName(name) => write!(
-                formatter,
-                "CADDY_APP_NAME {name:?} must be lowercase letters, digits and hyphens"
-            ),
+            Self::InvalidAppName(name) => write!(formatter, "CADDY_APP_NAME {name:?} must be lowercase letters, digits and hyphens"),
         }
     }
 }
@@ -58,9 +55,7 @@ impl CaddyClient {
         let valid = !app_name.is_empty()
             && !app_name.starts_with('-')
             && !app_name.ends_with('-')
-            && app_name
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+            && app_name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
         if !valid {
             return Err(CaddyError::InvalidAppName(app_name.to_owned()));
         }
@@ -105,27 +100,14 @@ impl CaddyClient {
             // 127.0.0.1, not "localhost": the admin port is published on IPv4
             // loopback only, and "localhost" tries ::1 first on Windows.
             let candidate = format!("http://127.0.0.1:{port}");
-            let Ok(response) = self
-                .http
-                .get(format!("{candidate}/config/"))
-                .header(ORIGIN, &candidate)
-                .send()
-                .await
-            else {
+            let Ok(response) = self.http.get(format!("{candidate}/config/")).header(ORIGIN, &candidate).send().await else {
                 continue;
             };
-            if response.status() == StatusCode::OK
-                && response
-                    .json::<Value>()
-                    .await
-                    .is_ok_and(|body| body.is_object())
-            {
+            if response.status() == StatusCode::OK && response.json::<Value>().await.is_ok_and(|body| body.is_object()) {
                 return Ok(candidate);
             }
         }
-        Err(CaddyError::Unreachable(format!(
-            "nothing on 127.0.0.1 ports {ADMIN_PORTS:?}"
-        )))
+        Err(CaddyError::Unreachable(format!("nothing on 127.0.0.1 ports {ADMIN_PORTS:?}")))
     }
 
     /// `Ok(false)` only for a confirmed 404; a failed request is an error, so a
@@ -155,23 +137,13 @@ impl CaddyClient {
         let request = if self.route_exists(&admin).await? {
             // PATCH, not PUT: on an existing array element PUT *inserts* a second copy,
             // which Caddy rejects as a duplicate ID (verified against the real admin API).
-            self.http
-                .patch(format!("{admin}/id/{}", self.route_id))
+            self.http.patch(format!("{admin}/id/{}", self.route_id))
         } else {
-            self.http
-                .post(format!("{admin}/config/apps/http/servers/{CADDY_SERVER}/routes"))
+            self.http.post(format!("{admin}/config/apps/http/servers/{CADDY_SERVER}/routes"))
         };
-        let response = request
-            .header(ORIGIN, &admin)
-            .json(&route)
-            .send()
-            .await
-            .map_err(|error| CaddyError::Unreachable(error.to_string()))?;
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(CaddyError::Rejected(response.status()))
-        }
+        let response =
+            request.header(ORIGIN, &admin).json(&route).send().await.map_err(|error| CaddyError::Unreachable(error.to_string()))?;
+        if response.status().is_success() { Ok(()) } else { Err(CaddyError::Rejected(response.status())) }
     }
 
     /// Removes the route. A route that is already gone is not an error.
@@ -235,10 +207,7 @@ mod tests {
         assert_eq!(route["match"][0]["host"][0], "recipe-box.localhost");
         assert_eq!(route["match"][0]["path"], json!(["/api", "/api/*"]));
         assert_eq!(route["handle"][0]["strip_path_prefix"], "/api");
-        assert_eq!(
-            route["handle"][1]["upstreams"][0]["dial"],
-            "host.docker.internal:8123"
-        );
+        assert_eq!(route["handle"][1]["upstreams"][0]["dial"], "host.docker.internal:8123");
     }
 
     // Crosses the real boundary: needs the shared dev Caddy from ../infra running.
@@ -254,20 +223,9 @@ mod tests {
         assert!(client.route_exists(&admin).await.unwrap());
         // Registering again with another port replaces the route instead of duplicating it.
         client.register(59_002).await.unwrap();
-        let stored: Value = client
-            .http
-            .get(format!("{admin}/id/{}", client.route_id))
-            .header(ORIGIN, &admin)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(
-            stored["handle"][1]["upstreams"][0]["dial"],
-            "host.docker.internal:59002"
-        );
+        let stored: Value =
+            client.http.get(format!("{admin}/id/{}", client.route_id)).header(ORIGIN, &admin).send().await.unwrap().json().await.unwrap();
+        assert_eq!(stored["handle"][1]["upstreams"][0]["dial"], "host.docker.internal:59002");
 
         client.deregister().await.unwrap();
         assert!(!client.route_exists(&admin).await.unwrap());
@@ -277,19 +235,13 @@ mod tests {
 
     #[test]
     fn public_url_has_no_port() {
-        assert_eq!(
-            CaddyClient::new("recipe-box").unwrap().public_url(),
-            "http://recipe-box.localhost"
-        );
+        assert_eq!(CaddyClient::new("recipe-box").unwrap().public_url(), "http://recipe-box.localhost");
     }
 
     #[test]
     fn rejects_names_that_are_not_hostname_labels() {
         for name in ["", "-a", "a-", "Recipe", "a.b", "a b", "a/b", "a\"b"] {
-            assert!(
-                matches!(CaddyClient::new(name), Err(CaddyError::InvalidAppName(_))),
-                "{name:?} should be rejected"
-            );
+            assert!(matches!(CaddyClient::new(name), Err(CaddyError::InvalidAppName(_))), "{name:?} should be rejected");
         }
     }
 }

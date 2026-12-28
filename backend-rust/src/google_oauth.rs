@@ -21,11 +21,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const SIGN_IN_SCOPES: [&str; 3] = [
-    "openid",
-    "https://www.googleapis.com/auth/userinfo.email",
-    "https://www.googleapis.com/auth/userinfo.profile",
-];
+pub const SIGN_IN_SCOPES: [&str; 3] =
+    ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"];
 
 /// Google's published signing keys, as a JWK set.
 const GOOGLE_CERTS_URL: &str = "https://www.googleapis.com/oauth2/v3/certs";
@@ -334,7 +331,13 @@ impl GoogleOAuth {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     /// Trades the authorization code (and PKCE verifier) for tokens.
-    pub async fn exchange_code(&self, client: &ClientSecrets, redirect_uri: &str, code: &str, verifier: &str) -> Result<TokenGrant, GoogleError> {
+    pub async fn exchange_code(
+        &self,
+        client: &ClientSecrets,
+        redirect_uri: &str,
+        code: &str,
+        verifier: &str,
+    ) -> Result<TokenGrant, GoogleError> {
         let response = self
             .http
             .post(&client.token_uri)
@@ -360,7 +363,13 @@ impl GoogleOAuth {
 
     // ai: claude-sonnet-5-5 | 2026-12-18
     /// Trades the authorization code for tokens and returns the verified identity.
-    pub async fn identity_from_code(&self, client: &ClientSecrets, redirect_uri: &str, code: &str, verifier: &str) -> Result<GoogleIdentity, GoogleError> {
+    pub async fn identity_from_code(
+        &self,
+        client: &ClientSecrets,
+        redirect_uri: &str,
+        code: &str,
+        verifier: &str,
+    ) -> Result<GoogleIdentity, GoogleError> {
         let grant = self.exchange_code(client, redirect_uri, code, verifier).await?;
         let raw = grant
             .id_token
@@ -404,7 +413,8 @@ impl GoogleOAuth {
         }
         let kid = header.kid.ok_or_else(|| invalid("the ID token names no signing key".to_owned()))?;
         let key = self.signing_key(&kid).await?;
-        let decoding_key = DecodingKey::from_rsa_components(&key.n, &key.e).map_err(|error| invalid(format!("bad signing key: {error}")))?;
+        let decoding_key =
+            DecodingKey::from_rsa_components(&key.n, &key.e).map_err(|error| invalid(format!("bad signing key: {error}")))?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_audience(&[client_id]);
         validation.set_issuer(&ISSUERS);
@@ -414,12 +424,14 @@ impl GoogleOAuth {
             .map_err(|error| invalid(format!("the ID token failed verification: {error}")))?
             .claims;
 
-        let email = claims.email.filter(|email| !email.is_empty()).ok_or_else(|| invalid("Google ID token has no email claim.".to_owned()))?;
+        let email =
+            claims.email.filter(|email| !email.is_empty()).ok_or_else(|| invalid("Google ID token has no email claim.".to_owned()))?;
         let subject = claims.sub.filter(|sub| !sub.is_empty()).ok_or_else(|| invalid("Google ID token has no sub claim.".to_owned()))?;
         Ok(GoogleIdentity {
             subject,
             email: email.trim().to_lowercase(),
-            email_verified: matches!(&claims.email_verified, Some(Value::Bool(true))) || claims.email_verified == Some(Value::String("true".to_owned())),
+            email_verified: matches!(&claims.email_verified, Some(Value::Bool(true)))
+                || claims.email_verified == Some(Value::String("true".to_owned())),
             name: claims.name,
             auth_time: claims.auth_time,
         })
@@ -487,7 +499,9 @@ mod tests {
     fn credentials_load_from_an_installed_or_web_client_and_a_missing_file_says_what_to_do() {
         let directory = std::env::temp_dir().join(format!("rbx-google-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        let body = |key: &str| format!(r#"{{"{key}": {{"client_id": "id", "client_secret": "s", "auth_uri": "https://a", "token_uri": "https://t"}}}}"#);
+        let body = |key: &str| {
+            format!(r#"{{"{key}": {{"client_id": "id", "client_secret": "s", "auth_uri": "https://a", "token_uri": "https://t"}}}}"#)
+        };
         for key in ["installed", "web"] {
             let path = directory.join(format!("{key}.json"));
             std::fs::write(&path, body(key)).unwrap();
@@ -513,9 +527,9 @@ pub mod fake {
     use axum::extract::State;
     use axum::routing::{get, post};
     use axum::{Json, Router};
-    use std::time::{SystemTime, UNIX_EPOCH};
     use jsonwebtoken::{EncodingKey, Header};
     use serde_json::{Value, json};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
     use crate::test_support::serve;
@@ -596,7 +610,9 @@ pub mod fake {
             )
             .route(
                 "/certs",
-                get(|| async { Json(json!({"keys": [{"kid": KEY_ID, "kty": "RSA", "alg": "RS256", "use": "sig", "n": KEY_N, "e": "AQAB"}]})) }),
+                get(|| async {
+                    Json(json!({"keys": [{"kid": KEY_ID, "kty": "RSA", "alg": "RS256", "use": "sig", "n": KEY_N, "e": "AQAB"}]}))
+                }),
             )
             .with_state(inner);
         let port = serve(routes).await;
@@ -728,11 +744,8 @@ mod verification_tests {
         let google = fake_google().await;
         let client = ClientSecrets::load(&google.credentials_file("exchange.json")).unwrap();
 
-        let identity = google
-            .oauth()
-            .identity_from_code(&client, "http://localhost:8001/auth/callback", "the-code", "the-verifier")
-            .await
-            .unwrap();
+        let identity =
+            google.oauth().identity_from_code(&client, "http://localhost:8001/auth/callback", "the-code", "the-verifier").await.unwrap();
 
         assert_eq!(identity.email, "cook@example.com");
         let forms = google.forms.lock().unwrap();

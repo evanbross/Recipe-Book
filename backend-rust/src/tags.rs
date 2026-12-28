@@ -108,47 +108,37 @@ impl<'a> TagCategoryRepository<'a> {
     /// The household's categories, by name. `ORDER BY name` runs in the database exactly as
     /// the Python backend's does, so both order by the same collation.
     pub async fn list(&self, tenant: TenantId) -> Result<Vec<TagCategoryOut>, sqlx::Error> {
-        let rows: Vec<(i32, String, String)> = sqlx::query_as(
-            "SELECT id, name, slug FROM tag_categories WHERE tenant_id = $1 ORDER BY name",
-        )
-        .bind(tenant.0)
-        .fetch_all(self.pool)
-        .await?;
+        let rows: Vec<(i32, String, String)> =
+            sqlx::query_as("SELECT id, name, slug FROM tag_categories WHERE tenant_id = $1 ORDER BY name")
+                .bind(tenant.0)
+                .fetch_all(self.pool)
+                .await?;
         Ok(rows.into_iter().map(|(id, name, slug)| TagCategoryOut { id, name, slug }).collect())
     }
 
     /// Fails with a unique violation if the household has a category with this name or slug.
     pub async fn create(&self, tenant: TenantId, name: &str, slug: &str) -> Result<TagCategoryOut, sqlx::Error> {
-        let (id,): (i32,) = sqlx::query_as(
-            "INSERT INTO tag_categories (tenant_id, name, slug) VALUES ($1, $2, $3) RETURNING id",
-        )
-        .bind(tenant.0)
-        .bind(name)
-        .bind(slug)
-        .fetch_one(self.pool)
-        .await?;
+        let (id,): (i32,) = sqlx::query_as("INSERT INTO tag_categories (tenant_id, name, slug) VALUES ($1, $2, $3) RETURNING id")
+            .bind(tenant.0)
+            .bind(name)
+            .bind(slug)
+            .fetch_one(self.pool)
+            .await?;
         Ok(TagCategoryOut { id, name: name.to_owned(), slug: slug.to_owned() })
     }
 
     // ai: claude-sonnet-5-5 | 2026-12-20
     /// The renamed category, or `None` if the household has no such category. Fails with a
     /// unique violation if another category already has this name or slug.
-    pub async fn rename(
-        &self,
-        tenant: TenantId,
-        category_id: i32,
-        name: &str,
-        slug: &str,
-    ) -> Result<Option<TagCategoryOut>, sqlx::Error> {
-        let row: Option<(i32, String, String)> = sqlx::query_as(
-            "UPDATE tag_categories SET name = $3, slug = $4 WHERE id = $1 AND tenant_id = $2 RETURNING id, name, slug",
-        )
-        .bind(category_id)
-        .bind(tenant.0)
-        .bind(name)
-        .bind(slug)
-        .fetch_optional(self.pool)
-        .await?;
+    pub async fn rename(&self, tenant: TenantId, category_id: i32, name: &str, slug: &str) -> Result<Option<TagCategoryOut>, sqlx::Error> {
+        let row: Option<(i32, String, String)> =
+            sqlx::query_as("UPDATE tag_categories SET name = $3, slug = $4 WHERE id = $1 AND tenant_id = $2 RETURNING id, name, slug")
+                .bind(category_id)
+                .bind(tenant.0)
+                .bind(name)
+                .bind(slug)
+                .fetch_optional(self.pool)
+                .await?;
         Ok(row.map(|(id, name, slug)| TagCategoryOut { id, name, slug }))
     }
 
@@ -174,7 +164,9 @@ impl<'a> TagRepository<'a> {
     /// The household's tags by name, optionally only one category's.
     pub async fn list(&self, tenant: TenantId, category_id: Option<i32>) -> Result<Vec<TagOut>, sqlx::Error> {
         let rows: Vec<TagRow> = sqlx::query_as(concat!(
-            "SELECT ", tag_columns!(), tag_join!(),
+            "SELECT ",
+            tag_columns!(),
+            tag_join!(),
             " WHERE t.tenant_id = $1 AND ($2::int IS NULL OR t.category_id = $2) ORDER BY t.name"
         ))
         .bind(tenant.0)
@@ -185,29 +177,19 @@ impl<'a> TagRepository<'a> {
     }
 
     /// Fails with a unique violation if the category (or no category) already has this slug.
-    pub async fn create(
-        &self,
-        tenant: TenantId,
-        name: &str,
-        slug: &str,
-        category_id: Option<i32>,
-    ) -> Result<TagOut, sqlx::Error> {
-        let (id,): (i32,) = sqlx::query_as(
-            "INSERT INTO tags (tenant_id, name, slug, category_id) VALUES ($1, $2, $3, $4) RETURNING id",
-        )
-        .bind(tenant.0)
-        .bind(name)
-        .bind(slug)
-        .bind(category_id)
-        .fetch_one(self.pool)
-        .await?;
-        let row: TagRow = sqlx::query_as(concat!(
-            "SELECT ", tag_columns!(), tag_join!(), " WHERE t.id = $1 AND t.tenant_id = $2"
-        ))
-        .bind(id)
-        .bind(tenant.0)
-        .fetch_one(self.pool)
-        .await?;
+    pub async fn create(&self, tenant: TenantId, name: &str, slug: &str, category_id: Option<i32>) -> Result<TagOut, sqlx::Error> {
+        let (id,): (i32,) = sqlx::query_as("INSERT INTO tags (tenant_id, name, slug, category_id) VALUES ($1, $2, $3, $4) RETURNING id")
+            .bind(tenant.0)
+            .bind(name)
+            .bind(slug)
+            .bind(category_id)
+            .fetch_one(self.pool)
+            .await?;
+        let row: TagRow = sqlx::query_as(concat!("SELECT ", tag_columns!(), tag_join!(), " WHERE t.id = $1 AND t.tenant_id = $2"))
+            .bind(id)
+            .bind(tenant.0)
+            .fetch_one(self.pool)
+            .await?;
         Ok(row.into())
     }
 
@@ -240,24 +222,19 @@ impl<'a> TagRepository<'a> {
         if result.rows_affected() == 0 {
             return Ok(None);
         }
-        let row: TagRow = sqlx::query_as(concat!(
-            "SELECT ", tag_columns!(), tag_join!(), " WHERE t.id = $1 AND t.tenant_id = $2"
-        ))
-        .bind(tag_id)
-        .bind(tenant.0)
-        .fetch_one(self.pool)
-        .await?;
+        let row: TagRow = sqlx::query_as(concat!("SELECT ", tag_columns!(), tag_join!(), " WHERE t.id = $1 AND t.tenant_id = $2"))
+            .bind(tag_id)
+            .bind(tenant.0)
+            .fetch_one(self.pool)
+            .await?;
         Ok(Some(row.into()))
     }
 
     /// False if the household has no such tag. Its links to recipes go with it (the foreign
     /// key cascades).
     pub async fn delete(&self, tenant: TenantId, tag_id: i32) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query("DELETE FROM tags WHERE id = $1 AND tenant_id = $2")
-            .bind(tag_id)
-            .bind(tenant.0)
-            .execute(self.pool)
-            .await?;
+        let result =
+            sqlx::query("DELETE FROM tags WHERE id = $1 AND tenant_id = $2").bind(tag_id).bind(tenant.0).execute(self.pool).await?;
         Ok(result.rows_affected() > 0)
     }
 }
@@ -272,13 +249,10 @@ struct RecipeTagRow {
 
 /// Each of these recipes' tags (with category), keyed by recipe id. Recipes with no tags have
 /// no entry. Tags that don't belong to the household are never returned.
-pub async fn tags_by_recipe(
-    pool: &PgPool,
-    tenant: TenantId,
-    recipe_ids: &[i32],
-) -> Result<HashMap<i32, Vec<TagOut>>, sqlx::Error> {
+pub async fn tags_by_recipe(pool: &PgPool, tenant: TenantId, recipe_ids: &[i32]) -> Result<HashMap<i32, Vec<TagOut>>, sqlx::Error> {
     let rows: Vec<RecipeTagRow> = sqlx::query_as(concat!(
-        "SELECT rt.recipe_id, ", tag_columns!(),
+        "SELECT rt.recipe_id, ",
+        tag_columns!(),
         " FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id",
         " LEFT JOIN tag_categories c ON c.id = t.category_id AND c.tenant_id = t.tenant_id",
         " WHERE rt.recipe_id = ANY($1) AND t.tenant_id = $2 ORDER BY rt.recipe_id, t.id"
@@ -301,16 +275,10 @@ fn name_and_slug(raw: &str) -> Result<(String, String), ApiError> {
     let name = raw.trim();
     let length = name.chars().count();
     if length == 0 {
-        return Err(ApiError::Validation(vec![FieldIssue::body_field(
-            "name",
-            "String should have at least 1 character",
-        )]));
+        return Err(ApiError::Validation(vec![FieldIssue::body_field("name", "String should have at least 1 character")]));
     }
     if length > NAME_MAX_CHARS {
-        return Err(ApiError::Validation(vec![FieldIssue::body_field(
-            "name",
-            "String should have at most 100 characters",
-        )]));
+        return Err(ApiError::Validation(vec![FieldIssue::body_field("name", "String should have at most 100 characters")]));
     }
     let slug = slugify(name);
     if slug.is_empty() {
@@ -324,10 +292,7 @@ fn name_and_slug(raw: &str) -> Result<(String, String), ApiError> {
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// `GET /tags/categories` (reached as `/api/tags/categories` through Caddy).
-pub async fn list_categories(
-    State(state): State<AppState>,
-    auth: AuthContext,
-) -> Result<Json<Vec<TagCategoryOut>>, ApiError> {
+pub async fn list_categories(State(state): State<AppState>, auth: AuthContext) -> Result<Json<Vec<TagCategoryOut>>, ApiError> {
     Ok(Json(TagCategoryRepository::new(&state.pool).list(auth.tenant_id).await?))
 }
 
@@ -346,9 +311,7 @@ pub async fn create_category(
     match TagCategoryRepository::new(&state.pool).create(auth.tenant_id, &name, &slug).await {
         Ok(category) => Ok((StatusCode::CREATED, Json(category))),
         // tag_categories is unique on (household, name) and (household, slug).
-        Err(error) if is_unique_violation(&error) => {
-            Err(ApiError::conflict("A category with this name already exists"))
-        }
+        Err(error) if is_unique_violation(&error) => Err(ApiError::conflict("A category with this name already exists")),
         Err(error) => Err(error.into()),
     }
 }
@@ -370,9 +333,7 @@ pub async fn update_category(
     match TagCategoryRepository::new(&state.pool).rename(auth.tenant_id, category_id, &name, &slug).await {
         Ok(Some(category)) => Ok(Json(category)),
         Ok(None) => Err(ApiError::not_found("Category not found")),
-        Err(error) if is_unique_violation(&error) => {
-            Err(ApiError::conflict("A category with this name already exists"))
-        }
+        Err(error) if is_unique_violation(&error) => Err(ApiError::conflict("A category with this name already exists")),
         Err(error) => Err(error.into()),
     }
 }
@@ -415,9 +376,7 @@ pub async fn create_tag(
         Ok(tag) => Ok((StatusCode::CREATED, Json(tag))),
         // The category was checked above, so this is the (household, category, slug) unique
         // constraint, which treats "no category" as one group.
-        Err(error) if is_unique_violation(&error) => {
-            Err(ApiError::conflict("A tag with this name already exists in that category"))
-        }
+        Err(error) if is_unique_violation(&error) => Err(ApiError::conflict("A tag with this name already exists in that category")),
         Err(error) => Err(error.into()),
     }
 }
@@ -439,14 +398,9 @@ pub async fn suggest_tags(
     ValidJson(payload): ValidJson<TagSuggestRequest>,
 ) -> Result<Json<TagSuggestResponse>, ApiError> {
     let existing_tags = TagRepository::new(&state.pool).list(auth.tenant_id, None).await?;
-    let suggestion = tagger::suggest_tags(
-        &state.claude,
-        &payload.title,
-        payload.description.as_deref(),
-        payload.ingredients.as_deref(),
-        &existing_tags,
-    )
-    .await;
+    let suggestion =
+        tagger::suggest_tags(&state.claude, &payload.title, payload.description.as_deref(), payload.ingredients.as_deref(), &existing_tags)
+            .await;
     match suggestion {
         Ok(suggestion) => Ok(Json(suggestion)),
         Err(error) => {
@@ -483,9 +437,7 @@ pub async fn update_tag(
     match TagRepository::new(&state.pool).update(auth.tenant_id, tag_id, name_and_slug, payload.category_id).await {
         Ok(Some(tag)) => Ok(Json(tag)),
         Ok(None) => Err(ApiError::not_found("Tag not found")),
-        Err(error) if is_unique_violation(&error) => {
-            Err(ApiError::conflict("A tag with this name already exists in that category"))
-        }
+        Err(error) if is_unique_violation(&error) => Err(ApiError::conflict("A tag with this name already exists in that category")),
         Err(error) => Err(error.into()),
     }
 }
@@ -645,17 +597,13 @@ mod tests {
         let app = database.app();
         let tags = "/tags";
 
-        let (status, italian) = send(
-            &app, Method::POST, tags, Some(&me.token), None,
-            Some(json!({"name": "Italian", "category_id": cuisine})),
-        )
-        .await;
+        let (status, italian) =
+            send(&app, Method::POST, tags, Some(&me.token), None, Some(json!({"name": "Italian", "category_id": cuisine}))).await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(italian["category"], json!({"id": cuisine, "name": "Cuisine", "slug": "cuisine"}));
         assert_eq!(italian["category_id"], json!(cuisine));
 
-        let (status, uncategorised) =
-            send(&app, Method::POST, tags, Some(&me.token), None, Some(json!({"name": "Soup"}))).await;
+        let (status, uncategorised) = send(&app, Method::POST, tags, Some(&me.token), None, Some(json!({"name": "Soup"}))).await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!((&uncategorised["category_id"], &uncategorised["category"]), (&json!(null), &json!(null)));
 
@@ -666,11 +614,8 @@ mod tests {
         }
         // A category that doesn't exist, or belongs to another household, is a 404.
         for category_id in [999_999, their_category] {
-            let (status, body) = send(
-                &app, Method::POST, tags, Some(&me.token), None,
-                Some(json!({"name": "Pasta", "category_id": category_id})),
-            )
-            .await;
+            let (status, body) =
+                send(&app, Method::POST, tags, Some(&me.token), None, Some(json!({"name": "Pasta", "category_id": category_id}))).await;
             assert_eq!(status, StatusCode::NOT_FOUND);
             assert_eq!(body, json!({"detail": "Category not found"}));
         }
@@ -688,13 +633,9 @@ mod tests {
 
         // Deleting: someone else's tag is a 404 and survives; your own goes.
         let their_tag: i32 = database.tag(other.tenant_id, None, "Other", "other").await;
-        let (status, body) =
-            send(&app, Method::DELETE, &format!("/tags/{their_tag}"), Some(&me.token), None, None).await;
+        let (status, body) = send(&app, Method::DELETE, &format!("/tags/{their_tag}"), Some(&me.token), None, None).await;
         assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({"detail": "Tag not found"})));
-        let (status, _) = send(
-            &app, Method::DELETE, &format!("/tags/{}", italian["id"]), Some(&me.token), None, None,
-        )
-        .await;
+        let (status, _) = send(&app, Method::DELETE, &format!("/tags/{}", italian["id"]), Some(&me.token), None, None).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, remaining) = get(&app, tags, Some(&me.token)).await;
         assert_eq!(remaining.as_array().unwrap().len(), 1);
@@ -718,17 +659,12 @@ mod tests {
         let (url, seen) = fake_api(vec![(200, reply)]).await;
         let app = database.app_with_claude(claude_at(&url));
 
-        let (status, body) = send(
-            &app, Method::POST, "/tags/suggest", Some(&me.token), None,
-            Some(json!({"title": "Minestrone", "ingredients": "beans"})),
-        )
-        .await;
+        let (status, body) =
+            send(&app, Method::POST, "/tags/suggest", Some(&me.token), None, Some(json!({"title": "Minestrone", "ingredients": "beans"})))
+                .await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            body,
-            json!({"existing_tag_ids": [italian], "new_tags": [{"name": "Hearty", "category_name": null}]})
-        );
+        assert_eq!(body, json!({"existing_tag_ids": [italian], "new_tags": [{"name": "Hearty", "category_name": null}]}));
         let prompt = seen.lock().unwrap()[0].1["messages"][0]["content"].as_str().unwrap().to_owned();
         assert!(prompt.contains(&format!("Cuisine: Italian (id:{italian})")), "{prompt}");
         assert!(prompt.contains("Title: Minestrone"));
@@ -750,8 +686,7 @@ mod tests {
         for url in [nonsense_url, refusal_url, rejecting_url, "http://127.0.0.1:1".to_owned()] {
             let app = database.app_with_claude(claude_at(&url));
 
-            let (status, body) =
-                send(&app, Method::POST, "/tags/suggest", Some(&me.token), None, Some(json!({"title": "Soup"}))).await;
+            let (status, body) = send(&app, Method::POST, "/tags/suggest", Some(&me.token), None, Some(json!({"title": "Soup"}))).await;
 
             assert_eq!((status, &body), (StatusCode::OK, &empty), "{url}");
         }

@@ -151,11 +151,7 @@ pub struct StorageConfig {
 
 impl fmt::Debug for StorageConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("StorageConfig")
-            .field("endpoint", &self.endpoint)
-            .field("bucket", &self.bucket)
-            .finish_non_exhaustive()
+        formatter.debug_struct("StorageConfig").field("endpoint", &self.endpoint).field("bucket", &self.bucket).finish_non_exhaustive()
     }
 }
 
@@ -170,11 +166,7 @@ pub struct ClaudeConfig {
 
 impl fmt::Debug for ClaudeConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ClaudeConfig")
-            .field("model", &self.model)
-            .field("base_url", &self.base_url)
-            .finish_non_exhaustive()
+        formatter.debug_struct("ClaudeConfig").field("model", &self.model).field("base_url", &self.base_url).finish_non_exhaustive()
     }
 }
 
@@ -332,10 +324,7 @@ mod tests {
             test_email_scan(),
         );
 
-        assert_eq!(
-            config.trusted_origins,
-            ["http://recipe-box.localhost", "http://localhost:5173", "http://localhost:5174"]
-        );
+        assert_eq!(config.trusted_origins, ["http://recipe-box.localhost", "http://localhost:5173", "http://localhost:5174"]);
     }
 }
 
@@ -358,7 +347,13 @@ mod redaction_tests {
                 model: "claude-sonnet-5-5".to_owned(),
                 base_url: "https://api.anthropic.com".to_owned(),
             },
-            runtime: RuntimeConfig { trusted_origins: vec![], api_public_prefix: "/api".to_owned(), auth: test_auth(), mail: test_mail(), email_scan: test_email_scan() },
+            runtime: RuntimeConfig {
+                trusted_origins: vec![],
+                api_public_prefix: "/api".to_owned(),
+                auth: test_auth(),
+                mail: test_mail(),
+                email_scan: test_email_scan(),
+            },
         };
 
         let shown = format!("{settings:?}");

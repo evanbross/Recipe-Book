@@ -15,10 +15,10 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
-use crate::auto_tag;
 use crate::auth::{AuthContext, TenantId};
-use crate::error::{ApiError, FieldIssue};
+use crate::auto_tag;
 use crate::email_scan::{self, PageToQueue, QueuedPage};
+use crate::error::{ApiError, FieldIssue};
 use crate::extract::ValidJson;
 use crate::extraction::{self, CaptureResult};
 use crate::images::{METADATA_TITLE_CHARS, SUPPORTED_IMAGE_MEDIA_TYPES, StoreImageError, clipped, store_image};
@@ -147,7 +147,13 @@ pub(crate) fn best_image_url(page: &ParsedPage) -> Option<String> {
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// Downloads the page's image into storage. Never fatal: `None` means "link the external
 /// URL instead".
-pub(crate) async fn store_page_image(state: &AppState, tenant: TenantId, image_url: &str, title: &str, source_url: &str) -> Option<StoredImages> {
+pub(crate) async fn store_page_image(
+    state: &AppState,
+    tenant: TenantId,
+    image_url: &str,
+    title: &str,
+    source_url: &str,
+) -> Option<StoredImages> {
     let fetched = match state.fetcher.fetch(image_url).await {
         Ok(fetched) => fetched,
         Err(error) => {
@@ -186,7 +192,12 @@ pub(crate) async fn discard_image(state: &AppState, stored: &StoredImages) {
     }
 }
 
-pub(crate) fn new_recipe(extracted: CaptureResult, source_url: Option<String>, source_type: &str, source_originator: Option<String>) -> NewRecipe {
+pub(crate) fn new_recipe(
+    extracted: CaptureResult,
+    source_url: Option<String>,
+    source_type: &str,
+    source_originator: Option<String>,
+) -> NewRecipe {
     NewRecipe {
         title: extracted.title,
         description: extracted.description,
@@ -338,7 +349,9 @@ pub async fn capture_for_review(
     })?;
     Ok(match queued {
         QueuedPage::Queued => (StatusCode::CREATED, Json(ReviewResponse { status: "queued", title: extracted.title, reason: None })),
-        QueuedPage::Duplicate(reason) => (StatusCode::OK, Json(ReviewResponse { status: "duplicate", title: extracted.title, reason: Some(reason) })),
+        QueuedPage::Duplicate(reason) => {
+            (StatusCode::OK, Json(ReviewResponse { status: "duplicate", title: extracted.title, reason: Some(reason) }))
+        }
     })
 }
 
@@ -521,11 +534,7 @@ async fn read_upload(mut form: Multipart) -> Result<Upload, ApiError> {
 
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// `POST /capture/image`: a photo or scan goes to Claude vision, is stored, and is saved as a recipe.
-pub async fn capture_from_image(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    form: Multipart,
-) -> Result<Json<RecipeOut>, ApiError> {
+pub async fn capture_from_image(State(state): State<AppState>, auth: AuthContext, form: Multipart) -> Result<Json<RecipeOut>, ApiError> {
     let upload = read_upload(form).await?;
     // A part with no type is taken for a JPEG, as the Python route does.
     let media_type = upload.media_type.clone().unwrap_or_else(|| "image/jpeg".to_owned());
@@ -540,7 +549,8 @@ pub async fn capture_from_image(
 
     let title = clipped(&extracted.title, METADATA_TITLE_CHARS);
     let captured_at = Utc::now().to_rfc3339();
-    let metadata = [("recipe-title", title.as_str()), ("source-type", "image"), ("captured-at", captured_at.as_str()), ("app-name", "recipe-box")];
+    let metadata =
+        [("recipe-title", title.as_str()), ("source-type", "image"), ("captured-at", captured_at.as_str()), ("app-name", "recipe-box")];
     let stored = store_image(&state, auth.tenant_id, upload.bytes, &media_type, &metadata)
         .await
         .map_err(|error: StoreImageError| error.into_api_error("image capture"))?;
@@ -597,11 +607,7 @@ fn file_originator(file_name: &str) -> Option<String> {
 /// `POST /capture/file`: a PDF (sent to Claude as a document) or a text file (read as text) is
 /// saved as a recipe whose source is the file, named by its file name. The file itself is not
 /// kept, only the recipe read from it.
-pub async fn capture_from_file(
-    State(state): State<AppState>,
-    auth: AuthContext,
-    form: Multipart,
-) -> Result<Json<RecipeOut>, ApiError> {
+pub async fn capture_from_file(State(state): State<AppState>, auth: AuthContext, form: Multipart) -> Result<Json<RecipeOut>, ApiError> {
     let upload = read_upload(form).await?;
     let Some(kind) = file_kind(upload.media_type.as_deref(), upload.file_name.as_deref()) else {
         return Err(ApiError::Detail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported file type. Use a PDF or a text file.".to_owned()));
@@ -683,7 +689,8 @@ mod tests {
     }
 
     fn tag_names(recipe: &Value) -> Vec<String> {
-        let mut names: Vec<String> = recipe["tags"].as_array().unwrap().iter().map(|tag| tag["name"].as_str().unwrap().to_owned()).collect();
+        let mut names: Vec<String> =
+            recipe["tags"].as_array().unwrap().iter().map(|tag| tag["name"].as_str().unwrap().to_owned()).collect();
         names.sort();
         names
     }
@@ -717,16 +724,18 @@ mod tests {
         let token = Some(me.token.as_str());
         let source_url = format!("http://127.0.0.1:{port}/recipe");
 
-        let (status, recipe) = send(
-            &app, Method::POST, "/capture/url", token, None, Some(json!({"url": source_url, "tag_ids": [mine, foreign, 999_999]})),
-        )
-        .await;
+        let (status, recipe) =
+            send(&app, Method::POST, "/capture/url", token, None, Some(json!({"url": source_url, "tag_ids": [mine, foreign, 999_999]})))
+                .await;
 
         assert_eq!(status, StatusCode::OK, "{recipe}");
         assert_eq!(recipe["title"], "Site Pie");
         assert_eq!(recipe["ingredients"], "2 cups flour");
         assert_eq!(recipe["instructions"], "1. Mix.\n2. Bake.");
-        assert_eq!((recipe["servings"].as_str(), recipe["prep_time"].as_str(), recipe["cook_time"].as_str()), (Some("8"), Some("15 minutes"), Some("1 hour")));
+        assert_eq!(
+            (recipe["servings"].as_str(), recipe["prep_time"].as_str(), recipe["cook_time"].as_str()),
+            (Some("8"), Some("15 minutes"), Some("1 hour"))
+        );
         assert_eq!((recipe["source_type"].as_str(), recipe["source_url"].as_str()), (Some("web"), Some(source_url.as_str())));
         assert_eq!(recipe["source_originator"], "The Blog Co", "the card names the site the way its source tag does");
         assert_eq!(tag_names(&recipe), ["Dinner", "The Blog Co"], "the household's tag, the source tag, not another household's");
@@ -734,7 +743,10 @@ mod tests {
         assert_eq!(*requested.lock().unwrap(), ["/recipe", "/pie.png"]);
 
         let image_url = recipe["image_url"].as_str().unwrap();
-        assert!(image_url.starts_with(&format!("/api/images/tenants/{}/originals/", me.tenant_id)) && image_url.ends_with(".png"), "{image_url}");
+        assert!(
+            image_url.starts_with(&format!("/api/images/tenants/{}/originals/", me.tenant_id)) && image_url.ends_with(".png"),
+            "{image_url}"
+        );
         assert!(recipe["thumbnail_url"].as_str().unwrap().contains("/thumbnails/"));
         let keys = bucket.keys().await;
         assert_eq!(keys.len(), 2);
@@ -785,7 +797,10 @@ mod tests {
         assert_eq!((recipe_count(&database).await, bucket.keys().await.len()), (0, 0));
         let (_, waiting) = get(&app, "/email/candidates", token).await;
         assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
-        assert_eq!((waiting[0]["title"].as_str(), waiting[0]["source_url"].as_str(), waiting[0]["source_sender"].as_str()), (Some("Site Pie"), Some(source_url.as_str()), None));
+        assert_eq!(
+            (waiting[0]["title"].as_str(), waiting[0]["source_url"].as_str(), waiting[0]["source_sender"].as_str()),
+            (Some("Site Pie"), Some(source_url.as_str()), None)
+        );
 
         // The same page, or another page with the same ingredients, is left out.
         let (status, again) = send(&app, Method::POST, "/capture/review", token, None, Some(url_body(port, "/recipe"))).await;
@@ -826,7 +841,8 @@ mod tests {
         let bucket = TestStorage::fresh().await;
         let me = database.signed_in("ours", false).await;
         let other = database.signed_in("theirs", false).await;
-        let (port, _) = serve_pages(vec![StaticPage::ok("/recipe", "text/html; charset=utf-8", page(Some(FULL_JSONLD), None, "<h1>Pie</h1>"))]).await;
+        let (port, _) =
+            serve_pages(vec![StaticPage::ok("/recipe", "text/html; charset=utf-8", page(Some(FULL_JSONLD), None, "<h1>Pie</h1>"))]).await;
         let app = app_for(&database, &bucket, None, port);
 
         let (status, _) = send(&app, Method::POST, "/capture/review", Some(me.token.as_str()), None, Some(url_body(port, "/recipe"))).await;
@@ -856,11 +872,17 @@ mod tests {
             StaticPage::ok("/half", "text/html", page(Some(incomplete), Some("/missing.jpg"), "<p>Half a recipe</p>")),
             StaticPage::ok("/wrongtype", "text/html", page(None, Some("/not-image"), "<p>Text recipe</p>")),
             StaticPage::ok("/not-image", "text/html", "<html></html>"),
-            StaticPage::ok("/jsonld-image", "text/html", page(Some(r#"{"@type":"Recipe","name":"J","image":["/relative.png"]}"#), None, "<p>x</p>")),
+            StaticPage::ok(
+                "/jsonld-image",
+                "text/html",
+                page(Some(r#"{"@type":"Recipe","name":"J","image":["/relative.png"]}"#), None, "<p>x</p>"),
+            ),
             StaticPage::ok("/relative.png", "image/png", encoded_image(50, 50, ImageFormat::Png)),
         ])
         .await;
-        let (claude_url, seen) = fake_api(vec![claude_says(r#"{"title": "Claude Soup", "ingredients": "water", "instructions": "boil", "servings": null}"#)]).await;
+        let (claude_url, seen) =
+            fake_api(vec![claude_says(r#"{"title": "Claude Soup", "ingredients": "water", "instructions": "boil", "servings": null}"#)])
+                .await;
         let app = app_for(&database, &bucket, Some(&claude_url), port);
         let token = Some(me.token.as_str());
 
@@ -908,20 +930,44 @@ mod tests {
         let (bad_claude, _) = fake_api(vec![(401, json!({"error": {"message": "bad key"}}))]).await;
         let (garbage_claude, _) = fake_api(vec![claude_says("I could not find a recipe.")]).await;
         let app = database.app_with_all(
-            crate::test_support::unreachable_storage(), claude_at(&bad_claude), PageFetcher::for_tests(&[port], 1 << 20),
+            crate::test_support::unreachable_storage(),
+            claude_at(&bad_claude),
+            PageFetcher::for_tests(&[port], 1 << 20),
         );
         let garbage_app = database.app_with_all(
-            crate::test_support::unreachable_storage(), claude_at(&garbage_claude), PageFetcher::for_tests(&[port], 1 << 20),
+            crate::test_support::unreachable_storage(),
+            claude_at(&garbage_claude),
+            PageFetcher::for_tests(&[port], 1 << 20),
         );
         let strict = database.app();
         let token = Some(me.token.as_str());
         let host = "127.0.0.1";
 
         let cases = [
-            ("/forbidden", StatusCode::UNPROCESSABLE_ENTITY, format!("{host} blocks automated downloads (HTTP 403), so the app can't fetch this page itself. Open the recipe in your browser and capture it with the Recipe Box Capture browser extension, or upload a screenshot of the recipe instead.")),
-            ("/rate", StatusCode::UNPROCESSABLE_ENTITY, format!("{host} blocks automated downloads (HTTP 429), so the app can't fetch this page itself. Open the recipe in your browser and capture it with the Recipe Box Capture browser extension, or upload a screenshot of the recipe instead.")),
-            ("/gone", StatusCode::UNPROCESSABLE_ENTITY, format!("Failed to fetch URL: {host} says the page doesn't exist (HTTP 404). Check the link.")),
-            ("/broken", StatusCode::UNPROCESSABLE_ENTITY, format!("Failed to fetch URL: {host} returned an error (HTTP 500). Try again later.")),
+            (
+                "/forbidden",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{host} blocks automated downloads (HTTP 403), so the app can't fetch this page itself. Open the recipe in your browser and capture it with the Recipe Box Capture browser extension, or upload a screenshot of the recipe instead."
+                ),
+            ),
+            (
+                "/rate",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "{host} blocks automated downloads (HTTP 429), so the app can't fetch this page itself. Open the recipe in your browser and capture it with the Recipe Box Capture browser extension, or upload a screenshot of the recipe instead."
+                ),
+            ),
+            (
+                "/gone",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("Failed to fetch URL: {host} says the page doesn't exist (HTTP 404). Check the link."),
+            ),
+            (
+                "/broken",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("Failed to fetch URL: {host} returned an error (HTTP 500). Try again later."),
+            ),
             ("/text", StatusCode::UNPROCESSABLE_ENTITY, "Claude extraction failed.".to_owned()),
         ];
         for (path, expected_status, expected_detail) in cases {
@@ -929,7 +975,11 @@ mod tests {
             assert_eq!((status, body), (expected_status, json!({"detail": expected_detail})), "{path}");
         }
         let (status, body) = send(&garbage_app, Method::POST, "/capture/url", token, None, Some(url_body(port, "/text"))).await;
-        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "Claude extraction failed."})), "an answer that is not a recipe");
+        assert_eq!(
+            (status, body),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "Claude extraction failed."})),
+            "an answer that is not a recipe"
+        );
 
         // Nothing listening on the port: the site can't be reached.
         let closed = {
@@ -937,13 +987,23 @@ mod tests {
             listener.local_addr().unwrap().port()
         };
         let reachable = database.app_with_all(
-            crate::test_support::unreachable_storage(), claude_at(&bad_claude), PageFetcher::for_tests(&[closed], 1 << 20),
+            crate::test_support::unreachable_storage(),
+            claude_at(&bad_claude),
+            PageFetcher::for_tests(&[closed], 1 << 20),
         );
         let (status, body) = send(&reachable, Method::POST, "/capture/url", token, None, Some(url_body(closed, "/x"))).await;
-        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": format!("Failed to fetch URL: could not reach {host}.")})));
+        assert_eq!(
+            (status, body),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": format!("Failed to fetch URL: could not reach {host}.")}))
+        );
 
         // The default fetcher won't touch a private address at all.
-        for url in [format!("http://127.0.0.1:{port}/text"), "http://169.254.169.254/".to_owned(), "file:///etc/passwd".to_owned(), "nonsense".to_owned()] {
+        for url in [
+            format!("http://127.0.0.1:{port}/text"),
+            "http://169.254.169.254/".to_owned(),
+            "file:///etc/passwd".to_owned(),
+            "nonsense".to_owned(),
+        ] {
             let (status, body) = send(&strict, Method::POST, "/capture/url", token, None, Some(json!({"url": url}))).await;
             assert_eq!(
                 (status, body),
@@ -986,15 +1046,14 @@ mod tests {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
         let me = database.signed_in("ours", false).await;
-        let (port, requested) = serve_pages(vec![StaticPage::ok("/img/pie.png", "image/png", encoded_image(60, 60, ImageFormat::Png))]).await;
+        let (port, requested) =
+            serve_pages(vec![StaticPage::ok("/img/pie.png", "image/png", encoded_image(60, 60, ImageFormat::Png))]).await;
         let app = app_for(&database, &bucket, None, port);
         let url = format!("  http://127.0.0.1:{port}/posts/pie  ");
         let html = page(Some(FULL_JSONLD), Some("/img/pie.png"), "x");
 
-        let (status, recipe) = send(
-            &app, Method::POST, "/capture/html", Some(&me.token), None, Some(json!({"url": url, "html": html})),
-        )
-        .await;
+        let (status, recipe) =
+            send(&app, Method::POST, "/capture/html", Some(&me.token), None, Some(json!({"url": url, "html": html}))).await;
 
         assert_eq!(status, StatusCode::OK, "{recipe}");
         assert_eq!(recipe["title"], "Site Pie");
@@ -1035,7 +1094,9 @@ mod tests {
         let links = r#"<nav><a href="/menu">Menu</a></nav><a href="/a">First</a><a href="https://elsewhere.example/b">Out</a><a href="/a">Dup</a><a href="/c">Cooked</a>"#;
         let (port, _) = serve_pages(vec![StaticPage::ok("/index", "text/html", links), StaticPage::status("/down", 500)]).await;
         let app = database.app_with_all(
-            crate::test_support::unreachable_storage(), claude_at("http://127.0.0.1:1"), PageFetcher::for_tests(&[port], 1 << 20),
+            crate::test_support::unreachable_storage(),
+            claude_at("http://127.0.0.1:1"),
+            PageFetcher::for_tests(&[port], 1 << 20),
         );
         let strict = database.app();
         let token = Some(me.token.as_str());
@@ -1060,7 +1121,8 @@ mod tests {
             ], "total": 4, "source_url": format!("{base}/index")})
         };
 
-        let (status, body) = send(&app, Method::POST, "/capture/scan", token, None, Some(json!({"html": links, "base_url": format!("{base}/index")}))).await;
+        let (status, body) =
+            send(&app, Method::POST, "/capture/scan", token, None, Some(json!({"html": links, "base_url": format!("{base}/index")}))).await;
         assert_eq!((status, body), (StatusCode::OK, expected(&base)));
         let (status, body) = send(&app, Method::POST, "/capture/scan", token, None, Some(json!({"url": format!("{base}/index")}))).await;
         assert_eq!((status, body), (StatusCode::OK, expected(&base)));
@@ -1073,8 +1135,12 @@ mod tests {
             let (status, answer) = send(&app, Method::POST, "/capture/scan", token, None, Some(body.clone())).await;
             assert_eq!((status, answer), (expected_status, json!({"detail": expected_detail})), "{body}");
         }
-        let (status, answer) = send(&strict, Method::POST, "/capture/scan", token, None, Some(json!({"url": format!("{base}/index")}))).await;
-        assert_eq!((status, answer), (StatusCode::BAD_REQUEST, json!({"detail": "URL not allowed: it points to a private or local address."})));
+        let (status, answer) =
+            send(&strict, Method::POST, "/capture/scan", token, None, Some(json!({"url": format!("{base}/index")}))).await;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::BAD_REQUEST, json!({"detail": "URL not allowed: it points to a private or local address."}))
+        );
     }
 
     #[tokio::test]
@@ -1087,13 +1153,16 @@ mod tests {
         let mine = database.tag(me.tenant_id, None, "Dinner", "dinner").await;
         let mine_too = database.tag(me.tenant_id, None, "Quick", "quick").await;
         let foreign = database.tag(other.tenant_id, None, "Foreign", "foreign").await;
-        let (claude_url, seen) = fake_api(vec![claude_says(r#"{"title": "Photo Pie", "ingredients": "apples", "instructions": "bake"}"#)]).await;
+        let (claude_url, seen) =
+            fake_api(vec![claude_says(r#"{"title": "Photo Pie", "ingredients": "apples", "instructions": "bake"}"#)]).await;
         let app = app_for(&database, &bucket, Some(&claude_url), 0);
         let photo = encoded_image(640, 480, ImageFormat::Png);
         let tag_field = format!("{mine}, abc ,{mine_too},{foreign},-5,");
 
         let (status, recipe) = send_form(
-            &app, "/capture/image", Some(&me.token),
+            &app,
+            "/capture/image",
+            Some(&me.token),
             &[("file", Some(("pie.png", "image/png")), &photo), ("tag_ids", None, tag_field.as_bytes())],
         )
         .await;
@@ -1107,7 +1176,15 @@ mod tests {
         assert_eq!(bucket.keys().await.len(), 2);
         let sent = seen.lock().unwrap()[0].1["messages"][0]["content"].clone();
         assert_eq!((sent[0]["type"].as_str(), sent[0]["source"]["media_type"].as_str()), (Some("image"), Some("image/png")));
-        let head = bucket.storage.client().head_object().bucket(bucket.storage.bucket()).key(recipe["image_url"].as_str().unwrap().trim_start_matches("/api/images/")).send().await.unwrap();
+        let head = bucket
+            .storage
+            .client()
+            .head_object()
+            .bucket(bucket.storage.bucket())
+            .key(recipe["image_url"].as_str().unwrap().trim_start_matches("/api/images/"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(head.metadata().unwrap()["source-type"], "image");
         bucket.cleanup().await;
     }
@@ -1132,7 +1209,8 @@ mod tests {
         let (status, body) = send_form(&broken, "/capture/image", token, &[("file", Some(("a.png", "image/png")), &photo)]).await;
         assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "Claude extraction failed."})));
         // Claude answered, but the bytes are not a decodable image: refused before anything is stored.
-        let (status, body) = send_form(&working, "/capture/image", token, &[("file", Some(("a.png", "image/png")), b"not really a png")]).await;
+        let (status, body) =
+            send_form(&working, "/capture/image", token, &[("file", Some(("a.png", "image/png")), b"not really a png")]).await;
         assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The image could not be read."})));
 
         assert_eq!(recipe_count(&database).await, 0);
@@ -1143,7 +1221,10 @@ mod tests {
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[test]
     fn a_file_is_a_pdf_or_text_by_its_type_or_failing_that_its_extension() {
-        use super::{FileKind::{Pdf, Text}, file_kind};
+        use super::{
+            FileKind::{Pdf, Text},
+            file_kind,
+        };
         for (media_type, name, kind) in [
             (Some("application/pdf"), Some("a.bin"), Some(Pdf)),
             (Some("Application/PDF; x=y"), None, Some(Pdf)),
@@ -1198,7 +1279,9 @@ mod tests {
         let tags = format!("{mine},{foreign}");
 
         let (status, soup) = send_form(
-            &app, "/capture/file", token,
+            &app,
+            "/capture/file",
+            token,
             &[("file", Some(("C:\\recipes\\Grandma's soup.pdf", "application/pdf")), b"%PDF-1.4 fake"), ("tag_ids", None, tags.as_bytes())],
         )
         .await;
@@ -1209,7 +1292,9 @@ mod tests {
         assert_eq!(tag_names(&soup), ["Dinner"], "the household's tag, not another household's");
 
         let (status, stew) = send_form(
-            &app, "/capture/file", token,
+            &app,
+            "/capture/file",
+            token,
             &[("file", Some(("stew.md", "application/octet-stream")), "# Stew\nBeef, braised.".as_bytes())],
         )
         .await;
@@ -1223,7 +1308,10 @@ mod tests {
             assert_eq!(pdf_part["type"], "document");
             assert_eq!(pdf_part["source"]["media_type"], "application/pdf");
             assert_eq!(pdf_part["source"]["data"], "JVBERi0xLjQgZmFrZQ==", "the PDF's own bytes, base64");
-            assert!(sent[1].1["messages"][0]["content"].as_str().unwrap().contains("# Stew\nBeef, braised."), "the text file is sent as text");
+            assert!(
+                sent[1].1["messages"][0]["content"].as_str().unwrap().contains("# Stew\nBeef, braised."),
+                "the text file is sent as text"
+            );
         }
         bucket.cleanup().await;
     }
@@ -1251,7 +1339,8 @@ mod tests {
         assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The file is empty."})));
         let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("a.txt", "text/plain")), b"  \n ")]).await;
         assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The file is empty."})));
-        let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("a.txt", "text/plain")), &[0xff, 0xfe, 0x41])]).await;
+        let (status, body) =
+            send_form(&working, "/capture/file", token, &[("file", Some(("a.txt", "text/plain")), &[0xff, 0xfe, 0x41])]).await;
         assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "The file is not UTF-8 text."})));
         let (status, body) = send_form(&working, "/capture/file", token, &[("file", Some(("big.pdf", "application/pdf")), &too_big)]).await;
         assert_eq!((status, body), (StatusCode::PAYLOAD_TOO_LARGE, json!({"detail": "That PDF is over 20 MB."})));

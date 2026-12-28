@@ -75,7 +75,10 @@ impl Robots {
                     }
                 }
                 "crawl-delay" => {
-                    robots.crawl_delay = value.parse::<f64>().ok().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                    robots.crawl_delay = value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                         .map(|seconds| Duration::from_secs_f64(seconds.min(MAX_CRAWL_DELAY.as_secs_f64())));
                 }
                 _ => {}
@@ -151,7 +154,8 @@ pub fn on_site(address: &str, site: &Url) -> Option<Url> {
 /// Whether a page of the site is worth opening at all: not a file, a feed, an account page or
 /// a search.
 pub fn openable(url: &Url) -> bool {
-    let segments: Vec<String> = url.path_segments().map(|parts| parts.filter(|part| !part.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default();
+    let segments: Vec<String> =
+        url.path_segments().map(|parts| parts.filter(|part| !part.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default();
     let is_file = segments
         .last()
         .and_then(|last| last.rsplit_once('.'))
@@ -220,9 +224,14 @@ mod tests {
     fn only_the_sites_own_pages_are_kept_and_in_one_spelling() {
         let site = url("https://www.a.example/");
 
-        assert_eq!(on_site("http://a.example/soup/?utm_source=x#top", &site).map(String::from), Some("https://www.a.example/soup/".to_owned()));
+        assert_eq!(
+            on_site("http://a.example/soup/?utm_source=x#top", &site).map(String::from),
+            Some("https://www.a.example/soup/".to_owned())
+        );
         assert_eq!(on_site("https://a.example/?p=4&fbclid=z", &site).map(String::from), Some("https://www.a.example/?p=4".to_owned()));
-        for elsewhere in ["https://b.example/soup", "https://shop.a.example/soup", "mailto:me@a.example", "https://a.example:8443/x", "not a url"] {
+        for elsewhere in
+            ["https://b.example/soup", "https://shop.a.example/soup", "mailto:me@a.example", "https://a.example:8443/x", "not a url"]
+        {
             assert_eq!(on_site(elsewhere, &site), None, "{elsewhere}");
         }
     }
@@ -232,7 +241,9 @@ mod tests {
         for good in ["https://a.example/soup/", "https://a.example/category/pork/page/2/", "https://a.example/soup.html"] {
             assert!(openable(&url(good)), "{good}");
         }
-        for bad in ["https://a.example/soup.jpg", "https://a.example/soup/feed/", "https://a.example/wp-admin/x", "https://a.example/?s=soup"] {
+        for bad in
+            ["https://a.example/soup.jpg", "https://a.example/soup/feed/", "https://a.example/wp-admin/x", "https://a.example/?s=soup"]
+        {
             assert!(!openable(&url(bad)), "{bad}");
         }
     }

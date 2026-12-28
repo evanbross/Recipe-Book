@@ -220,9 +220,7 @@ impl Run {
                 files.extend(locations);
             } else {
                 pages.extend(
-                    locations
-                        .filter(|url| crawl_rules::openable(url) && page_parser::address_could_be_a_recipe(url))
-                        .map(String::from),
+                    locations.filter(|url| crawl_rules::openable(url) && page_parser::address_could_be_a_recipe(url)).map(String::from),
                 );
             }
         }
@@ -635,7 +633,11 @@ async fn stop_import(State(state): State<AppState>, auth: AuthContext, ValidPath
 }
 
 /// `DELETE /crawl/{site_id}`: forgets an import and its record of pages. Recipes stay.
-async fn forget_import(State(state): State<AppState>, auth: AuthContext, ValidPath(site_id): ValidPath<i32>) -> Result<StatusCode, ApiError> {
+async fn forget_import(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidPath(site_id): ValidPath<i32>,
+) -> Result<StatusCode, ApiError> {
     if state.crawl.running().get(&auth.tenant_id.0).is_some_and(|run| run.site_id == site_id) {
         return Err(ApiError::conflict("Stop the import before forgetting it."));
     }
@@ -737,7 +739,9 @@ mod tests {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
         let sitemap = "<urlset>".to_owned()
-            + &["/soup", "/private/stew", "/story", "/gone", "/pie", "/cake"].map(|path| format!("<url><loc>{{origin}}{path}</loc></url>")).concat()
+            + &["/soup", "/private/stew", "/story", "/gone", "/pie", "/cake"]
+                .map(|path| format!("<url><loc>{{origin}}{path}</loc></url>"))
+                .concat()
             + "<url><loc>https://elsewhere.example/tart</loc></url></urlset>";
         let (origin, port, requested) = website(vec![
             ("/robots.txt", 200, "User-agent: *\nDisallow: /private\n".to_owned()),
@@ -842,7 +846,11 @@ mod tests {
 
         let id = &started["id"];
         assert_eq!(send(&app, Method::GET, "/crawl", Some(theirs), None, None).await.1, json!([]));
-        for (method, path) in [(Method::POST, format!("/crawl/{id}/run")), (Method::POST, format!("/crawl/{id}/stop")), (Method::DELETE, format!("/crawl/{id}"))] {
+        for (method, path) in [
+            (Method::POST, format!("/crawl/{id}/run")),
+            (Method::POST, format!("/crawl/{id}/stop")),
+            (Method::DELETE, format!("/crawl/{id}")),
+        ] {
             let (status, _) = send(&app, method, &path, Some(theirs), None, Some(json!({}))).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         }

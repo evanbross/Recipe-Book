@@ -44,9 +44,7 @@ fn invalid<T>(why: &str) -> Result<T, Invalid> {
 
 /// base64url, with or without padding (browsers send none; be liberal in what is read).
 pub fn b64url_decode(text: &str) -> Result<Vec<u8>, Invalid> {
-    URL_SAFE_NO_PAD
-        .decode(text.trim_end_matches('='))
-        .map_err(|_| Invalid("not valid base64url".to_owned()))
+    URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).map_err(|_| Invalid("not valid base64url".to_owned()))
 }
 
 pub fn b64url_encode(bytes: &[u8]) -> String {
@@ -285,9 +283,7 @@ impl PublicKey {
                     .ok_or_else(missing)?
                     .try_into()
                     .map_err(|_| Invalid("an Ed25519 key is not 32 bytes".to_owned()))?;
-                ed25519_dalek::VerifyingKey::from_bytes(&x)
-                    .map(Self::EdDsa)
-                    .map_err(|_| Invalid("not a valid Ed25519 key".to_owned()))
+                ed25519_dalek::VerifyingKey::from_bytes(&x).map(Self::EdDsa).map_err(|_| Invalid("not a valid Ed25519 key".to_owned()))
             }
             ALG_RS256 => {
                 // kty 3 (RSA), n and e.
@@ -376,7 +372,8 @@ mod tests {
                 return;
             };
 
-            let registered = verify_registration(&made.registration, REGISTER_CHALLENGE, relying()).unwrap_or_else(|why| panic!("{alg}: {why}"));
+            let registered =
+                verify_registration(&made.registration, REGISTER_CHALLENGE, relying()).unwrap_or_else(|why| panic!("{alg}: {why}"));
             assert_eq!(registered.credential_id, made.credential_id, "{alg}");
             assert_eq!(registered.public_key, made.public_key, "{alg}: the stored key is the authenticator's COSE bytes");
             assert_eq!((registered.sign_count, registered.backed_up), (5, true), "{alg}");
@@ -405,7 +402,10 @@ mod tests {
 
         assert!(verify(&made.assertion, LOGIN_CHALLENGE, relying(), 0).is_ok());
         assert!(verify(&made.assertion, b"another challenge", relying(), 0).is_err(), "wrong challenge");
-        assert!(verify(&made.assertion, LOGIN_CHALLENGE, Relying { rp_id: "evil.example", origin: ORIGIN }, 0).is_err(), "wrong relying party");
+        assert!(
+            verify(&made.assertion, LOGIN_CHALLENGE, Relying { rp_id: "evil.example", origin: ORIGIN }, 0).is_err(),
+            "wrong relying party"
+        );
         assert!(verify(&made.assertion, LOGIN_CHALLENGE, Relying { rp_id: RP, origin: "http://evil.example" }, 0).is_err(), "wrong origin");
         assert!(verify(&made.assertion, LOGIN_CHALLENGE, relying(), 1).is_err(), "a counter that didn't go up");
         assert!(verify(&made.assertion, LOGIN_CHALLENGE, relying(), 7).is_err(), "a counter that went down");

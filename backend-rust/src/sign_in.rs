@@ -139,13 +139,11 @@ pub async fn methods_for(
     .bind(user_id)
     .fetch_all(&mut *connection)
     .await?;
-    let google = sqlx::query_as(
-        "SELECT id, email, created_at FROM user_identities WHERE user_id = $1 AND provider = $2 ORDER BY id",
-    )
-    .bind(user_id)
-    .bind(PROVIDER_GOOGLE)
-    .fetch_all(connection)
-    .await?;
+    let google = sqlx::query_as("SELECT id, email, created_at FROM user_identities WHERE user_id = $1 AND provider = $2 ORDER BY id")
+        .bind(user_id)
+        .bind(PROVIDER_GOOGLE)
+        .fetch_all(connection)
+        .await?;
     Ok(SignInMethodsOut { has_password, passkeys, google, reauth_valid_until })
 }
 
@@ -227,10 +225,8 @@ async fn user_for_google(connection: &mut PgConnection, identity: &GoogleIdentit
     if linked.is_some() {
         return Ok(linked);
     }
-    let by_email: Option<i32> = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
-        .bind(&identity.email)
-        .fetch_optional(&mut *connection)
-        .await?;
+    let by_email: Option<i32> =
+        sqlx::query_scalar("SELECT id FROM users WHERE email = $1").bind(&identity.email).fetch_optional(&mut *connection).await?;
     let Some(user_id) = by_email else {
         return Ok(None);
     };
@@ -279,10 +275,7 @@ async fn may_join(connection: &mut PgConnection, config: &AuthConfig, email: &st
     if config.allowed_emails.contains(email) {
         return Ok(true);
     }
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenant_invites WHERE email = $1)")
-        .bind(email)
-        .fetch_one(connection)
-        .await
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenant_invites WHERE email = $1)").bind(email).fetch_one(connection).await
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -352,13 +345,11 @@ pub async fn resolve_household(
                     config.default_tenant_slug
                 ))
             })?;
-        let has_owner: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND role = $2)",
-        )
-        .bind(default_id)
-        .bind(ROLE_OWNER)
-        .fetch_one(&mut *connection)
-        .await?;
+        let has_owner: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND role = $2)")
+            .bind(default_id)
+            .bind(ROLE_OWNER)
+            .fetch_one(&mut *connection)
+            .await?;
         let role = if has_owner { ROLE_MEMBER } else { ROLE_OWNER };
         add_membership(connection, default_id, user_id, role).await?;
         tracing::info!("Allowlisted user {user_id} joined the default household as {role}.");
@@ -366,12 +357,11 @@ pub async fn resolve_household(
 
     // The oldest membership is the household a sign-in acts for. Switching between several
     // households is not built yet.
-    let tenant_id: Option<i32> = sqlx::query_scalar(
-        "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 ORDER BY created_at, tenant_id LIMIT 1",
-    )
-    .bind(user_id)
-    .fetch_optional(connection)
-    .await?;
+    let tenant_id: Option<i32> =
+        sqlx::query_scalar("SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 ORDER BY created_at, tenant_id LIMIT 1")
+            .bind(user_id)
+            .fetch_optional(connection)
+            .await?;
     // A user removed from every household, with no invite and not allowlisted.
     tenant_id.ok_or(SignInError::Refused(Refusal::NotInvited))
 }

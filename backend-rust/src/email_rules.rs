@@ -143,9 +143,31 @@ mod tests {
     fn a_pattern_that_could_change_a_gmail_search_or_is_not_a_domain_is_refused() {
         let too_long = format!("{}.com", "a".repeat(260));
         for bad in [
-            "", "   ", "@", "com", "example", "a b.com", "a.com OR b.com", "a.com)", "(a.com", "\"a.com\"", "a.com\nb.com",
-            "from:a.com", "-a.com", ".a.com", "a..com", "a.com.", "a-.com", "x@@y.com", "a@b@c.com", "chef@", "chef@com",
-            "{a.com}", "a.com,b.com", "é.com", &too_long,
+            "",
+            "   ",
+            "@",
+            "com",
+            "example",
+            "a b.com",
+            "a.com OR b.com",
+            "a.com)",
+            "(a.com",
+            "\"a.com\"",
+            "a.com\nb.com",
+            "from:a.com",
+            "-a.com",
+            ".a.com",
+            "a..com",
+            "a.com.",
+            "a-.com",
+            "x@@y.com",
+            "a@b@c.com",
+            "chef@",
+            "chef@com",
+            "{a.com}",
+            "a.com,b.com",
+            "é.com",
+            &too_long,
         ] {
             assert!(normalize_pattern(bad).is_err(), "{bad:?} should be refused");
         }
@@ -153,13 +175,12 @@ mod tests {
 
     #[test]
     fn one_rule_per_sender_and_the_last_one_sent_wins() {
-        let rules = vec![
-            rule("A.com", RuleMode::Always),
-            rule("b.com", RuleMode::Never),
-            rule("@a.com", RuleMode::Never),
-        ];
+        let rules = vec![rule("A.com", RuleMode::Always), rule("b.com", RuleMode::Never), rule("@a.com", RuleMode::Never)];
         assert_eq!(normalize_rules(rules), Ok(vec![rule("b.com", RuleMode::Never), rule("a.com", RuleMode::Never)]));
-        assert!(normalize_rules(vec![rule("fine.com", RuleMode::Always), rule("bad pattern", RuleMode::Always)]).is_err(), "one bad rule refuses all");
+        assert!(
+            normalize_rules(vec![rule("fine.com", RuleMode::Always), rule("bad pattern", RuleMode::Always)]).is_err(),
+            "one bad rule refuses all"
+        );
     }
 
     #[test]

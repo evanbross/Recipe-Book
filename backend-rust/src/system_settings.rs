@@ -70,12 +70,13 @@ fn cipher(mail: &MailConfig) -> Fernet {
 }
 
 async fn stored(connection: &mut PgConnection) -> Result<Option<Stored>, SettingsError> {
-    let value: Option<String> = sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1")
-        .bind(SMTP_SETTINGS_KEY)
-        .fetch_optional(connection)
-        .await?;
+    let value: Option<String> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key = $1").bind(SMTP_SETTINGS_KEY).fetch_optional(connection).await?;
     value
-        .map(|json| serde_json::from_str(&json).map_err(|error| SettingsError::Unreadable(format!("the stored SMTP settings are not valid JSON: {error}"))))
+        .map(|json| {
+            serde_json::from_str(&json)
+                .map_err(|error| SettingsError::Unreadable(format!("the stored SMTP settings are not valid JSON: {error}")))
+        })
         .transpose()
 }
 

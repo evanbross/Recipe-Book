@@ -97,7 +97,8 @@ fn extract_jsonld_recipe(document: &Html) -> Option<Value> {
                 if is_recipe_node(&data) {
                     return Some(data);
                 }
-                if let Some(found) = data.get("@graph").and_then(Value::as_array).and_then(|items| items.iter().find(|i| is_recipe_node(i))) {
+                if let Some(found) = data.get("@graph").and_then(Value::as_array).and_then(|items| items.iter().find(|i| is_recipe_node(i)))
+                {
                     return Some(found.clone());
                 }
             }
@@ -235,9 +236,7 @@ pub fn parse_page_html(html: &str, final_url: &str) -> ParsedPage {
     }
 
     let main = find_main_content(&document)
-        .or_else(|| {
-            elements(&document).find(|element| element.value().classes().any(|class| class.to_lowercase().contains("recipe")))
-        })
+        .or_else(|| elements(&document).find(|element| element.value().classes().any(|class| class.to_lowercase().contains("recipe"))))
         .or_else(|| first_named(&document, "body"))
         .unwrap_or_else(|| document.root_element());
     let joined = text_pieces(main).collect::<Vec<_>>().join("\n");
@@ -273,8 +272,28 @@ fn origin_of(url: &Url) -> (String, Option<String>, Option<u16>) {
 
 /// Path segments of pages that list or describe a site rather than hold one recipe.
 const NON_RECIPE_SEGMENTS: [&str; 22] = [
-    "tag", "tags", "category", "categories", "author", "authors", "page", "feed", "wp-admin", "wp-json", "wp-content", "search", "cart",
-    "login", "about", "contact", "privacy", "privacy-policy", "terms", "shop", "subscribe", "newsletter",
+    "tag",
+    "tags",
+    "category",
+    "categories",
+    "author",
+    "authors",
+    "page",
+    "feed",
+    "wp-admin",
+    "wp-json",
+    "wp-content",
+    "search",
+    "cart",
+    "login",
+    "about",
+    "contact",
+    "privacy",
+    "privacy-policy",
+    "terms",
+    "shop",
+    "subscribe",
+    "newsletter",
 ];
 /// Query parameters of paging, search and sharing links.
 const NON_RECIPE_PARAMETERS: [&str; 5] = ["s", "page", "paged", "replytocom", "share"];
@@ -283,7 +302,8 @@ const CHROME_ELEMENTS: [&str; 5] = ["nav", "header", "footer", "aside", "form"];
 
 /// Whether a link's address could be a single recipe's page.
 pub(crate) fn address_could_be_a_recipe(url: &Url) -> bool {
-    let segments: Vec<String> = url.path_segments().map(|parts| parts.filter(|part| !part.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default();
+    let segments: Vec<String> =
+        url.path_segments().map(|parts| parts.filter(|part| !part.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default();
     let Some(last) = segments.last() else {
         return false;
     };
@@ -417,7 +437,8 @@ mod tests {
 
     #[test]
     fn reads_the_og_image_then_twitter_and_resolves_it_against_the_page() {
-        let og = r#"<head><meta property="og:image" content="/img/pie.jpg"><meta name="twitter:image" content="/t.jpg"></head><body>x</body>"#;
+        let og =
+            r#"<head><meta property="og:image" content="/img/pie.jpg"><meta name="twitter:image" content="/t.jpg"></head><body>x</body>"#;
         let twitter = r#"<head><meta name="twitter:image" content="//cdn.example/t.jpg"></head><body>x</body>"#;
         let empty = r#"<head><meta property="og:image" content=""><meta name="twitter:image" content="/t.jpg"></head><body>x</body>"#;
 
@@ -443,7 +464,8 @@ mod tests {
         assert_eq!(parse_page_html(&wrapped("{not json"), BASE).jsonld_recipe, None);
         assert_eq!(parse_page_html(&wrapped(r#"{"@type": "Article"}"#), BASE).jsonld_recipe, None);
         // A broken block is skipped; a later good one still counts.
-        let two = r#"<script type="application/ld+json">{bad</script><script type="application/ld+json">{"@type":"Recipe","name":"B"}</script>"#;
+        let two =
+            r#"<script type="application/ld+json">{bad</script><script type="application/ld+json">{"@type":"Recipe","name":"B"}</script>"#;
         assert_eq!(parse_page_html(two, BASE).jsonld_recipe.unwrap()["name"], "B");
     }
 

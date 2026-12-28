@@ -1,7 +1,7 @@
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
 use axum::http::header::COOKIE;
 use axum::http::request::Parts;
-use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
@@ -65,11 +65,7 @@ impl FromRequestParts<AppState> for OwnerContext {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let auth = AuthContext::from_request_parts(parts, state).await?;
-        if auth.role == ROLE_OWNER {
-            Ok(Self(auth))
-        } else {
-            Err(ApiError::forbidden("Only the household owner can do that."))
-        }
+        if auth.role == ROLE_OWNER { Ok(Self(auth)) } else { Err(ApiError::forbidden("Only the household owner can do that.")) }
     }
 }
 
@@ -77,10 +73,7 @@ impl FromRequestParts<AppState> for OwnerContext {
 /// SHA-256 hex of the cookie token, as sessions are stored (`hash_session_token` in
 /// backend/app/database/tenancy.py). The token is 256 random bits, so a fast hash is enough.
 pub fn hash_session_token(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -108,11 +101,7 @@ impl<'a> SessionRepository<'a> {
 
     /// The live session with this token hash, if its user is still a member of the household
     /// it acts for. Mirrors `get_current_auth` in backend/app/database/tenancy.py.
-    pub async fn find_active(
-        &self,
-        token_hash: &str,
-        admin_emails: &HashSet<String>,
-    ) -> Result<Option<AuthContext>, sqlx::Error> {
+    pub async fn find_active(&self, token_hash: &str, admin_emails: &HashSet<String>) -> Result<Option<AuthContext>, sqlx::Error> {
         let row: Option<(i32, i32, String, i32, DateTime<Utc>, String)> = sqlx::query_as(
             "SELECT s.tenant_id, s.user_id, m.role, s.id, s.authenticated_at, u.email \
              FROM user_sessions s \
@@ -142,9 +131,7 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Optio
     let Some(token) = session_token(headers) else {
         return Ok(None);
     };
-    SessionRepository::new(&state.pool)
-        .find_active(&hash_session_token(token), &state.config.auth.admin_emails)
-        .await
+    SessionRepository::new(&state.pool).find_active(&hash_session_token(token), &state.config.auth.admin_emails).await
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -152,10 +139,7 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Optio
 /// backend/app/routes/auth_common.py. `Secure` only when the app is served over https.
 pub fn session_cookie(token: &str, config: &AuthConfig) -> String {
     let secure = if config.public_url.starts_with("https://") { "; Secure" } else { "" };
-    format!(
-        "{SESSION_COOKIE_NAME}={token}; Max-Age={}; Path=/; HttpOnly; SameSite=Lax{secure}",
-        config.session_lifetime_days * 86_400
-    )
+    format!("{SESSION_COOKIE_NAME}={token}; Max-Age={}; Path=/; HttpOnly; SameSite=Lax{secure}", config.session_lifetime_days * 86_400)
 }
 
 /// The `Set-Cookie` value that removes the session cookie from the browser.
@@ -246,28 +230,19 @@ pub async fn create_session(
 
 /// The user just proved who they are again: restart the re-auth window.
 pub async fn mark_reauthenticated(connection: &mut PgConnection, session_id: i32) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE user_sessions SET authenticated_at = now() WHERE id = $1")
-        .bind(session_id)
-        .execute(connection)
-        .await?;
+    sqlx::query("UPDATE user_sessions SET authenticated_at = now() WHERE id = $1").bind(session_id).execute(connection).await?;
     Ok(())
 }
 
 pub async fn delete_session(connection: &mut PgConnection, token: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM user_sessions WHERE token_hash = $1")
-        .bind(hash_session_token(token))
-        .execute(connection)
-        .await?;
+    sqlx::query("DELETE FROM user_sessions WHERE token_hash = $1").bind(hash_session_token(token)).execute(connection).await?;
     Ok(())
 }
 
 impl FromRequestParts<AppState> for AuthContext {
     type Rejection = ApiError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = session_token(&parts.headers).ok_or(ApiError::NotSignedIn)?;
         SessionRepository::new(&state.pool)
             .find_active(&hash_session_token(token), &state.config.auth.admin_emails)
@@ -279,11 +254,7 @@ impl FromRequestParts<AppState> for AuthContext {
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// Signs the user out of every browser, or every one but `except_session_id` (after a
 /// password change, the one that made it).
-pub async fn delete_all_sessions(
-    connection: &mut PgConnection,
-    user_id: i32,
-    except_session_id: Option<i32>,
-) -> Result<(), sqlx::Error> {
+pub async fn delete_all_sessions(connection: &mut PgConnection, user_id: i32, except_session_id: Option<i32>) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM user_sessions WHERE user_id = $1 AND ($2::int IS NULL OR id <> $2)")
         .bind(user_id)
         .bind(except_session_id)
@@ -308,10 +279,7 @@ mod tests {
     #[test]
     fn hash_matches_the_value_python_stores() {
         // Output of the Python backend's own hash_session_token("recipe-token").
-        assert_eq!(
-            hash_session_token("recipe-token"),
-            "e96a9b820189a5b9b67f3d9a0a834290ee6a8cd4d3a7918e1c95c84e8268e64d"
-        );
+        assert_eq!(hash_session_token("recipe-token"), "e96a9b820189a5b9b67f3d9a0a834290ee6a8cd4d3a7918e1c95c84e8268e64d");
     }
 
     #[test]

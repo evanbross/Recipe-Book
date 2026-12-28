@@ -192,7 +192,10 @@ impl GmailClient {
         if state.needs_refresh() {
             self.refresh(&mut state).await?;
         }
-        state.access_token.clone().ok_or_else(|| GmailError::NotAuthenticated(format!("Token invalid and cannot be refreshed. {RECONNECT}")))
+        state
+            .access_token
+            .clone()
+            .ok_or_else(|| GmailError::NotAuthenticated(format!("Token invalid and cannot be refreshed. {RECONNECT}")))
     }
 
     // ai: claude-sonnet-5-5 | 2026-12-19
@@ -200,12 +203,9 @@ impl GmailClient {
     /// (400/401: revoked, expired) deletes the saved token, as in Python, so the Settings page
     /// shows "not connected"; any other failure (an outage) leaves it for the next try.
     async fn refresh(&self, state: &mut TokenState) -> Result<(), GmailError> {
-        let (Some(refresh_token), Some(client_id), Some(client_secret), Some(token_uri)) = (
-            state.text("refresh_token"),
-            state.text("client_id"),
-            state.text("client_secret"),
-            state.text("token_uri"),
-        ) else {
+        let (Some(refresh_token), Some(client_id), Some(client_secret), Some(token_uri)) =
+            (state.text("refresh_token"), state.text("client_id"), state.text("client_secret"), state.text("token_uri"))
+        else {
             return Err(GmailError::NotAuthenticated(format!("Token invalid and cannot be refreshed. {RECONNECT}")));
         };
         let response = self
@@ -230,10 +230,9 @@ impl GmailClient {
             }
             return Err(GmailError::NotAuthenticated(format!("Token refresh failed: Google answered {status}. {RECONNECT}")));
         }
-        let reply: RefreshReply = response
-            .json()
-            .await
-            .map_err(|error| GmailError::NotAuthenticated(format!("Token refresh failed: unreadable answer ({}). {RECONNECT}", error.without_url())))?;
+        let reply: RefreshReply = response.json().await.map_err(|error| {
+            GmailError::NotAuthenticated(format!("Token refresh failed: unreadable answer ({}). {RECONNECT}", error.without_url()))
+        })?;
 
         let expires_at = reply.expires_in.map(|seconds| Utc::now() + chrono::Duration::seconds(seconds));
         state.access_token = Some(reply.access_token.clone());
@@ -338,7 +337,8 @@ impl GmailClient {
     /// are left out: the inbox has its own setting, and the rest hold no recipes to choose.
     pub async fn list_user_labels(&self) -> Result<Vec<(String, String)>, GmailError> {
         let list: LabelList = self.get("labels", &[]).await?;
-        let mut labels: Vec<(String, String)> = list.labels.into_iter().filter(|label| label.kind == "user").map(|label| (label.id, label.name)).collect();
+        let mut labels: Vec<(String, String)> =
+            list.labels.into_iter().filter(|label| label.kind == "user").map(|label| (label.id, label.name)).collect();
         labels.sort_by(|left, right| left.1.to_lowercase().cmp(&right.1.to_lowercase()).then_with(|| left.1.cmp(&right.1)));
         Ok(labels)
     }
@@ -380,9 +380,8 @@ fn join_search(search: &str, exclude: &str) -> String {
 
 /// The saved token, or why there isn't a usable one.
 fn read_token_file(path: &Path) -> Result<Map<String, Value>, GmailError> {
-    let text = std::fs::read_to_string(path).map_err(|_| {
-        GmailError::NotAuthenticated("Google token not found. Complete OAuth via /email/auth/connect first.".to_owned())
-    })?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| GmailError::NotAuthenticated("Google token not found. Complete OAuth via /email/auth/connect first.".to_owned()))?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(file)) => Ok(file),
         _ => Err(GmailError::NotAuthenticated(format!("The saved Google token is not readable. {RECONNECT}"))),
@@ -927,7 +926,9 @@ mod tests {
         {
             let mut mailbox = gmail.mailbox.lock().unwrap();
             mailbox.by_label.insert("L0".to_owned(), vec!["m1".to_owned()]);
-            mailbox.by_query.insert("from:seriouseats.com -from:(spam.com)".to_owned(), vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()]);
+            mailbox
+                .by_query
+                .insert("from:seriouseats.com -from:(spam.com)".to_owned(), vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()]);
         }
         let path = scratch_token_path("exclusion");
         gmail.write_token(&path, Some(&in_an_hour()), Some("t"));
@@ -941,9 +942,17 @@ mod tests {
         assert_eq!(labelled, ["m1"]);
         assert_eq!(senders, ["s1", "s2", "s3"], "every page of the sender's mail");
         let mailbox = gmail.mailbox.lock().unwrap();
-        let searches: Vec<(Option<&String>, Option<&String>)> = mailbox.requests.iter().filter(|(path, _, _)| path == "messages").map(|(_, query, _)| (query.get("labelIds"), query.get("q"))).collect();
+        let searches: Vec<(Option<&String>, Option<&String>)> = mailbox
+            .requests
+            .iter()
+            .filter(|(path, _, _)| path == "messages")
+            .map(|(_, query, _)| (query.get("labelIds"), query.get("q")))
+            .collect();
         assert_eq!(searches[0], (Some(&"L0".to_owned()), Some(&"-from:(spam.com)".to_owned())), "the label is still by id");
-        assert!(searches.iter().any(|(label, search)| label.is_none() && search.is_some_and(|search| search == "in:inbox is:unread newer_than:7d -from:(spam.com)")));
+        assert!(
+            searches.iter().any(|(label, search)| label.is_none()
+                && search.is_some_and(|search| search == "in:inbox is:unread newer_than:7d -from:(spam.com)"))
+        );
         assert!(searches.iter().any(|(_, search)| search.is_some_and(|search| search == "in:inbox newer_than:7d")), "read mail too");
     }
 
@@ -1020,7 +1029,8 @@ mod tests {
     fn the_longer_of_the_plain_and_html_versions_wins_and_a_tie_goes_to_plain() {
         let html_only_recipe = "<p>Ingredients</p><ul><li>2 eggs</li><li>1 cup flour</li></ul><p>Mix everything together well.</p>";
         let longer_html = message("s", "f", vec![part("text/plain", "See the web version"), part("text/html", html_only_recipe)]);
-        let longer_plain = message("s", "f", vec![part("text/plain", "A long plain text version of the recipe"), part("text/html", "<p>short</p>")]);
+        let longer_plain =
+            message("s", "f", vec![part("text/plain", "A long plain text version of the recipe"), part("text/html", "<p>short</p>")]);
         let tie = message("s", "f", vec![part("text/plain", "same"), part("text/html", "<p>same</p>")]);
 
         assert!(extract_text(&longer_html).2.contains("2 eggs"));
@@ -1108,7 +1118,8 @@ mod tests {
             "plain text with no tags at all",
             "<script>alert(1)</script>visible<style>x{}</style>",
         ];
-        let script = "from app.services.gmail_client import _html_to_text\nprint(json.dumps([_html_to_text(h) for h in json.load(sys.stdin)]))";
+        let script =
+            "from app.services.gmail_client import _html_to_text\nprint(json.dumps([_html_to_text(h) for h in json.load(sys.stdin)]))";
         let Some(expected) = crate::test_support::ask_python(script, &json!(samples)) else {
             eprintln!("skipped: uv is not on PATH");
             return;

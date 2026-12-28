@@ -30,10 +30,7 @@ pub async fn bind_first_free(preferred: u16) -> io::Result<TcpListener> {
             Err(error) => return Err(error),
         }
     }
-    Err(io::Error::new(
-        ErrorKind::AddrInUse,
-        format!("no free port found starting at {preferred} ({MAX_PORT_ATTEMPTS} tried)"),
-    ))
+    Err(io::Error::new(ErrorKind::AddrInUse, format!("no free port found starting at {preferred} ({MAX_PORT_ATTEMPTS} tried)")))
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-19
@@ -41,19 +38,16 @@ pub async fn bind_first_free(preferred: u16) -> io::Result<TcpListener> {
 /// reverse proxy has the port written into its config: moving to another port would leave the
 /// server running and healthy-looking while the proxy talks to nothing.
 pub async fn bind_exact(port: u16) -> io::Result<TcpListener> {
-    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await.map_err(|error| {
-        io::Error::new(error.kind(), format!("cannot listen on port {port}: {error}"))
-    })
+    TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
+        .await
+        .map_err(|error| io::Error::new(error.kind(), format!("cannot listen on port {port}: {error}")))
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-16
 /// PermissionDenied counts as "unavailable" too: on Windows a port inside a
 /// Hyper-V/WSL dynamic exclusion range fails to bind with WSAEACCES, not WSAEADDRINUSE.
 fn is_port_unavailable(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        ErrorKind::AddrInUse | ErrorKind::PermissionDenied
-    )
+    matches!(error.kind(), ErrorKind::AddrInUse | ErrorKind::PermissionDenied)
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-16

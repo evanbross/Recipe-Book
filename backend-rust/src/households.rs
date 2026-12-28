@@ -18,8 +18,7 @@ use crate::wire::utc_timestamp;
 const EMAIL_MAX_CHARS: usize = 320;
 const EMAIL_PATTERN: &str = r"^[^@\s]+@[^@\s]+\.[^@\s]+$";
 
-static EMAIL_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(EMAIL_PATTERN).expect("EMAIL_PATTERN is a valid regex"));
+static EMAIL_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(EMAIL_PATTERN).expect("EMAIL_PATTERN is a valid regex"));
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -67,10 +66,7 @@ impl<'a> HouseholdRepository<'a> {
     /// The household with its members (oldest membership first) and pending invites.
     pub async fn overview(&self, tenant: TenantId) -> Result<Option<HouseholdOut>, sqlx::Error> {
         let Some((id, name)): Option<(i32, String)> =
-            sqlx::query_as("SELECT id, name FROM tenants WHERE id = $1")
-                .bind(tenant.0)
-                .fetch_optional(self.pool)
-                .await?
+            sqlx::query_as("SELECT id, name FROM tenants WHERE id = $1").bind(tenant.0).fetch_optional(self.pool).await?
         else {
             return Ok(None);
         };
@@ -82,12 +78,10 @@ impl<'a> HouseholdRepository<'a> {
         .bind(tenant.0)
         .fetch_all(self.pool)
         .await?;
-        let invites = sqlx::query_as(
-            "SELECT id, email, created_at FROM tenant_invites WHERE tenant_id = $1 ORDER BY created_at, id",
-        )
-        .bind(tenant.0)
-        .fetch_all(self.pool)
-        .await?;
+        let invites = sqlx::query_as("SELECT id, email, created_at FROM tenant_invites WHERE tenant_id = $1 ORDER BY created_at, id")
+            .bind(tenant.0)
+            .fetch_all(self.pool)
+            .await?;
         Ok(Some(HouseholdOut { id, name, members, invites }))
     }
 
@@ -161,10 +155,7 @@ impl<'a> HouseholdRepository<'a> {
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
-pub async fn get_household(
-    State(state): State<AppState>,
-    auth: AuthContext,
-) -> Result<Json<HouseholdOut>, ApiError> {
+pub async fn get_household(State(state): State<AppState>, auth: AuthContext) -> Result<Json<HouseholdOut>, ApiError> {
     // A session joins to a membership of this household, so its row can only be missing if
     // the household was deleted mid-request: report it as the server error it would be.
     match HouseholdRepository::new(&state.pool).overview(auth.tenant_id).await? {
@@ -186,10 +177,7 @@ pub(crate) fn normalized_email_field(raw: &str, field: &str) -> Result<String, A
         return Err(ApiError::invalid_field(field, "String should have at most 320 characters"));
     }
     if !EMAIL_REGEX.is_match(&email) {
-        return Err(ApiError::Validation(vec![FieldIssue::body_field(
-            field,
-            format!("String should match pattern '{EMAIL_PATTERN}'"),
-        )]));
+        return Err(ApiError::Validation(vec![FieldIssue::body_field(field, format!("String should match pattern '{EMAIL_PATTERN}'"))]));
     }
     Ok(email)
 }
@@ -288,16 +276,14 @@ mod tests {
         let invites = "/household/invites";
         let body = |email: &str| Some(json!({"email": email}));
 
-        let (status, created) =
-            send(&app, Method::POST, invites, Some(&owner.token), None, body("  New@Example.com ")).await;
+        let (status, created) = send(&app, Method::POST, invites, Some(&owner.token), None, body("  New@Example.com ")).await;
         assert_eq!(status, StatusCode::CREATED);
         assert_eq!(created["email"], "new@example.com");
         assert!(created["created_at"].as_str().unwrap().ends_with('Z'));
 
         let (status, dup) = send(&app, Method::POST, invites, Some(&owner.token), None, body("new@example.com")).await;
         assert_eq!((status, dup), (StatusCode::CONFLICT, json!({"detail": "That email has already been invited."})));
-        let (status, dup) =
-            send(&app, Method::POST, invites, Some(&owner.token), None, body("Guest@example.com")).await;
+        let (status, dup) = send(&app, Method::POST, invites, Some(&owner.token), None, body("Guest@example.com")).await;
         assert_eq!((status, dup), (StatusCode::CONFLICT, json!({"detail": "That person is already in this household."})));
         let (status, _) = send(&app, Method::POST, invites, Some(&owner.token), None, body("nope")).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -339,7 +325,8 @@ mod tests {
         let app = database.app();
         let removal = format!("/household/members/{guest_id}");
 
-        let (status, found) = send(&app, Method::DELETE, &format!("/household/members/{}", owner.user_id), Some(&owner.token), None, None).await;
+        let (status, found) =
+            send(&app, Method::DELETE, &format!("/household/members/{}", owner.user_id), Some(&owner.token), None, None).await;
         assert_eq!((status, found), (StatusCode::BAD_REQUEST, json!({"detail": "You can't remove yourself."})));
         let (status, found) = send(&app, Method::DELETE, "/household/members/999999", Some(&owner.token), None, None).await;
         assert_eq!((status, found), (StatusCode::NOT_FOUND, json!({"detail": "Member not found."})));

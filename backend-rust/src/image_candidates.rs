@@ -30,14 +30,51 @@ const SOURCE_PAGE_SCORE: i32 = 92;
 const MAX_URL_CHARS: usize = 2048;
 
 const FOOD_KEYWORDS: &[&str] = &[
-    "recipe", "food", "dish", "meal", "cooking", "bake", "baked", "soup", "salad", "cake", "bread", "pasta", "chicken", "beef",
-    "fish", "dessert", "dinner", "lunch", "breakfast", "ingredient", "roast", "grill", "fry", "saute",
+    "recipe",
+    "food",
+    "dish",
+    "meal",
+    "cooking",
+    "bake",
+    "baked",
+    "soup",
+    "salad",
+    "cake",
+    "bread",
+    "pasta",
+    "chicken",
+    "beef",
+    "fish",
+    "dessert",
+    "dinner",
+    "lunch",
+    "breakfast",
+    "ingredient",
+    "roast",
+    "grill",
+    "fry",
+    "saute",
 ];
 
 /// Parts of an address that mark a logo, tracking pixel, avatar and the like.
 const BAD_URL_PARTS: &[&str] = &[
-    "/logo", "/icon", "/badge", "pixel", "beacon", "tracking", "spacer", "transparent", "1x1", "2x2", "placeholder", "/avatar",
-    "/header-img", "/footer-img", "/nav-", "/brand", "open.php",
+    "/logo",
+    "/icon",
+    "/badge",
+    "pixel",
+    "beacon",
+    "tracking",
+    "spacer",
+    "transparent",
+    "1x1",
+    "2x2",
+    "placeholder",
+    "/avatar",
+    "/header-img",
+    "/footer-img",
+    "/nav-",
+    "/brand",
+    "open.php",
 ];
 
 const RECIPE_LINK_KEYWORDS: &[&str] = &[
@@ -269,11 +306,12 @@ async fn try_auto_apply(state: &AppState, tenant: TenantId, recipe_id: i32) -> R
     let Some((candidate_id, image_url, score, sender_domain)) = top else { return Ok(false) };
     let Some(sender_domain) = sender_domain.filter(|domain| !domain.is_empty()) else { return Ok(false) };
 
-    let picks: Option<i32> = sqlx::query_scalar("SELECT selection_count FROM email_image_preferences WHERE tenant_id = $1 AND sender_domain = $2")
-        .bind(tenant.0)
-        .bind(&sender_domain)
-        .fetch_optional(&state.pool)
-        .await?;
+    let picks: Option<i32> =
+        sqlx::query_scalar("SELECT selection_count FROM email_image_preferences WHERE tenant_id = $1 AND sender_domain = $2")
+            .bind(tenant.0)
+            .bind(&sender_domain)
+            .fetch_optional(&state.pool)
+            .await?;
     let Some(picks) = picks.filter(|picks| *picks >= AUTO_SELECT_MIN_PICKS) else { return Ok(false) };
     if score < AUTO_SELECT_MIN_SCORE {
         return Ok(false);
@@ -293,21 +331,16 @@ async fn try_auto_apply(state: &AppState, tenant: TenantId, recipe_id: i32) -> R
         return Ok(false);
     }
     let short_title = clipped(&title, METADATA_TITLE_CHARS);
-    let stored = match store_image(
-        state,
-        tenant,
-        fetched.bytes,
-        &fetched.content_type,
-        &[("source-type", "email"), ("recipe-title", &short_title)],
-    )
-    .await
-    {
-        Ok(stored) => stored,
-        Err(error) => {
-            tracing::warn!("Auto-apply image could not be stored for recipe {recipe_id} ({image_url}): {error:?}");
-            return Ok(false);
-        }
-    };
+    let stored =
+        match store_image(state, tenant, fetched.bytes, &fetched.content_type, &[("source-type", "email"), ("recipe-title", &short_title)])
+            .await
+        {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!("Auto-apply image could not be stored for recipe {recipe_id} ({image_url}): {error:?}");
+                return Ok(false);
+            }
+        };
 
     let outcome = async {
         let mut transaction = state.pool.begin().await?;
@@ -376,7 +409,11 @@ mod tests {
         assert_eq!(score_email_image("", None, None, 6), 35, "nothing left for a late position");
         assert_eq!(score_email_image("a bowl of Soup", None, None, 6), 47);
         assert_eq!(score_email_image("", Some(600), Some(400), 1), 30 + 30 + 15, "the size bonus is capped at 30");
-        assert_eq!(score_email_image("pasta", Some(1200), Some(900), 0), 90, "30 base + 30 size cap + 18 first + 12 food: the most a picture can score");
+        assert_eq!(
+            score_email_image("pasta", Some(1200), Some(900), 0),
+            90,
+            "30 base + 30 size cap + 18 first + 12 food: the most a picture can score"
+        );
         assert_eq!(score_email_image("", Some(100), Some(100), 0), 30 + 1 + 18, "int() truncates");
         assert_eq!(score_email_image("", Some(0), Some(500), 0), 53, "a zero dimension counts as unknown");
     }
@@ -405,7 +442,8 @@ mod tests {
 
     #[test]
     fn the_source_link_is_the_first_whose_path_or_text_says_recipe() {
-        let by_path = r#"<a href="https://a.com/about">About</a><a href="https://a.com/recipes/soup">Soup</a><a href="https://a.com/recipe/x">x</a>"#;
+        let by_path =
+            r#"<a href="https://a.com/about">About</a><a href="https://a.com/recipes/soup">Soup</a><a href="https://a.com/recipe/x">x</a>"#;
         let by_text = r#"<a href="mailto:a@b.c">Get recipe</a><a href="https://a.com/p/1"><b>View recipe</b></a>"#;
         let by_split_text = r#"<a href="https://a.com/p/2"><b>Get</b><b> the recipe</b></a>"#;
 
@@ -438,8 +476,7 @@ mod tests {
             return;
         };
 
-        let ours: Vec<Value> =
-            samples.iter().map(|html| json!((extract_email_images(html), extract_source_url(html)))).collect();
+        let ours: Vec<Value> = samples.iter().map(|html| json!((extract_email_images(html), extract_source_url(html)))).collect();
 
         assert_eq!(json!(ours), expected);
     }

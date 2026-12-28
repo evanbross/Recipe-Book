@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
 use crate::app::AppState;
-use crate::auto_tag;
 use crate::auth::{AuthContext, TenantId};
+use crate::auto_tag;
 use crate::error::{ApiError, FieldIssue};
 use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
 use crate::images::storage_unavailable;
@@ -145,12 +145,7 @@ impl RecipeRow {
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// Attaches each recipe's tags and image URLs: one extra query however many recipes.
-pub async fn list_outs(
-    pool: &PgPool,
-    tenant: TenantId,
-    prefix: &str,
-    rows: Vec<RecipeRow>,
-) -> Result<Vec<RecipeListOut>, sqlx::Error> {
+pub async fn list_outs(pool: &PgPool, tenant: TenantId, prefix: &str, rows: Vec<RecipeRow>) -> Result<Vec<RecipeListOut>, sqlx::Error> {
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
     let mut tags = tags_by_recipe(pool, tenant, &ids).await?;
     Ok(rows
@@ -297,8 +292,7 @@ impl<'a> RecipeRepository<'a> {
             ("cook_time", changes.cook_time.as_ref().map(|v| v.as_deref())),
             ("notes", changes.notes.as_ref().map(|v| v.as_deref())),
         ];
-        let sent: Vec<(&str, Option<&str>)> =
-            columns.into_iter().filter_map(|(name, value)| value.map(|value| (name, value))).collect();
+        let sent: Vec<(&str, Option<&str>)> = columns.into_iter().filter_map(|(name, value)| value.map(|value| (name, value))).collect();
         if !sent.is_empty() {
             // Column names come from the fixed list above, never from the request.
             let mut update = QueryBuilder::<Postgres>::new("UPDATE recipes SET updated_at = CASE WHEN (");
@@ -334,11 +328,7 @@ impl<'a> RecipeRepository<'a> {
 
     /// The storage keys of the recipe's images (original, thumbnail); `None` if the household
     /// has no such recipe.
-    pub async fn image_keys(
-        &self,
-        tenant: TenantId,
-        recipe_id: i32,
-    ) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
+    pub async fn image_keys(&self, tenant: TenantId, recipe_id: i32) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
         sqlx::query_as("SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2")
             .bind(recipe_id)
             .bind(tenant.0)
@@ -371,13 +361,12 @@ impl<'a> RecipeRepository<'a> {
     ) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
         // Locked first: the keys read here are the ones this update replaces.
-        let previous: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
-        )
-        .bind(recipe_id)
-        .bind(tenant.0)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        let previous: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
+                .bind(recipe_id)
+                .bind(tenant.0)
+                .fetch_optional(&mut *transaction)
+                .await?;
         let Some(previous) = previous else {
             return Ok(None);
         };
@@ -394,14 +383,12 @@ impl<'a> RecipeRepository<'a> {
         .execute(&mut *transaction)
         .await?;
 
-        sqlx::query(
-            "UPDATE recipe_image_candidates SET selected = (image_url = $3) WHERE recipe_id = $1 AND tenant_id = $2",
-        )
-        .bind(recipe_id)
-        .bind(tenant.0)
-        .bind(picked_url)
-        .execute(&mut *transaction)
-        .await?;
+        sqlx::query("UPDATE recipe_image_candidates SET selected = (image_url = $3) WHERE recipe_id = $1 AND tenant_id = $2")
+            .bind(recipe_id)
+            .bind(tenant.0)
+            .bind(picked_url)
+            .execute(&mut *transaction)
+            .await?;
 
         // The candidate that was picked, if the URL is one of them (it may be any URL). If
         // two share a URL the later one wins, as in Python's loop.
@@ -440,13 +427,11 @@ impl<'a> RecipeRepository<'a> {
 
     /// Whether one of the household's recipes uses this storage key (as image or thumbnail).
     pub async fn references_image(&self, tenant: TenantId, key: &str) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM recipes WHERE tenant_id = $1 AND (image_key = $2 OR thumbnail_key = $2))",
-        )
-        .bind(tenant.0)
-        .bind(key)
-        .fetch_one(self.pool)
-        .await
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM recipes WHERE tenant_id = $1 AND (image_key = $2 OR thumbnail_key = $2))")
+            .bind(tenant.0)
+            .bind(key)
+            .fetch_one(self.pool)
+            .await
     }
 
     /// Clears the "pick an image" flag. `updated_at` moves only if the flag was set, as
@@ -482,11 +467,8 @@ impl<'a> RecipeRepository<'a> {
     /// Deletes the recipe row; its tag links and image candidates go with it. False if the
     /// household has no such recipe.
     pub async fn delete(&self, tenant: TenantId, recipe_id: i32) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query("DELETE FROM recipes WHERE id = $1 AND tenant_id = $2")
-            .bind(recipe_id)
-            .bind(tenant.0)
-            .execute(self.pool)
-            .await?;
+        let result =
+            sqlx::query("DELETE FROM recipes WHERE id = $1 AND tenant_id = $2").bind(recipe_id).bind(tenant.0).execute(self.pool).await?;
         Ok(result.rows_affected() > 0)
     }
 }
@@ -549,10 +531,7 @@ pub async fn list_recipes(
     // Python passes these straight to SQL, where a negative one is a 500; say what's wrong.
     for (name, value) in [("skip", skip), ("limit", limit)] {
         if value < 0 {
-            return Err(ApiError::Validation(vec![FieldIssue::new(
-                "query",
-                format!("{name} must not be negative"),
-            )]));
+            return Err(ApiError::Validation(vec![FieldIssue::new("query", format!("{name} must not be negative"))]));
         }
     }
     let rows = RecipeRepository::new(&state.pool).list(auth.tenant_id, skip, limit).await?;
@@ -686,18 +665,13 @@ pub async fn delete_recipe(
     ValidPath(recipe_id): ValidPath<i32>,
 ) -> Result<StatusCode, ApiError> {
     let recipes = RecipeRepository::new(&state.pool);
-    let (image_key, thumbnail_key) =
-        recipes.image_keys(auth.tenant_id, recipe_id).await?.ok_or_else(recipe_not_found)?;
+    let (image_key, thumbnail_key) = recipes.image_keys(auth.tenant_id, recipe_id).await?.ok_or_else(recipe_not_found)?;
     let keys: Vec<&str> = [image_key.as_deref(), thumbnail_key.as_deref()].into_iter().flatten().collect();
     if let Err(error) = state.storage.delete(&keys).await {
         tracing::error!("recipe {recipe_id} not deleted: could not remove its images {keys:?}: {error}");
         return Err(storage_unavailable());
     }
-    if recipes.delete(auth.tenant_id, recipe_id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(recipe_not_found())
-    }
+    if recipes.delete(auth.tenant_id, recipe_id).await? { Ok(StatusCode::NO_CONTENT) } else { Err(recipe_not_found()) }
 }
 
 #[cfg(test)]
@@ -724,7 +698,11 @@ mod tests {
         let token = Some(me.token.as_str());
 
         let (status, created) = send(
-            &app, Method::POST, "/recipes", token, None,
+            &app,
+            Method::POST,
+            "/recipes",
+            token,
+            None,
             Some(json!({"title": "Lasagne", "ingredients": "pasta", "tag_ids": [italian, foreign, 999999, italian]})),
         )
         .await;
@@ -862,7 +840,8 @@ mod tests {
         let (_, fresh) = send(&app, Method::POST, "/recipes", token, None, Some(json!({"title": "Plain"}))).await;
         assert_eq!(fresh["notes"], json!(null), "no notes until one is written");
 
-        let (status, edited) = send(&app, Method::PATCH, &path, token, None, Some(json!({"notes": "Use less vinegar.\nAdd a pinch of MSG."}))).await;
+        let (status, edited) =
+            send(&app, Method::PATCH, &path, token, None, Some(json!({"notes": "Use less vinegar.\nAdd a pinch of MSG."}))).await;
         assert_eq!((status, &edited["notes"]), (StatusCode::OK, &json!("Use less vinegar.\nAdd a pinch of MSG.")), "lines are kept");
         let (_, untouched) = send(&app, Method::PATCH, &path, token, None, Some(json!({"servings": "4"}))).await;
         assert_eq!(untouched["notes"], edited["notes"], "a patch that leaves notes out leaves them alone");
@@ -892,11 +871,7 @@ mod tests {
         let token = Some(me.token.as_str());
         let missing = json!({"detail": "Recipe not found"});
 
-        for (method, body) in [
-            (Method::GET, None),
-            (Method::PATCH, Some(json!({"title": "Mine"}))),
-            (Method::DELETE, None),
-        ] {
+        for (method, body) in [(Method::GET, None), (Method::PATCH, Some(json!({"title": "Mine"}))), (Method::DELETE, None)] {
             let (status, found) = send(&app, method.clone(), &format!("/recipes/{theirs}"), token, None, body).await;
             assert_eq!((status, found), (StatusCode::NOT_FOUND, missing.clone()), "{method}");
         }
