@@ -133,6 +133,13 @@ struct Narrowing<'a> {
     source: Option<&'a str>,
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-28
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Newest,
+    Oldest,
+}
+
 /// What the text part of a search asks for.
 enum TextFilter {
     None,
@@ -231,6 +238,7 @@ async fn run_search(
     tenant: TenantId,
     text: &TextFilter,
     narrow: Narrowing<'_>,
+    sort: Sort,
     page: i64,
     page_size: i64,
 ) -> Result<(i64, Vec<RecipeRow>), sqlx::Error> {
@@ -239,7 +247,11 @@ async fn run_search(
         .fetch_one(pool)
         .await?;
     let mut query = search_query(RECIPE_COLUMNS, tenant, text, narrow);
-    query.push(" ORDER BY created_at DESC, id DESC OFFSET ").push_bind((page - 1) * page_size);
+    query.push(match sort {
+        Sort::Newest => " ORDER BY created_at DESC, id DESC OFFSET ",
+        Sort::Oldest => " ORDER BY created_at, id OFFSET ",
+    });
+    query.push_bind((page - 1) * page_size);
     query.push(" LIMIT ").push_bind(page_size);
     let rows = query.build_query_as().fetch_all(pool).await?;
     Ok((total, rows))
@@ -251,6 +263,7 @@ pub struct SearchParams {
     tag_ids: Option<String>,
     tag_mode: Option<String>,
     source: Option<String>,
+    sort: Option<String>,
     page: Option<i64>,
     page_size: Option<i64>,
 }
@@ -296,6 +309,11 @@ pub async fn search_recipes(
         "or" => TagMode::Any,
         _ => return Err(query_issue("String should match pattern '^(and|or)$'")),
     };
+    let sort = match params.sort.as_deref().unwrap_or("newest") {
+        "newest" => Sort::Newest,
+        "oldest" => Sort::Oldest,
+        _ => return Err(query_issue("String should match pattern '^(newest|oldest)$'")),
+    };
     let page = params.page.unwrap_or(1);
     if page < 1 {
         return Err(query_issue("Input should be greater than or equal to 1"));
@@ -311,14 +329,14 @@ pub async fn search_recipes(
 
     let filter = text_filter(text);
     let narrow = Narrowing { tag_ids: &tag_ids, mode, source };
-    let (total, rows) = match run_search(&state.pool, tenant, &filter, narrow, page, page_size).await {
+    let (total, rows) = match run_search(&state.pool, tenant, &filter, narrow, sort, page, page_size).await {
         Ok(found) => found,
         // Postgres refused the generated tsquery (a malformed one is possible from free
         // text): the Python route falls back to a title substring match, keeping the tags.
         Err(sqlx::Error::Database(error)) => {
             tracing::warn!("search query failed (malformed tsquery?): {error}");
             let fallback = TextFilter::TitleOnly(text.trim().to_owned());
-            run_search(&state.pool, tenant, &fallback, narrow, page, page_size).await?
+            run_search(&state.pool, tenant, &fallback, narrow, sort, page, page_size).await?
         }
         Err(error) => return Err(error.into()),
     };
@@ -419,6 +437,24 @@ mod database_tests {
         let (_, page) = get(&app, "/search?page=2&page_size=2", token).await;
         assert_eq!((page["total"].clone(), page["page"].clone(), page["page_size"].clone()), (3.into(), 2.into(), 2.into()));
         assert_eq!(titles(&page), ["Tomato Soup"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn sorts_oldest_first_on_request() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        database.recipe(me.tenant_id, "First", None, &[]).await;
+        database.recipe(me.tenant_id, "Second", None, &[]).await;
+        let app = database.app();
+        let token = Some(me.token.as_str());
+
+        let (_, oldest) = get(&app, "/search?sort=oldest", token).await;
+        assert_eq!(titles(&oldest), ["First", "Second"]);
+        let (_, newest) = get(&app, "/search", token).await;
+        assert_eq!(titles(&newest), ["Second", "First"]);
+        let (status, _) = get(&app, "/search?sort=random", token).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

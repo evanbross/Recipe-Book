@@ -15,6 +15,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
+use crate::auto_tag;
 use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue};
 use crate::email_scan::{self, PageToQueue, QueuedPage};
@@ -233,7 +234,10 @@ async fn save(
     }
     .await;
     match outcome {
-        Ok(recipe_id) => Ok(recipe_id),
+        Ok(recipe_id) => {
+            auto_tag::spawn(state, tenant, vec![recipe_id]);
+            Ok(recipe_id)
+        }
         Err(error) => {
             tracing::error!("[capture] Database save failed for {:?}: {error}", recipe.source_url);
             if let Some(stored) = stored {

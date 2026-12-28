@@ -1,3 +1,7 @@
+
+from datetime import datetime, timezone
+
+
 def test_search_empty_query(client, make_recipe):
     make_recipe(title="Recipe A")
     make_recipe(title="Recipe B")
@@ -34,6 +38,17 @@ def test_search_by_source_ignores_case(client, make_recipe):
 
     assert [name.lower() for name in sources] == ["serious eats", "woks of life"]
     assert sorted(recipe["title"] for recipe in found["results"]) == ["Bao", "Dumplings"]
+
+
+# ai: claude-sonnet-5-6 | 2026-12-28
+def test_search_sorts_oldest_first_on_request(client, make_recipe):
+    make_recipe(title="First", created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    make_recipe(title="Second", created_at=datetime(2026, 2, 1, tzinfo=timezone.utc))
+
+    oldest = client.get("/search?sort=oldest").json()
+
+    assert [recipe["title"] for recipe in oldest["results"]] == ["First", "Second"]
+    assert client.get("/search?sort=random").status_code == 422
 
 
 def test_search_no_match(client, make_recipe):

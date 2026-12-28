@@ -3,6 +3,7 @@ mod admin;
 mod app;
 mod auth;
 mod auth_routes;
+mod auto_tag;
 mod caddy;
 mod capture;
 mod claude;
@@ -143,6 +144,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let storage = storage::Storage::new(&settings.storage);
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    if std::env::args().nth(1).as_deref() == Some("categorize") {
+        auto_tag::categorize_all(&pool, &claude).await?;
+        return Ok(());
+    }
     let listener = if standalone {
         listener::bind_exact(preferred_port).await?
     } else {
