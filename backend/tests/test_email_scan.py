@@ -74,6 +74,7 @@ def test_settings_defaults_when_nothing_stored(client):
     body = client.get("/email/settings").json()
     assert body["auto_import"] is True
     assert body["scan_inbox"] is False
+    assert body["inbox_unread_only"] is True
     assert body["labels"]
 
 
@@ -86,6 +87,12 @@ def test_settings_patch_round_trips_and_updates_existing_rows(client, db_session
     assert body["auto_import"] is False
     assert body["max_per_folder"] == 10
     assert db_session.query(models.AppSetting).filter_by(key="email_scan_labels").count() == 1
+
+
+# ai: claude-sonnet-5-6 | 2026-12-28
+def test_settings_inbox_can_include_read_mail(client):
+    assert client.patch("/email/settings", json={"inbox_unread_only": False}).status_code == 200
+    assert client.get("/email/settings").json()["inbox_unread_only"] is False
 
 
 def test_settings_max_per_folder_zero_means_unlimited_and_is_accepted(client):

@@ -37,3 +37,7 @@
   font-size: 0.82rem; color: var(--color-text); cursor: pointer; font-family: inherit; white-space: nowrap;
 }
 .addBtn:hover { background: var(--color-surface-alt); }
+
+.inboxRow { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; margin-bottom: 0.35rem; }
+.inboxChoices { padding-left: 1.4rem; margin-bottom: 0.5rem; }
+.days { width: 5rem; }

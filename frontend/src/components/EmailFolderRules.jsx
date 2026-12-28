@@ -41,7 +41,7 @@ const withName = (list, name) => (list.includes(name) ? list : [...list, name])
  * A controlled part of the Settings form: it only reports changes; Settings saves them.
  * Without a folder list (Gmail unreachable) the chosen labels are plain chips with a typed field.
  */
-export default function EmailFolderRules({ labels, ignoredLabels, senderRules, onLabelsChange, onIgnoredLabelsChange, onSenderRulesChange }) {
+export default function EmailFolderRules({ labels, ignoredLabels, senderRules, onLabelsChange, onIgnoredLabelsChange, onSenderRulesChange, inbox, onInboxChange }) {
   const { data: folders, isError } = useQuery({
     queryKey: ['emailFolders'],
     queryFn: getEmailFolders,
@@ -89,6 +89,33 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
           Tick the folders to scan. Ticking a folder takes in everything below it; open it to untick the subfolders you
           don&apos;t want. Mail in a subfolder you unticked is never scanned, even when it is also in a ticked folder.
         </p>
+
+        {/* ai: claude-sonnet-5-6 | 2026-12-28 */}
+        <label className={styles.inboxRow}>
+          <input type="checkbox" checked={inbox.scan} onChange={event => onInboxChange({ scan: event.target.checked })} />
+          <strong>Inbox</strong>
+        </label>
+        {inbox.scan && (
+          <div className={styles.inboxChoices}>
+            <label className={styles.inboxRow}>
+              <input type="checkbox" checked={inbox.unreadOnly} onChange={event => onInboxChange({ unreadOnly: event.target.checked })} />
+              Only unread mail
+            </label>
+            <label className={styles.inboxRow}>
+              From the last
+              <input
+                className={`input ${styles.days}`}
+                type="number"
+                min="1"
+                max="365"
+                aria-label="Inbox lookback"
+                value={inbox.lookback}
+                onChange={event => onInboxChange({ lookback: event.target.value })}
+              />
+              days
+            </label>
+          </div>
+        )}
 
         {folders && folders.length === 0 && <p className={styles.hint}>This Gmail account has no folders of its own yet.</p>}
         {folders && folders.length > 0 && (

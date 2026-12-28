@@ -310,9 +310,12 @@ impl GmailClient {
         Ok(ids)
     }
 
-    /// Recent unread inbox messages within the lookback window, leaving out what `exclude` matches.
-    pub async fn list_inbox_messages(&self, lookback_days: i64, exclude: &str) -> Result<Vec<String>, GmailError> {
-        let query = join_search(&format!("in:inbox is:unread newer_than:{lookback_days}d"), exclude);
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    /// Inbox messages within the lookback window (only the unread ones if `unread_only`),
+    /// leaving out what `exclude` matches.
+    pub async fn list_inbox_messages(&self, lookback_days: i64, unread_only: bool, exclude: &str) -> Result<Vec<String>, GmailError> {
+        let unread = if unread_only { " is:unread" } else { "" };
+        let query = join_search(&format!("in:inbox{unread} newer_than:{lookback_days}d"), exclude);
         tracing::info!("Gmail inbox query: {query}");
         self.list_ids(&[("q", &query)], INBOX_PAGE_SIZE).await
     }
@@ -907,7 +910,7 @@ mod tests {
         let client = GmailClient::open(&gmail.config(&path)).await.unwrap();
 
         let labelled = client.list_messages_by_label_id("L0", "Cooking", "").await.unwrap();
-        let inbox = client.list_inbox_messages(7, "").await.unwrap();
+        let inbox = client.list_inbox_messages(7, true, "").await.unwrap();
 
         assert_eq!(labelled, ["m1", "m2", "m3", "m4", "m5"]);
         assert_eq!(inbox, ["i1", "i2", "i3"]);
@@ -932,7 +935,8 @@ mod tests {
 
         let labelled = client.list_messages_by_label_id("L0", "Cooking", "-from:(spam.com)").await.unwrap();
         let senders = client.list_messages_from("seriouseats.com", "-from:(spam.com)").await.unwrap();
-        client.list_inbox_messages(7, "-from:(spam.com)").await.unwrap();
+        client.list_inbox_messages(7, true, "-from:(spam.com)").await.unwrap();
+        client.list_inbox_messages(7, false, "").await.unwrap();
 
         assert_eq!(labelled, ["m1"]);
         assert_eq!(senders, ["s1", "s2", "s3"], "every page of the sender's mail");
@@ -940,6 +944,7 @@ mod tests {
         let searches: Vec<(Option<&String>, Option<&String>)> = mailbox.requests.iter().filter(|(path, _, _)| path == "messages").map(|(_, query, _)| (query.get("labelIds"), query.get("q"))).collect();
         assert_eq!(searches[0], (Some(&"L0".to_owned()), Some(&"-from:(spam.com)".to_owned())), "the label is still by id");
         assert!(searches.iter().any(|(label, search)| label.is_none() && search.is_some_and(|search| search == "in:inbox is:unread newer_than:7d -from:(spam.com)")));
+        assert!(searches.iter().any(|(_, search)| search.is_some_and(|search| search == "in:inbox newer_than:7d")), "read mail too");
     }
 
     #[tokio::test]
