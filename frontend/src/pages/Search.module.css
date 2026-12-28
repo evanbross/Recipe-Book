@@ -33,6 +33,12 @@
 
 .searchInput { padding-left: 2.2rem !important; }
 
+.boxRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .sourceRow {
   display: flex;
   gap: 0.75rem;

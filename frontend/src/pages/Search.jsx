@@ -27,7 +27,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { getRecipeSources, searchRecipes } from '../api/client'
+import { getRecipeSources, getTagCategories, getTags, searchRecipes } from '../api/client'
 import RecipeCard from '../components/RecipeCard'
 import TagFilter from '../components/TagFilter'
 import { Search as SearchIcon } from 'lucide-react'
@@ -49,12 +49,15 @@ export default function Search() {
   useEffect(() => () => clearTimeout(debounceRef.current), [])
 
   // Write committed values into URL (this change triggers the API refetch via queryKey)
-  const commitSearch = useCallback((q, ids, mode) => {
+  const commitSearch = useCallback((q, ids, mode, choices = {}) => {
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
       if (q.trim()) next.set('q', q.trim()); else next.delete('q')
       if (ids.length) next.set('tag_ids', ids.join(',')); else next.delete('tag_ids')
       if (ids.length > 1) next.set('tag_mode', mode); else next.delete('tag_mode')
+      for (const [name, value] of Object.entries(choices)) {
+        if (value) next.set(name, value); else next.delete(name)
+      }
       return next
     }, { replace: true })
   }, [setSearchParams])
@@ -99,28 +102,49 @@ export default function Search() {
   const activeTagMode = searchParams.get('tag_mode') || 'and'
   const activeSource = searchParams.get('source') || ''
   const hasFilters = !!(activeQ || activeTagIds || activeSource)
+  const activeSort = searchParams.get('sort') === 'oldest' ? 'oldest' : 'newest'
+
+  // ai: claude-sonnet-5-6 | 2026-12-28
+  // One-click category boxes: every tag in a category, except the source names (they have
+  // their own dropdown). Clicking one is the same as choosing it in the tag filter.
+  const { data: allTags = [] } = useQuery({ queryKey: ['tags'], queryFn: getTags })
+  const { data: categories = [] } = useQuery({ queryKey: ['tag-categories'], queryFn: getTagCategories })
+  const tagGroups = categories
+    .filter(category => category.slug !== 'source')
+    .map(category => ({ ...category, tags: allTags.filter(tag => tag.category_id === category.id) }))
+    .filter(category => category.tags.length > 0)
+
+  const toggleTag = (id) => {
+    const ids = tagIds.includes(id) ? tagIds.filter(other => other !== id) : [...tagIds, id]
+    setTagIds(ids)
+    commitNow(ids)
+  }
+
+  const handleSortChange = (e) => commitNow(tagIds, { sort: e.target.value === 'oldest' ? 'oldest' : '' })
 
   // ai: claude-sonnet-5-6 | 2026-12-27
   const { data: sources = [] } = useQuery({ queryKey: ['recipe-sources'], queryFn: getRecipeSources })
   // The address may spell the source differently from the list; the choice is the same one.
   const selectedSource = sources.find(name => name.toLowerCase() === activeSource.toLowerCase()) ?? activeSource
 
-  const handleSourceChange = (e) => {
-    const source = e.target.value
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      if (source) next.set('source', source); else next.delete('source')
-      return next
-    }, { replace: true })
+  // ai: claude-sonnet-5-6 | 2026-12-28
+  // A click or a dropdown choice applies at once, together with any typing still waiting out
+  // its delay: a delayed update left pending would overwrite this choice.
+  const commitNow = (ids, choices) => {
+    clearTimeout(debounceRef.current)
+    commitSearch(inputQ, ids, tagMode, choices)
   }
 
+  const handleSourceChange = (e) => commitNow(tagIds, { source: e.target.value })
+
   const { data, isLoading } = useQuery({
-    queryKey: ['search', activeQ, activeTagIds, activeTagMode, activeSource],
+    queryKey: ['search', activeQ, activeTagIds, activeTagMode, activeSource, activeSort],
     queryFn: () => searchRecipes({
       q: activeQ,
       tag_ids: activeTagIds,
       tag_mode: activeTagMode,
       source: activeSource,
+      sort: activeSort,
       page: 1,
       page_size: 48,
     }),
@@ -154,6 +178,30 @@ export default function Search() {
           Supports <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses, and <code>*</code> wildcards
           &mdash; e.g. <em>(Chicken or Duck) and Noodle*</em>
         </p>
+
+        {tagGroups.map(group => (
+          <div key={group.id} className={styles.boxRow} role="group" aria-label={group.name}>
+            {group.tags.map(tag => (
+              <button
+                key={tag.id}
+                type="button"
+                className={tagIds.includes(tag.id) ? 'btn btn-primary' : 'btn'}
+                aria-pressed={tagIds.includes(tag.id)}
+                onClick={() => toggleTag(tag.id)}
+              >
+                {tag.name}
+              </button>
+            ))}
+          </div>
+        ))}
+
+        <label className={styles.sourceRow}>
+          Sort
+          <select className="input" value={activeSort} onChange={handleSortChange}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+          </select>
+        </label>
 
         <label className={styles.sourceRow}>
           Source

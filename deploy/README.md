@@ -105,6 +105,18 @@ docker compose up -d --build
 The `migrate` container runs every new database migration before the API starts, and the API will not
 start if a migration fails.
 
+## Categories
+
+New recipes are sorted into your tags by Claude (every tag except the ones under **Source**), which is a
+small paid call per recipe. To categorize recipes that are already in the book, run this once; a household
+with no tags of its own first gets a starter set (Chicken, Beef, Pork, Soup, Stew and so on):
+
+```
+docker compose exec api recipe-api categorize
+```
+
+It skips recipes that already have a category, so it is safe to run again.
+
 ## Backups
 
 `./backup.sh` writes `backups/<UTC time>/` holding `database.dump` (Postgres custom format) and

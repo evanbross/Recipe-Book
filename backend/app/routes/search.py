@@ -86,6 +86,7 @@ def search_recipes(
     tag_ids: str = Query(default="", description="Comma-separated tag IDs"),
     tag_mode: str = Query(default="and", pattern="^(and|or)$"),
     source: str = Query(default="", description="Who the recipe came from, ignoring case"),
+    sort: str = Query(default="newest", pattern="^(newest|oldest)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=24, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -148,11 +149,14 @@ def search_recipes(
             for tid in ids:
                 query = query.filter(models.Recipe.tags.any(models.Tag.id == tid))
 
+    # ai: claude-sonnet-5-6 | 2026-12-28
+    order = models.Recipe.created_at.asc() if sort == "oldest" else models.Recipe.created_at.desc()
+
     # ── Execute ───────────────────────────────────────────────────────────────
     try:
         total = query.count()
         results = (
-            query.order_by(models.Recipe.created_at.desc())
+            query.order_by(order)
             .offset((page - 1) * page_size)
             .limit(page_size)
             .all()
@@ -165,7 +169,7 @@ def search_recipes(
         )
         total = fallback.count()
         results = (
-            fallback.order_by(models.Recipe.created_at.desc())
+            fallback.order_by(order)
             .offset((page - 1) * page_size)
             .limit(page_size)
             .all()

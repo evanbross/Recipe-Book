@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use crate::app::AppState;
+use crate::auto_tag;
 use crate::auth::{AuthContext, TenantId, oauth_cookie, started_oauth_flow};
 use crate::capture::{self, new_recipe};
 use crate::claude::ClaudeError;
@@ -731,6 +732,7 @@ pub async fn import_candidate(
             return Err(error);
         }
     };
+    auto_tag::spawn(&state, tenant, vec![recipe_id]);
     if let Some(stored) = &stored {
         state.storage.tag_with_recipe_id(&[&stored.image_key, &stored.thumbnail_key], recipe_id).await;
     }
@@ -1246,8 +1248,10 @@ async fn process_one_message(
         let mut transaction = state.pool.begin().await?;
         let scanned_id = insert_scanned_email(&mut transaction, tenant, message_id, &subject, &sender, disposition(auto_import)).await?;
         let mut saved_recipe = None;
+        let mut created = Vec::new();
         if auto_import {
             let recipe_id = RecipeRepository::create_in(&mut transaction, tenant, &new_recipe(extracted, None, "email", sources::originator_from_sender(&sender)), &[]).await?;
+            created.push(recipe_id);
             if store_candidates(&mut transaction, tenant, recipe_id, &sender, scored).await? {
                 RecipeRepository::mark_image_pending(&mut transaction, tenant, recipe_id).await?;
                 saved_recipe = Some(recipe_id);
@@ -1256,6 +1260,7 @@ async fn process_one_message(
             insert_candidate(&mut transaction, tenant, scanned_id, &subject, &sender, &extracted).await?;
         }
         transaction.commit().await?;
+        auto_tag::spawn(state, tenant, created);
 
         if let Some(recipe_id) = saved_recipe {
             maybe_auto_apply(state, tenant, recipe_id).await;
@@ -1470,6 +1475,7 @@ async fn save_linked_recipes(
     .await;
     match outcome {
         Ok(recipe_ids) => {
+            auto_tag::spawn(state, tenant, recipe_ids.clone());
             for (recipe, recipe_id) in linked.iter().zip(recipe_ids) {
                 if let Some(stored) = &recipe.stored {
                     state.storage.tag_with_recipe_id(&[&stored.image_key, &stored.thumbnail_key], recipe_id).await;

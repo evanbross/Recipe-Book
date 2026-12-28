@@ -35,6 +35,22 @@ import Search from './Search'
 vi.mock('../api/client')
 
 describe('Search', () => {
+  // ai: claude-sonnet-5-6 | 2026-12-28
+  it('filters by a clicked category box and sorts oldest first', async () => {
+    getTagCategories.mockResolvedValue([{ id: 1, name: 'Main Ingredient', slug: 'main-ingredient' }, { id: 2, name: 'Source', slug: 'source' }])
+    getTags.mockResolvedValue([{ id: 7, name: 'Chicken', category_id: 1 }, { id: 8, name: 'Milk Street', category_id: 2 }])
+    getRecipeSources.mockResolvedValue([])
+    searchRecipes.mockResolvedValue({ total: 0, results: [] })
+    const user = userEvent.setup()
+    renderWithProviders(<Search />)
+
+    await user.click(await screen.findByRole('button', { name: 'Chicken' }))
+    await user.selectOptions(screen.getByLabelText('Sort'), 'oldest')
+
+    expect(screen.queryByRole('button', { name: 'Milk Street' })).not.toBeInTheDocument()
+    await waitFor(() => expect(searchRecipes).toHaveBeenLastCalledWith(expect.objectContaining({ tag_ids: '7', sort: 'oldest' })))
+  })
+
   it('filters the recipes by the chosen source', async () => {
     getTags.mockResolvedValue([])
     getTagCategories.mockResolvedValue([])

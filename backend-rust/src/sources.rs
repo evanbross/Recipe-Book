@@ -9,7 +9,7 @@ use crate::auth::TenantId;
 use crate::slug::slugify;
 
 const SOURCE_CATEGORY_NAME: &str = "Source";
-const SOURCE_CATEGORY_SLUG: &str = "source";
+pub(crate) const SOURCE_CATEGORY_SLUG: &str = "source";
 /// `tags.name` is `String(100)`.
 const TAG_NAME_MAX_CHARS: usize = 100;
 

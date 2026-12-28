@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
 use crate::app::AppState;
+use crate::auto_tag;
 use crate::auth::{AuthContext, TenantId};
 use crate::error::{ApiError, FieldIssue};
 use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
@@ -613,6 +614,7 @@ pub async fn create_recipe(
         image_url: None,
     };
     let recipe_id = RecipeRepository::new(&state.pool).create(auth.tenant_id, &new, &payload.tag_ids).await?;
+    auto_tag::spawn(&state, auth.tenant_id, vec![recipe_id]);
     Ok((StatusCode::CREATED, Json(recipe_out(&state, auth.tenant_id, recipe_id).await?)))
 }
 
