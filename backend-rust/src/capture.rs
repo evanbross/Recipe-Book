@@ -136,7 +136,7 @@ async fn extract(state: &AppState, source_url: &str, page: &ParsedPage) -> Resul
 }
 
 /// The OG image first, then the JSON-LD one.
-fn best_image_url(page: &ParsedPage) -> Option<String> {
+pub(crate) fn best_image_url(page: &ParsedPage) -> Option<String> {
     if let Some(og) = &page.og_image_url {
         return Some(og.clone());
     }

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Table, Text,
-    UniqueConstraint,
+    UniqueConstraint, false, func,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -225,6 +225,42 @@ class WatchedSite(TenantScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
     __table_args__ = (Index("ix_watched_sites_tenant_id", "tenant_id"),)  # ai: claude-opus-5-5 | 2026-11-16
+
+
+# ai: claude-sonnet-5-6 | 2026-12-28
+class CrawlSite(TenantScoped, Base):
+    """A website (or one section of it) being imported. The Rust API runs the import."""
+    __tablename__ = "crawl_sites"
+
+    crs_id: Mapped[int] = mapped_column(primary_key=True)
+    crs_start_url: Mapped[str] = mapped_column(Text)
+    crs_message: Mapped[str | None] = mapped_column(Text)
+    crs_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    crs_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("tenant_id", "crs_start_url", name="uq_crawl_sites_tenant_id_start_url"),)
+
+
+# ai: claude-sonnet-5-6 | 2026-12-28
+class CrawlPage(TenantScoped, Base):
+    """One page of a site import: still to check, or what came of it."""
+    __tablename__ = "crawl_pages"
+
+    crp_id: Mapped[int] = mapped_column(primary_key=True)
+    crp_site_id: Mapped[int] = mapped_column(ForeignKey("crawl_sites.crs_id", ondelete="CASCADE"))
+    crp_url: Mapped[str] = mapped_column(Text)
+    crp_status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    crp_follows: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    crp_depth: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    crp_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    crp_detail: Mapped[str | None] = mapped_column(Text)
+    crp_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("crp_site_id", "crp_url", name="uq_crawl_pages_site_id_url"),
+        Index("ix_crawl_pages_tenant_id_url", "tenant_id", "crp_url"),
+        Index("ix_crawl_pages_site_id_status", "crp_site_id", "crp_status"),
+    )
 
 
 class EmailImagePreference(TenantScoped, Base):

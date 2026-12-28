@@ -18,6 +18,7 @@ use crate::password_routes;
 use crate::admin;
 use crate::auth_routes;
 use crate::capture;
+use crate::crawl::{self, CrawlState};
 use crate::households;
 use crate::images;
 use crate::recipes;
@@ -41,6 +42,8 @@ pub struct AppState {
     pub passkey_flows: Arc<PendingStore<PasskeyFlow>>,
     /// The email scan's progress (one scan at a time) and the Gmail consent flows in progress.
     pub email_scan: Arc<EmailScanState>,
+    /// The site imports running (one per household).
+    pub crawl: Arc<CrawlState>,
 }
 
 #[cfg(test)]
@@ -64,6 +67,7 @@ impl AppState {
             api_port: 8001,
             passkey_flows: Arc::new(PendingStore::new(crate::passkey_routes::FLOW_TTL)),
             email_scan: Arc::new(EmailScanState::new()),
+            crawl: Arc::new(CrawlState::for_tests()),
         }
     }
 }
@@ -119,6 +123,7 @@ pub fn router(state: AppState) -> Router {
         .merge(passkey_routes::routes())
         .merge(admin::routes())
         .merge(email_scan::routes())
+        .merge(crawl::routes())
         .layer(middleware::from_fn_with_state(state.clone(), refuse_foreign_writes))
         .with_state(state)
 }

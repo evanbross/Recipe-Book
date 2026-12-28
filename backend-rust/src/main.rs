@@ -9,6 +9,8 @@ mod capture;
 mod claude;
 mod claude_json;
 mod config;
+mod crawl;
+mod crawl_rules;
 mod email_links;
 mod email_parser;
 mod email_rules;
@@ -172,6 +174,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         api_port: port,
         passkey_flows: std::sync::Arc::new(google_oauth::PendingStore::new(passkey_routes::FLOW_TTL)),
         email_scan: std::sync::Arc::new(email_scan::EmailScanState::new()),
+        crawl: std::sync::Arc::new(crawl::CrawlState::new()),
     };
 
     let Some(caddy) = caddy else {

@@ -34,6 +34,7 @@ import TagCategorizeDialog from '../components/TagCategorizeDialog'
 import EmailScanTab from '../components/EmailScanTab'
 import ReviewQueue from '../components/ReviewQueue'
 import FileImport from '../components/FileImport'  // ai: claude-sonnet-5-5 | 2026-12-19
+import SiteImport from '../components/SiteImport'  // ai: claude-sonnet-5-6 | 2026-12-28
 import styles from './AddRecipe.module.css'
 
 const TABS = [
@@ -222,7 +223,7 @@ export default function AddRecipe() {
         {tab === 'bulk' && (
           <div className={styles.panel}>
             <div className={styles.scanModeToggle}>
-              {[['url', 'Scan URL'], ['html', 'Paste HTML']].map(([id, label]) => (
+              {[['url', 'Scan URL'], ['html', 'Paste HTML'], ['site', 'Import a site']].map(([id, label]) => (
                 <button
                   key={id}
                   type="button"
@@ -234,63 +235,68 @@ export default function AddRecipe() {
               ))}
             </div>
 
-            {scanMode === 'url' ? (
+            {/* ai: claude-sonnet-5-6 | 2026-12-28 */}
+            {scanMode === 'site' ? <SiteImport /> : (
               <>
-                <label className={styles.label}>Index page URL</label>
-                <input
-                  className="input"
-                  type="url"
-                  placeholder="https://wurstcircle.com/sausage-making-recipes/"
-                  value={scanUrl}
-                  onChange={e => setScanUrl(e.target.value)}
-                />
-                <p className={styles.hint}>
-                  The app will fetch the page and list all links for you to review.
-                </p>
-              </>
-            ) : (
-              <>
-                <label className={styles.label}>Base URL</label>
-                <input
-                  className="input"
-                  type="url"
-                  placeholder="https://wurstcircle.com/sausage-making-recipes/"
-                  value={scanBaseUrl}
-                  onChange={e => setScanBaseUrl(e.target.value)}
-                />
-                <label className={styles.label}>Paste page HTML</label>
-                <textarea
-                  className={`input ${styles.textarea}`}
-                  placeholder="Paste the full page source here (Ctrl+U → Ctrl+A → Ctrl+C)…"
-                  value={scanHtml}
-                  onChange={e => setScanHtml(e.target.value)}
-                />
+                {scanMode === 'url' ? (
+                  <>
+                    <label className={styles.label}>Index page URL</label>
+                    <input
+                      className="input"
+                      type="url"
+                      placeholder="https://wurstcircle.com/sausage-making-recipes/"
+                      value={scanUrl}
+                      onChange={e => setScanUrl(e.target.value)}
+                    />
+                    <p className={styles.hint}>
+                      The app will fetch the page and list all links for you to review.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <label className={styles.label}>Base URL</label>
+                    <input
+                      className="input"
+                      type="url"
+                      placeholder="https://wurstcircle.com/sausage-making-recipes/"
+                      value={scanBaseUrl}
+                      onChange={e => setScanBaseUrl(e.target.value)}
+                    />
+                    <label className={styles.label}>Paste page HTML</label>
+                    <textarea
+                      className={`input ${styles.textarea}`}
+                      placeholder="Paste the full page source here (Ctrl+U → Ctrl+A → Ctrl+C)…"
+                      value={scanHtml}
+                      onChange={e => setScanHtml(e.target.value)}
+                    />
+                  </>
+                )}
+
+                <button
+                  className="btn btn-primary"
+                  disabled={scanMutation.isPending}
+                  onClick={() => {
+                    if (scanMode === 'url' && !scanUrl.trim()) {
+                      toast.error('Enter a URL to scan.')
+                      return
+                    }
+                    if (scanMode === 'html' && !scanHtml.trim()) {
+                      toast.error('Paste some HTML first.')
+                      return
+                    }
+                    if (scanMode === 'html' && !scanBaseUrl.trim()) {
+                      toast.error('Base URL is required — paste the page address in the field above the HTML.')
+                      return
+                    }
+                    setScannedLinks(null)
+                    setCaptureProgress(null)
+                    scanMutation.mutate()
+                  }}
+                >
+                  {scanMutation.isPending ? 'Scanning…' : 'Find Recipe Links'}
+                </button>
               </>
             )}
-
-            <button
-              className="btn btn-primary"
-              disabled={scanMutation.isPending}
-              onClick={() => {
-                if (scanMode === 'url' && !scanUrl.trim()) {
-                  toast.error('Enter a URL to scan.')
-                  return
-                }
-                if (scanMode === 'html' && !scanHtml.trim()) {
-                  toast.error('Paste some HTML first.')
-                  return
-                }
-                if (scanMode === 'html' && !scanBaseUrl.trim()) {
-                  toast.error('Base URL is required — paste the page address in the field above the HTML.')
-                  return
-                }
-                setScannedLinks(null)
-                setCaptureProgress(null)
-                scanMutation.mutate()
-              }}
-            >
-              {scanMutation.isPending ? 'Scanning…' : 'Find Recipe Links'}
-            </button>
 
             {scannedLinks && (
               <>

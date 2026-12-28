@@ -282,7 +282,7 @@ const NON_RECIPE_PARAMETERS: [&str; 5] = ["s", "page", "paged", "replytocom", "s
 const CHROME_ELEMENTS: [&str; 5] = ["nav", "header", "footer", "aside", "form"];
 
 /// Whether a link's address could be a single recipe's page.
-fn address_could_be_a_recipe(url: &Url) -> bool {
+pub(crate) fn address_could_be_a_recipe(url: &Url) -> bool {
     let segments: Vec<String> = url.path_segments().map(|parts| parts.filter(|part| !part.is_empty()).map(str::to_lowercase).collect()).unwrap_or_default();
     let Some(last) = segments.last() else {
         return false;
