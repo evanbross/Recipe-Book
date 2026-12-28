@@ -311,30 +311,66 @@ mod tests {
 
         assert_eq!(result.title, "Pie");
         assert_eq!(result.ingredients.as_deref(), Some("2 cups flour\n1 cup sugar"));
-        assert_eq!(result.instructions.as_deref(), Some("1. Mix.\n2. Bake.\n3. Serve\n5. "), "numbered by position; a non-step is skipped, an empty one kept");
-        assert_eq!((result.servings.as_deref(), result.prep_time.as_deref(), result.cook_time.as_deref()), (Some("8"), Some("15 minutes"), Some("1 hour")));
+        assert_eq!(
+            result.instructions.as_deref(),
+            Some("1. Mix.\n2. Bake.\n3. Serve\n5. "),
+            "numbered by position; a non-step is skipped, an empty one kept"
+        );
+        assert_eq!(
+            (result.servings.as_deref(), result.prep_time.as_deref(), result.cook_time.as_deref()),
+            (Some("8"), Some("15 minutes"), Some("1 hour"))
+        );
     }
 
     #[test]
     fn json_ld_with_missing_or_odd_fields_does_not_fail() {
         let sparse = extract_from_jsonld(&json!({"@type": "Recipe"}));
-        assert_eq!(sparse, CaptureResult { title: "Untitled Recipe".to_owned(), description: None, ingredients: None, instructions: None, servings: None, prep_time: None, cook_time: None });
+        assert_eq!(
+            sparse,
+            CaptureResult {
+                title: "Untitled Recipe".to_owned(),
+                description: None,
+                ingredients: None,
+                instructions: None,
+                servings: None,
+                prep_time: None,
+                cook_time: None
+            }
+        );
 
-        let odd = extract_from_jsonld(&json!({"name": 7, "recipeIngredient": 3, "recipeInstructions": {"text": "x"}, "recipeYield": 4, "description": ["a"]}));
-        assert_eq!((odd.title.as_str(), odd.ingredients, odd.instructions, odd.servings.as_deref(), odd.description), ("Untitled Recipe", None, None, Some("4"), None));
+        let odd = extract_from_jsonld(
+            &json!({"name": 7, "recipeIngredient": 3, "recipeInstructions": {"text": "x"}, "recipeYield": 4, "description": ["a"]}),
+        );
+        assert_eq!(
+            (odd.title.as_str(), odd.ingredients, odd.instructions, odd.servings.as_deref(), odd.description),
+            ("Untitled Recipe", None, None, Some("4"), None)
+        );
 
-        let strings = extract_from_jsonld(&json!({"name": "A", "recipeIngredient": "  a\nb ", "recipeInstructions": " do it ", "recipeYield": " 6 servings "}));
-        assert_eq!((strings.ingredients.as_deref(), strings.instructions.as_deref(), strings.servings.as_deref()), (Some("a\nb"), Some("do it"), Some("6 servings")));
+        let strings = extract_from_jsonld(
+            &json!({"name": "A", "recipeIngredient": "  a\nb ", "recipeInstructions": " do it ", "recipeYield": " 6 servings "}),
+        );
+        assert_eq!(
+            (strings.ingredients.as_deref(), strings.instructions.as_deref(), strings.servings.as_deref()),
+            (Some("a\nb"), Some("do it"), Some("6 servings"))
+        );
     }
 
     #[test]
     fn reads_claudes_answer_and_refuses_one_that_is_not_a_recipe_object() {
-        let ok = parse_claude_response("```json\n{\"title\": \"Soup\", \"ingredients\": \"water\", \"servings\": null, \"extra\": 1}\n```").unwrap();
+        let ok = parse_claude_response("```json\n{\"title\": \"Soup\", \"ingredients\": \"water\", \"servings\": null, \"extra\": 1}\n```")
+            .unwrap();
         assert_eq!((ok.title.as_str(), ok.ingredients.as_deref(), ok.servings), ("Soup", Some("water"), None));
         assert_eq!(parse_claude_response(r#"{"title": null}"#).unwrap().title, "Untitled Recipe");
         assert_eq!(parse_claude_response("{}").unwrap().title, "Untitled Recipe");
 
-        for bad in ["Sorry, no recipe here.", "[1, 2]", r#"{"title": ["a"]}"#, r#"{"title": "x", "servings": 4}"#, r#"{"title": "x", "ingredients": ["a"]}"#, ""] {
+        for bad in [
+            "Sorry, no recipe here.",
+            "[1, 2]",
+            r#"{"title": ["a"]}"#,
+            r#"{"title": "x", "servings": 4}"#,
+            r#"{"title": "x", "ingredients": ["a"]}"#,
+            "",
+        ] {
             assert!(matches!(parse_claude_response(bad), Err(ExtractionError::Unusable(_))), "{bad:?}");
         }
     }

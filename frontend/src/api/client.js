@@ -96,6 +96,14 @@ export const captureFromUrl = (data) => api.post('/capture/url', data).then(r =>
 export const captureForReview = (data) => api.post('/capture/review', data).then(r => r.data)
 export const scanForLinks = (data) => api.post('/capture/scan', data).then(r => r.data)
 
+// ── Site import ────────────────────────────────────────────────────────────
+// Rust API only: the Python backend has no site import.
+export const getSiteImports = () => api.get('/crawl').then(r => r.data)
+export const startSiteImport = (data) => api.post('/crawl', data).then(r => r.data)
+export const resumeSiteImport = (id, data) => api.post(`/crawl/${id}/run`, data).then(r => r.data)
+export const stopSiteImport = (id) => api.post(`/crawl/${id}/stop`)
+export const forgetSiteImport = (id) => api.delete(`/crawl/${id}`)
+
 export const captureFromImage = (file, tagIds = []) => {
   const form = new FormData()
   form.append('file', file)

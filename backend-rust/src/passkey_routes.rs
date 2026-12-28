@@ -20,13 +20,12 @@ use serde_json::{Map, Value, json};
 
 use crate::app::AppState;
 use crate::auth::{
-    AUTH_METHOD_PASSKEY, AuthContext, create_session, mark_reauthenticated, require_app_origin, require_recent_auth,
-    session_cookie,
+    AUTH_METHOD_PASSKEY, AuthContext, create_session, mark_reauthenticated, require_app_origin, require_recent_auth, session_cookie,
 };
 use crate::error::{ApiError, FieldIssue, is_unique_violation};
 use crate::extract::{ValidJson, ValidPath};
 use crate::sign_in::{self, PasskeyOut, SignInError};
-use crate::webauthn::{self, ALG_ES256, ALG_EDDSA, ALG_RS256, Relying, b64url_decode, b64url_encode};
+use crate::webauthn::{self, ALG_EDDSA, ALG_ES256, ALG_RS256, Relying, b64url_decode, b64url_encode};
 
 pub const FLOW_TTL: Duration = Duration::from_secs(300);
 const RP_NAME: &str = "RecipeBox";
@@ -72,7 +71,8 @@ fn relying(state: &AppState) -> Result<(String, String), ApiError> {
 
 /// `PublicKeyCredentialDescriptor`, in the JSON `@simplewebauthn/browser` reads.
 fn descriptor(credential_id: &[u8], transports: &Value) -> Value {
-    let known: Vec<&str> = transports.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|name| TRANSPORTS.contains(name)).collect();
+    let known: Vec<&str> =
+        transports.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|name| TRANSPORTS.contains(name)).collect();
     let mut entry = json!({"id": b64url_encode(credential_id), "type": "public-key"});
     if !known.is_empty() {
         entry["transports"] = json!(known);
@@ -138,27 +138,30 @@ async fn authenticate(
         .pop(flow_id)
         .filter(|flow| flow.purpose == FlowPurpose::Authenticate && flow.user_id == expected_user_id)
         .ok_or_else(invalid_credentials)?;
-    let raw_id = credential
-        .get("rawId")
-        .and_then(Value::as_str)
-        .and_then(|raw| b64url_decode(raw).ok())
-        .ok_or_else(invalid_credentials)?;
-    let row: StoredPasskey = sqlx::query_as("SELECT id, user_id, public_key, sign_count FROM webauthn_credentials WHERE credential_id = $1")
-        .bind(&raw_id)
-        .fetch_optional(&mut *connection)
-        .await?
-        .filter(|row: &StoredPasskey| expected_user_id.is_none_or(|expected| row.user_id == expected))
-        .ok_or_else(invalid_credentials)?;
+    let raw_id = credential.get("rawId").and_then(Value::as_str).and_then(|raw| b64url_decode(raw).ok()).ok_or_else(invalid_credentials)?;
+    let row: StoredPasskey =
+        sqlx::query_as("SELECT id, user_id, public_key, sign_count FROM webauthn_credentials WHERE credential_id = $1")
+            .bind(&raw_id)
+            .fetch_optional(&mut *connection)
+            .await?
+            .filter(|row: &StoredPasskey| expected_user_id.is_none_or(|expected| row.user_id == expected))
+            .ok_or_else(invalid_credentials)?;
     check_user_handle(connection, &row, credential).await?;
 
     let (rp_id, origin) = relying(state)?;
-    let assertion = webauthn::verify_authentication(credential, &flow.challenge, Relying { rp_id: &rp_id, origin: &origin }, &row.public_key, row.sign_count)
-        .map_err(|why| {
-            // Includes a refused counter (a possible cloned authenticator); the message
-            // names no secrets, so it goes in the log as is.
-            tracing::warn!("Passkey {} sign-in did not verify: {why}", row.id);
-            invalid_credentials()
-        })?;
+    let assertion = webauthn::verify_authentication(
+        credential,
+        &flow.challenge,
+        Relying { rp_id: &rp_id, origin: &origin },
+        &row.public_key,
+        row.sign_count,
+    )
+    .map_err(|why| {
+        // Includes a refused counter (a possible cloned authenticator); the message
+        // names no secrets, so it goes in the log as is.
+        tracing::warn!("Passkey {} sign-in did not verify: {why}", row.id);
+        invalid_credentials()
+    })?;
     sqlx::query("UPDATE webauthn_credentials SET sign_count = $1, backed_up = $2, last_used_at = now() WHERE id = $3")
         .bind(i64::from(assertion.new_sign_count))
         .bind(assertion.backed_up)
@@ -175,7 +178,8 @@ async fn check_user_handle(connection: &mut sqlx::PgConnection, row: &StoredPass
     let Some(handle) = handle else {
         return Ok(());
     };
-    let owner: Option<Vec<u8>> = sqlx::query_scalar("SELECT webauthn_user_handle FROM users WHERE id = $1").bind(row.user_id).fetch_one(connection).await?;
+    let owner: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT webauthn_user_handle FROM users WHERE id = $1").bind(row.user_id).fetch_one(connection).await?;
     match (b64url_decode(handle), owner) {
         (Ok(sent), Some(owner)) if sent == owner => Ok(()),
         _ => Err(invalid_credentials()),
@@ -217,7 +221,11 @@ pub async fn reauth_options(State(state): State<AppState>, auth: AuthContext) ->
     authentication_options(&state, Some(auth.user_id)).await
 }
 
-pub async fn reauth_verify(State(state): State<AppState>, auth: AuthContext, ValidJson(body): ValidJson<VerifyBody>) -> Result<StatusCode, ApiError> {
+pub async fn reauth_verify(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidJson(body): ValidJson<VerifyBody>,
+) -> Result<StatusCode, ApiError> {
     let credential = Value::Object(body.credential);
     let mut transaction = state.pool.begin().await?;
     authenticate(&state, &mut transaction, &body.flow_id, &credential, Some(auth.user_id)).await?;
@@ -247,7 +255,8 @@ pub async fn register_options(State(state): State<AppState>, headers: HeaderMap,
             .bind(auth.user_id)
             .fetch_one(&state.pool)
             .await?;
-    let existing: Vec<Value> = stored_credentials(&state, auth.user_id).await?.iter().map(|(id, transports)| descriptor(id, transports)).collect();
+    let existing: Vec<Value> =
+        stored_credentials(&state, auth.user_id).await?.iter().map(|(id, transports)| descriptor(id, transports)).collect();
     let challenge = new_challenge();
     let options = json!({
         "rp": {"name": RP_NAME, "id": rp_id},
@@ -321,10 +330,11 @@ pub async fn register_verify(
         .filter(|flow| flow.purpose == FlowPurpose::Register && flow.user_id == Some(auth.user_id))
         .ok_or_else(refused)?;
     let (rp_id, origin) = relying(&state)?;
-    let verified = webauthn::verify_registration(&credential, &flow.challenge, Relying { rp_id: &rp_id, origin: &origin }).map_err(|why| {
-        tracing::info!("Passkey registration did not verify: {why}");
-        refused()
-    })?;
+    let verified =
+        webauthn::verify_registration(&credential, &flow.challenge, Relying { rp_id: &rp_id, origin: &origin }).map_err(|why| {
+            tracing::info!("Passkey registration did not verify: {why}");
+            refused()
+        })?;
     let name = name.unwrap_or_else(|| format!("Passkey {}", Utc::now().format("%Y-%m-%d")));
     let inserted: Result<PasskeyOut, sqlx::Error> = sqlx::query_as(
         "INSERT INTO webauthn_credentials (user_id, credential_id, public_key, sign_count, transports, name, backed_up, created_at) \
@@ -413,7 +423,6 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/auth/passkeys/register/verify", post(register_verify))
         .route("/auth/passkeys/{passkey_id}", patch(rename_passkey).delete(remove_passkey))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -559,9 +568,15 @@ mod tests {
         let options = &issued["options"];
         assert_eq!(options["rp"], json!({"name": "RecipeBox", "id": RP}));
         assert_eq!(options["user"]["name"], "smiths@example.com");
-        assert_eq!(options["authenticatorSelection"], json!({"residentKey": "required", "requireResidentKey": true, "userVerification": "preferred"}));
+        assert_eq!(
+            options["authenticatorSelection"],
+            json!({"residentKey": "required", "requireResidentKey": true, "userVerification": "preferred"})
+        );
         assert_eq!(options["attestation"], "none");
-        assert_eq!(options["pubKeyCredParams"].as_array().unwrap().iter().map(|p| p["alg"].as_i64().unwrap()).collect::<Vec<_>>(), [-8, -7, -257]);
+        assert_eq!(
+            options["pubKeyCredParams"].as_array().unwrap().iter().map(|p| p["alg"].as_i64().unwrap()).collect::<Vec<_>>(),
+            [-8, -7, -257]
+        );
         assert_eq!(options["excludeCredentials"], json!([]));
         assert_eq!(b64url_decode(options["challenge"].as_str().unwrap()).unwrap().len(), 64);
 
@@ -579,7 +594,10 @@ mod tests {
         assert_eq!(methods["passkeys"][0]["name"], "My phone");
         // The next registration excludes it, and the user handle stays the same.
         let (_, again) = post(&world, "/auth/passkeys/register/options", Some(&me.token), Some(APP), json!({})).await;
-        assert_eq!(again["options"]["excludeCredentials"], json!([{"id": b64url_encode(&phone.credential_id), "type": "public-key", "transports": ["internal"]}]));
+        assert_eq!(
+            again["options"]["excludeCredentials"],
+            json!([{"id": b64url_encode(&phone.credential_id), "type": "public-key", "transports": ["internal"]}])
+        );
         assert_eq!(again["options"]["user"]["id"], issued["options"]["user"]["id"]);
     }
 
@@ -592,12 +610,18 @@ mod tests {
         let phone = Authenticator::new(1);
 
         assert_eq!(post(&world, "/auth/passkeys/register/options", None, Some(APP), json!({})).await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(post(&world, "/auth/passkeys/register/options", Some(&me.token), None, json!({})).await, (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"})));
+        assert_eq!(
+            post(&world, "/auth/passkeys/register/options", Some(&me.token), None, json!({})).await,
+            (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"}))
+        );
         let (_, issued) = post(&world, "/auth/passkeys/register/options", Some(&me.token), Some(APP), json!({})).await;
         let credential = phone.register(&issued["options"]);
         let body = json!({"flow_id": issued["flow_id"], "credential": credential});
         // Another user can't finish my flow, and that burns it.
-        assert_eq!(post(&world, "/auth/passkeys/register/verify", Some(&other.token), Some(APP), body.clone()).await, (StatusCode::BAD_REQUEST, json!({"detail": "invalid_credential"})));
+        assert_eq!(
+            post(&world, "/auth/passkeys/register/verify", Some(&other.token), Some(APP), body.clone()).await,
+            (StatusCode::BAD_REQUEST, json!({"detail": "invalid_credential"}))
+        );
         assert_eq!(post(&world, "/auth/passkeys/register/verify", Some(&me.token), Some(APP), body).await.0, StatusCode::BAD_REQUEST);
         // A wrong challenge, a made-up flow, and a stale proof are refused too.
         let (_, issued) = post(&world, "/auth/passkeys/register/options", Some(&me.token), Some(APP), json!({})).await;
@@ -607,8 +631,15 @@ mod tests {
         assert_eq!(post(&world, "/auth/passkeys/register/verify", Some(&me.token), Some(APP), wrong).await.0, StatusCode::BAD_REQUEST);
         let made_up = json!({"flow_id": "nope", "credential": credential});
         assert_eq!(post(&world, "/auth/passkeys/register/verify", Some(&me.token), Some(APP), made_up).await.0, StatusCode::BAD_REQUEST);
-        sqlx::query("UPDATE user_sessions SET authenticated_at = now() - interval '11 minutes' WHERE user_id = $1").bind(me.user_id).execute(&world.db.pool).await.unwrap();
-        assert_eq!(post(&world, "/auth/passkeys/register/options", Some(&me.token), Some(APP), json!({})).await, (StatusCode::FORBIDDEN, json!({"detail": "reauth_required"})));
+        sqlx::query("UPDATE user_sessions SET authenticated_at = now() - interval '11 minutes' WHERE user_id = $1")
+            .bind(me.user_id)
+            .execute(&world.db.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            post(&world, "/auth/passkeys/register/options", Some(&me.token), Some(APP), json!({})).await,
+            (StatusCode::FORBIDDEN, json!({"detail": "reauth_required"}))
+        );
         let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM webauthn_credentials").fetch_one(&world.db.pool).await.unwrap();
         assert_eq!(stored, 0);
     }
@@ -624,7 +655,10 @@ mod tests {
         let (_, issued) = post(&world, "/auth/passkeys/register/options", Some(&me.token), Some(APP), json!({})).await;
         let body = json!({"flow_id": issued["flow_id"], "credential": phone.register(&issued["options"])});
 
-        assert_eq!(post(&world, "/auth/passkeys/register/verify", Some(&me.token), Some(APP), body).await, (StatusCode::BAD_REQUEST, json!({"detail": "invalid_credential"})));
+        assert_eq!(
+            post(&world, "/auth/passkeys/register/verify", Some(&me.token), Some(APP), body).await,
+            (StatusCode::BAD_REQUEST, json!({"detail": "invalid_credential"}))
+        );
     }
 
     #[tokio::test]
@@ -641,11 +675,28 @@ mod tests {
         let (status, headers, _) = sign_in(&world, &mut phone).await;
 
         assert_eq!(status, StatusCode::NO_CONTENT);
-        let token = headers.get(SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().strip_prefix("recipe_session=").unwrap().to_owned();
+        let token = headers
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .strip_prefix("recipe_session=")
+            .unwrap()
+            .to_owned();
         assert_eq!(get(&world.app, "/auth/me", Some(&token)).await.1["user"]["id"], me.user_id);
-        let method: String = sqlx::query_scalar("SELECT auth_method FROM user_sessions WHERE token_hash = $1").bind(crate::auth::hash_session_token(&token)).fetch_one(&world.db.pool).await.unwrap();
+        let method: String = sqlx::query_scalar("SELECT auth_method FROM user_sessions WHERE token_hash = $1")
+            .bind(crate::auth::hash_session_token(&token))
+            .fetch_one(&world.db.pool)
+            .await
+            .unwrap();
         assert_eq!(method, "passkey");
-        let (count, used): (i64, bool) = sqlx::query_as("SELECT sign_count, last_used_at IS NOT NULL FROM webauthn_credentials").fetch_one(&world.db.pool).await.unwrap();
+        let (count, used): (i64, bool) = sqlx::query_as("SELECT sign_count, last_used_at IS NOT NULL FROM webauthn_credentials")
+            .fetch_one(&world.db.pool)
+            .await
+            .unwrap();
         assert_eq!((count, used), (1, true));
     }
 
@@ -736,14 +787,23 @@ mod tests {
         let (_, login_flow) = post(&world, "/auth/passkeys/login/options", None, None, json!({})).await;
         let wrong_flow = json!({"flow_id": login_flow["flow_id"], "credential": mine.assert(&login_flow["options"])});
         assert_eq!(post(&world, "/auth/reauth/passkey/verify", Some(&me.token), None, wrong_flow).await.0, StatusCode::UNAUTHORIZED);
-        let stale: bool = sqlx::query_scalar("SELECT authenticated_at < now() - interval '30 minutes' FROM user_sessions WHERE user_id = $1").bind(me.user_id).fetch_one(&world.db.pool).await.unwrap();
+        let stale: bool =
+            sqlx::query_scalar("SELECT authenticated_at < now() - interval '30 minutes' FROM user_sessions WHERE user_id = $1")
+                .bind(me.user_id)
+                .fetch_one(&world.db.pool)
+                .await
+                .unwrap();
         assert!(stale);
 
         let (_, issued) = post(&world, "/auth/reauth/passkey/options", Some(&me.token), None, json!({})).await;
         let good = json!({"flow_id": issued["flow_id"], "credential": mine.assert(&issued["options"])});
         assert_eq!(post(&world, "/auth/reauth/passkey/verify", Some(&me.token), None, good).await.0, StatusCode::NO_CONTENT);
 
-        let fresh: bool = sqlx::query_scalar("SELECT authenticated_at > now() - interval '1 minute' FROM user_sessions WHERE user_id = $1").bind(me.user_id).fetch_one(&world.db.pool).await.unwrap();
+        let fresh: bool = sqlx::query_scalar("SELECT authenticated_at > now() - interval '1 minute' FROM user_sessions WHERE user_id = $1")
+            .bind(me.user_id)
+            .fetch_one(&world.db.pool)
+            .await
+            .unwrap();
         assert!(fresh);
     }
 
@@ -763,8 +823,14 @@ mod tests {
             async move { send(&app, method, &format!("/auth/passkeys/{id}"), Some(&token), origin, body).await }
         };
 
-        assert_eq!(call(Method::PATCH, one, None, Some(json!({"name": "x"}))).await, (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"})));
-        assert_eq!(call(Method::PATCH, foreign, Some(APP), Some(json!({"name": "x"}))).await, (StatusCode::NOT_FOUND, json!({"detail": "not_found"})));
+        assert_eq!(
+            call(Method::PATCH, one, None, Some(json!({"name": "x"}))).await,
+            (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"}))
+        );
+        assert_eq!(
+            call(Method::PATCH, foreign, Some(APP), Some(json!({"name": "x"}))).await,
+            (StatusCode::NOT_FOUND, json!({"detail": "not_found"}))
+        );
         assert_eq!(call(Method::PATCH, one, Some(APP), Some(json!({"name": "   "}))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
         let (status, renamed) = call(Method::PATCH, one, Some(APP), Some(json!({"name": "  Laptop  "}))).await;
         assert_eq!((status, renamed["name"].as_str()), (StatusCode::OK, Some("Laptop")));

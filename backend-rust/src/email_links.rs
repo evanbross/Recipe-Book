@@ -46,7 +46,8 @@ pub fn split_address(href: &str) -> (&str, &str, &str) {
     let (netloc, after) = rest.split_at(end_of_netloc);
     let end_of_path = after.find(['?', '#']).unwrap_or(after.len());
     let path = &after[..end_of_path];
-    let params_from = if path.contains('/') { path.rfind('/').and_then(|slash| path[slash..].find(';').map(|at| slash + at)) } else { path.find(';') };
+    let params_from =
+        if path.contains('/') { path.rfind('/').and_then(|slash| path[slash..].find(';').map(|at| slash + at)) } else { path.find(';') };
     (scheme, netloc, &path[..params_from.unwrap_or(path.len())])
 }
 
@@ -188,7 +189,8 @@ mod tests {
             a("", "Empty"),
         ]
         .concat();
-        let samples = [newsletter, a("https://a.com/recipe/1", "x") + &a("https://a.com/recipe/1?a=b", "y"), String::new(), "<p>none</p>".to_owned()];
+        let samples =
+            [newsletter, a("https://a.com/recipe/1", "x") + &a("https://a.com/recipe/1?a=b", "y"), String::new(), "<p>none</p>".to_owned()];
         let script = "from app.services.email_link_extractor import extract_recipe_links\nprint(json.dumps([extract_recipe_links(h) for h in json.load(sys.stdin)]))";
         let Some(expected) = crate::test_support::ask_python(script, &json!(samples)) else {
             eprintln!("skipped: uv is not on PATH");

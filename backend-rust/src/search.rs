@@ -144,7 +144,10 @@ enum Sort {
 enum TextFilter {
     None,
     /// The full-text query (`to_tsquery`) or the ILIKE words; a recipe matching either counts.
-    Words { tsquery: String, words: Vec<String> },
+    Words {
+        tsquery: String,
+        words: Vec<String>,
+    },
     /// What the Python route falls back to when Postgres rejects the tsquery: the whole text
     /// as a title substring.
     TitleOnly(String),
@@ -169,12 +172,7 @@ fn like_pattern(word: &str) -> String {
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// `SELECT <what> FROM recipes WHERE <household, text, tags>`; the caller adds ordering and paging.
-fn search_query(
-    what: &str,
-    tenant: TenantId,
-    text: &TextFilter,
-    narrow: Narrowing<'_>,
-) -> QueryBuilder<Postgres> {
+fn search_query(what: &str, tenant: TenantId, text: &TextFilter, narrow: Narrowing<'_>) -> QueryBuilder<Postgres> {
     let Narrowing { tag_ids, mode, source } = narrow;
     let mut query = QueryBuilder::<Postgres>::new("SELECT ");
     query.push(what).push(" FROM recipes WHERE tenant_id = ").push_bind(tenant.0);
@@ -242,10 +240,7 @@ async fn run_search(
     page: i64,
     page_size: i64,
 ) -> Result<(i64, Vec<RecipeRow>), sqlx::Error> {
-    let total: i64 = search_query("count(*)", tenant, text, narrow)
-        .build_query_scalar()
-        .fetch_one(pool)
-        .await?;
+    let total: i64 = search_query("count(*)", tenant, text, narrow).build_query_scalar().fetch_one(pool).await?;
     let mut query = search_query(RECIPE_COLUMNS, tenant, text, narrow);
     query.push(match sort {
         Sort::Newest => " ORDER BY created_at DESC, id DESC OFFSET ",

@@ -36,7 +36,9 @@ pub enum ApiError {
     Detail(StatusCode, String),
     Validation(Vec<FieldIssue>),
     /// 429 `too_many_attempts` with a `Retry-After` of this many seconds.
-    TooManyAttempts { retry_after_seconds: i64 },
+    TooManyAttempts {
+        retry_after_seconds: i64,
+    },
     Database(sqlx::Error),
 }
 
@@ -79,13 +81,9 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             // Same message as the Python backend's NotSignedInError handler.
-            Self::NotSignedIn => {
-                (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not signed in."}))).into_response()
-            }
+            Self::NotSignedIn => (StatusCode::UNAUTHORIZED, Json(json!({"detail": "Not signed in."}))).into_response(),
             Self::Detail(status, message) => (status, Json(json!({"detail": message}))).into_response(),
-            Self::Validation(issues) => {
-                (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": issues}))).into_response()
-            }
+            Self::Validation(issues) => (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail": issues}))).into_response(),
             Self::TooManyAttempts { retry_after_seconds } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 [(axum::http::header::RETRY_AFTER, retry_after_seconds.to_string())],
@@ -95,11 +93,7 @@ impl IntoResponse for ApiError {
             Self::Database(error) => {
                 // Logged here, never returned: a database error can name tables or hosts.
                 tracing::error!("database error: {error}");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error."})),
-                )
-                    .into_response()
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail": "Internal server error."}))).into_response()
             }
         }
     }

@@ -66,7 +66,10 @@ fn validated(body: SmtpSettingsBody) -> Result<SmtpUpdate, ApiError> {
         return Err(issue("host", "String should have at most 255 characters"));
     }
     let port = u16::try_from(body.port).ok().filter(|port| *port >= 1).ok_or_else(|| {
-        issue("port", if body.port < 1 { "Input should be greater than or equal to 1" } else { "Input should be less than or equal to 65535" })
+        issue(
+            "port",
+            if body.port < 1 { "Input should be greater than or equal to 1" } else { "Input should be less than or equal to 65535" },
+        )
     })?;
     let user = body.user.trim().to_owned();
     if user.chars().count() > 320 {
@@ -144,7 +147,8 @@ pub async fn purge_recipes(State(state): State<AppState>, OwnerContext(auth): Ow
             Err(error) => tracing::warn!("purge: could not delete images for recipe {recipe_id}: {error}"),
         }
     }
-    let deleted = sqlx::query("DELETE FROM recipes WHERE tenant_id = $1").bind(auth.tenant_id.0).execute(&state.pool).await?.rows_affected();
+    let deleted =
+        sqlx::query("DELETE FROM recipes WHERE tenant_id = $1").bind(auth.tenant_id.0).execute(&state.pool).await?.rows_affected();
     tracing::info!("Admin purge: deleted {deleted} recipes, cleaned {deleted_image_sets} image sets.");
     Ok(Json(PurgeOut { deleted_recipes: deleted, deleted_image_sets }))
 }
@@ -210,7 +214,10 @@ mod tests {
         let (status, view) = get(&world.app, "/admin/smtp", Some(&world.admin.token)).await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(view, json!({"host": "127.0.0.1", "port": 1, "user": "", "use_tls": false, "from_address": "noreply@recipe-box.local", "password_set": false, "source": "environment"}));
+        assert_eq!(
+            view,
+            json!({"host": "127.0.0.1", "port": 1, "user": "", "use_tls": false, "from_address": "noreply@recipe-box.local", "password_set": false, "source": "environment"})
+        );
     }
 
     #[tokio::test]
@@ -221,14 +228,23 @@ mod tests {
         let body = settings_body(&world);
 
         assert_eq!(put(&world, None, Some(APP), body.clone()).await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(put(&world, Some(&member.token), None, body.clone()).await, (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"})));
-        assert_eq!(put(&world, Some(&member.token), Some(APP), body.clone()).await, (StatusCode::FORBIDDEN, json!({"detail": "admin_required"})));
+        assert_eq!(
+            put(&world, Some(&member.token), None, body.clone()).await,
+            (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"}))
+        );
+        assert_eq!(
+            put(&world, Some(&member.token), Some(APP), body.clone()).await,
+            (StatusCode::FORBIDDEN, json!({"detail": "admin_required"}))
+        );
         sqlx::query("UPDATE user_sessions SET authenticated_at = now() - interval '11 minutes' WHERE user_id = $1")
             .bind(world.admin.user_id)
             .execute(&world.db.pool)
             .await
             .unwrap();
-        assert_eq!(put(&world, Some(&world.admin.token), Some(APP), body).await, (StatusCode::FORBIDDEN, json!({"detail": "reauth_required"})));
+        assert_eq!(
+            put(&world, Some(&world.admin.token), Some(APP), body).await,
+            (StatusCode::FORBIDDEN, json!({"detail": "reauth_required"}))
+        );
         let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM system_settings").fetch_one(&world.db.pool).await.unwrap();
         assert_eq!(saved, 0);
     }
@@ -242,9 +258,13 @@ mod tests {
         let (status, view) = put(&world, Some(token), Some(APP), settings_body(&world)).await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!((view["host"].as_str(), view["from_address"].as_str(), view["password_set"].clone(), view["source"].as_str()), (Some("127.0.0.1"), Some("relay@example.com"), json!(true), Some("database")));
+        assert_eq!(
+            (view["host"].as_str(), view["from_address"].as_str(), view["password_set"].clone(), view["source"].as_str()),
+            (Some("127.0.0.1"), Some("relay@example.com"), json!(true), Some("database"))
+        );
         assert!(view.get("password").is_none());
-        let stored: String = sqlx::query_scalar("SELECT value FROM system_settings WHERE key = 'smtp'").fetch_one(&world.db.pool).await.unwrap();
+        let stored: String =
+            sqlx::query_scalar("SELECT value FROM system_settings WHERE key = 'smtp'").fetch_one(&world.db.pool).await.unwrap();
         assert!(!stored.contains("relay-secret"), "the password is stored encrypted: {stored}");
         // Saving without a password keeps it; an empty one clears it.
         let mut keep = settings_body(&world);
@@ -327,7 +347,11 @@ mod tests {
         };
         let value = String::from_utf8(output.stdout).unwrap();
         assert!(value.contains("\"password\""), "{}", String::from_utf8_lossy(&output.stderr));
-        sqlx::query("INSERT INTO system_settings (key, value) VALUES ('smtp', $1)").bind(value.trim()).execute(&world.db.pool).await.unwrap();
+        sqlx::query("INSERT INTO system_settings (key, value) VALUES ('smtp', $1)")
+            .bind(value.trim())
+            .execute(&world.db.pool)
+            .await
+            .unwrap();
 
         let (_, view) = get(&world.app, "/admin/smtp", Some(&world.admin.token)).await;
         let sent = send(&world.app, Method::POST, "/admin/smtp/test", Some(&world.admin.token), Some(APP), None).await;

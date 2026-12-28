@@ -3,10 +3,10 @@ use std::fmt;
 use std::time::Duration;
 
 use aws_sdk_s3::Client;
-use aws_sdk_s3::primitives::ByteStream;
-use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::retry::RetryConfig;
+use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{Delete, ObjectIdentifier, Tag, Tagging};
 
 use crate::config::StorageConfig;
@@ -64,12 +64,7 @@ impl Storage {
             .credentials_provider(credentials)
             .force_path_style(true)
             .retry_config(RetryConfig::standard().with_max_attempts(MAX_ATTEMPTS))
-            .timeout_config(
-                TimeoutConfig::builder()
-                    .connect_timeout(CONNECT_TIMEOUT)
-                    .operation_timeout(OPERATION_TIMEOUT)
-                    .build(),
-            )
+            .timeout_config(TimeoutConfig::builder().connect_timeout(CONNECT_TIMEOUT).operation_timeout(OPERATION_TIMEOUT).build())
             .build();
         Self { client: Client::from_conf(sdk_config), bucket: config.bucket.clone() }
     }
@@ -93,8 +88,7 @@ impl Storage {
             Err(error) if error.as_service_error().is_some_and(|e| e.is_no_such_key()) => return Ok(None),
             Err(error) => return Err(StorageError(describe(&error))),
         };
-        let content_type =
-            output.content_type().filter(|kind| !kind.is_empty()).unwrap_or("application/octet-stream").to_owned();
+        let content_type = output.content_type().filter(|kind| !kind.is_empty()).unwrap_or("application/octet-stream").to_owned();
         let content = output.body.collect().await.map_err(|error| StorageError(describe(&error)))?.to_vec();
         Ok(Some(StoredObject { content, content_type }))
     }
@@ -109,10 +103,7 @@ impl Storage {
             .iter()
             .map(|key| ObjectIdentifier::builder().key(*key).build().map_err(|error| StorageError(describe(&error))))
             .collect::<Result<Vec<_>, _>>()?;
-        let delete = Delete::builder()
-            .set_objects(Some(objects))
-            .build()
-            .map_err(|error| StorageError(describe(&error)))?;
+        let delete = Delete::builder().set_objects(Some(objects)).build().map_err(|error| StorageError(describe(&error)))?;
         let output = self
             .client
             .delete_objects()
@@ -133,20 +124,8 @@ impl Storage {
 
     // ai: claude-sonnet-5-5 | 2026-12-18
     /// Writes one object, with `metadata` as S3 object metadata (sanitised to ASCII first).
-    async fn put(
-        &self,
-        key: &str,
-        bytes: Vec<u8>,
-        content_type: &str,
-        metadata: &BTreeMap<String, String>,
-    ) -> Result<(), StorageError> {
-        let mut request = self
-            .client
-            .put_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .content_type(content_type)
-            .body(ByteStream::from(bytes));
+    async fn put(&self, key: &str, bytes: Vec<u8>, content_type: &str, metadata: &BTreeMap<String, String>) -> Result<(), StorageError> {
+        let mut request = self.client.put_object().bucket(&self.bucket).key(key).content_type(content_type).body(ByteStream::from(bytes));
         for (name, value) in metadata {
             request = request.metadata(name, value);
         }
@@ -169,8 +148,7 @@ impl Storage {
         metadata: &[(&str, &str)],
     ) -> Result<StoredImages, StorageError> {
         let group_id = uuid::Uuid::new_v4().simple().to_string();
-        let mut merged: BTreeMap<String, String> =
-            metadata.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        let mut merged: BTreeMap<String, String> = metadata.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
         merged.insert("object-group-id".to_owned(), group_id.clone());
         merged.insert("tenant-id".to_owned(), tenant_id.to_string());
         let merged = sanitize_metadata(&merged);
@@ -207,8 +185,7 @@ impl Storage {
             }
         };
         for key in keys {
-            let result =
-                self.client.put_object_tagging().bucket(&self.bucket).key(*key).tagging(tagging.clone()).send().await;
+            let result = self.client.put_object_tagging().bucket(&self.bucket).key(*key).tagging(tagging.clone()).send().await;
             if let Err(error) = result {
                 tracing::warn!("[storage] failed to tag '{key}' with recipe-id={recipe_id}: {}", describe(&error));
             }
@@ -233,11 +210,7 @@ impl Storage {
 /// is dropped.
 fn sanitize_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let keep = |text: &str| -> String { text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect() };
-    metadata
-        .iter()
-        .map(|(name, value)| (keep(name), keep(value)))
-        .filter(|(name, _)| !name.is_empty())
-        .collect()
+    metadata.iter().map(|(name, value)| (keep(name), keep(value))).filter(|(name, _)| !name.is_empty()).collect()
 }
 
 /// An SDK error with its cause chain, which the top-level message ("service error") lacks.

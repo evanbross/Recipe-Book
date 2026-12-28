@@ -4,8 +4,8 @@
 //! builds it: by running the migrations against an empty database.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -40,13 +40,8 @@ impl TestDatabase {
     /// because it drops the whole schema (the dev database is a hosted one with real data).
     pub async fn fresh() -> Self {
         let turn = DATABASE_LOCK.lock().await;
-        let url = std::env::var("TEST_DATABASE_URL")
-            .expect("set TEST_DATABASE_URL to a throwaway database whose name ends in _test");
-        let name = url
-            .split('?')
-            .next()
-            .and_then(|base| base.rsplit('/').next())
-            .unwrap_or_default();
+        let url = std::env::var("TEST_DATABASE_URL").expect("set TEST_DATABASE_URL to a throwaway database whose name ends in _test");
+        let name = url.split('?').next().and_then(|base| base.rsplit('/').next()).unwrap_or_default();
         assert!(
             name.to_ascii_lowercase().ends_with("_test"),
             "refusing to rebuild database {name:?}: TEST_DATABASE_URL must name a *_test database"
@@ -58,10 +53,7 @@ impl TestDatabase {
             .connect(&url)
             .await
             .expect("could not connect to TEST_DATABASE_URL");
-        sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-            .execute(&pool)
-            .await
-            .expect("could not reset the public schema");
+        sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;").execute(&pool).await.expect("could not reset the public schema");
 
         let backend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
         let status = Command::new("uv")
@@ -93,12 +85,11 @@ impl TestDatabase {
 
     /// A new user who belongs to the household.
     pub async fn member(&self, tenant_id: i32, email: &str) -> i32 {
-        let user_id: i32 =
-            sqlx::query_scalar("INSERT INTO users (email, created_at) VALUES ($1, now()) RETURNING id")
-                .bind(email)
-                .fetch_one(&self.pool)
-                .await
-                .expect("insert user");
+        let user_id: i32 = sqlx::query_scalar("INSERT INTO users (email, created_at) VALUES ($1, now()) RETURNING id")
+            .bind(email)
+            .fetch_one(&self.pool)
+            .await
+            .expect("insert user");
         sqlx::query(
             "INSERT INTO tenant_memberships (tenant_id, user_id, role, created_at) \
              VALUES ($1, $2, 'member', now())",
@@ -141,15 +132,13 @@ impl TestDatabase {
     }
 
     pub async fn category(&self, tenant_id: i32, name: &str, slug: &str) -> i32 {
-        sqlx::query_scalar(
-            "INSERT INTO tag_categories (tenant_id, name, slug) VALUES ($1, $2, $3) RETURNING id",
-        )
-        .bind(tenant_id)
-        .bind(name)
-        .bind(slug)
-        .fetch_one(&self.pool)
-        .await
-        .expect("insert tag category")
+        sqlx::query_scalar("INSERT INTO tag_categories (tenant_id, name, slug) VALUES ($1, $2, $3) RETURNING id")
+            .bind(tenant_id)
+            .bind(name)
+            .bind(slug)
+            .fetch_one(&self.pool)
+            .await
+            .expect("insert tag category")
     }
 }
 
@@ -172,9 +161,7 @@ pub async fn send_raw(
         request = request.header("origin", origin);
     }
     let request = match body {
-        Some(body) => request
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string())),
+        Some(body) => request.header("content-type", "application/json").body(Body::from(body.to_string())),
         None => request.body(Body::empty()),
     }
     .expect("build request");
@@ -230,16 +217,14 @@ impl TestDatabase {
     }
 
     pub async fn tag(&self, tenant_id: i32, category_id: Option<i32>, name: &str, slug: &str) -> i32 {
-        sqlx::query_scalar(
-            "INSERT INTO tags (tenant_id, name, slug, category_id) VALUES ($1, $2, $3, $4) RETURNING id",
-        )
-        .bind(tenant_id)
-        .bind(name)
-        .bind(slug)
-        .bind(category_id)
-        .fetch_one(&self.pool)
-        .await
-        .expect("insert tag")
+        sqlx::query_scalar("INSERT INTO tags (tenant_id, name, slug, category_id) VALUES ($1, $2, $3, $4) RETURNING id")
+            .bind(tenant_id)
+            .bind(name)
+            .bind(slug)
+            .bind(category_id)
+            .fetch_one(&self.pool)
+            .await
+            .expect("insert tag")
     }
 
     pub async fn watched_site(&self, tenant_id: i32, name: &str, url: &str) -> i32 {
@@ -326,9 +311,7 @@ pub struct TestStorage {
 
 impl TestStorage {
     pub async fn fresh() -> Self {
-        let var = |name: &str| {
-            std::env::var(name).unwrap_or_else(|_| panic!("set {name} to run the storage contract tests"))
-        };
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name} to run the storage contract tests"));
         let endpoint = var("TEST_MINIO_ENDPOINT");
         assert!(
             ["//localhost:", "//127.0.0.1:"].iter().any(|local| endpoint.contains(local)),
@@ -361,8 +344,7 @@ impl TestStorage {
 
     /// Every key in the bucket.
     pub async fn keys(&self) -> Vec<String> {
-        let listed =
-            self.storage.client().list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
+        let listed = self.storage.client().list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
         listed.contents().iter().filter_map(|object| object.key().map(str::to_owned)).collect()
     }
 
@@ -398,12 +380,8 @@ fn unreachable_claude() -> ClaudeClient {
 
 /// A Claude client pointed at `base_url`, with a made-up key and model.
 pub fn claude_at(base_url: &str) -> ClaudeClient {
-    ClaudeClient::new(&ClaudeConfig {
-        api_key: "sk-test".to_owned(),
-        model: "claude-test-model".to_owned(),
-        base_url: base_url.to_owned(),
-    })
-    .expect("build claude client")
+    ClaudeClient::new(&ClaudeConfig { api_key: "sk-test".to_owned(), model: "claude-test-model".to_owned(), base_url: base_url.to_owned() })
+        .expect("build claude client")
 }
 
 /// Every request a `fake_api` received: its headers and JSON body.
@@ -527,10 +505,8 @@ pub async fn send_form(app: &Router, path: &str, session_token: Option<&str>, pa
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
-    let mut request = Request::builder()
-        .method(Method::POST)
-        .uri(path)
-        .header("content-type", format!("multipart/form-data; boundary={BOUNDARY}"));
+    let mut request =
+        Request::builder().method(Method::POST).uri(path).header("content-type", format!("multipart/form-data; boundary={BOUNDARY}"));
     if let Some(token) = session_token {
         request = request.header(COOKIE, format!("recipe_session={token}"));
     }

@@ -105,6 +105,18 @@ docker compose up -d --build
 The `migrate` container runs every new database migration before the API starts, and the API will not
 start if a migration fails.
 
+## Importing a website
+
+Add Recipe -> Bulk Import -> Import a site. A bare site address imports the whole site (from its
+sitemap, or by following links); a longer address imports that section only. A run stops after the
+number of recipes you choose (50 by default), and Resume carries on from the pages still unchecked.
+A progress bar along the bottom of the window shows the run, with a Stop button.
+
+The importer stays on the one site, obeys its `robots.txt` and waits a few seconds between requests.
+It takes only pages that publish complete recipe data, so reading them costs no Claude calls, and
+they wait in the review queue until you keep them. A run continues if you close the browser, but not
+if the `api` container restarts; press Resume afterwards. Rust backend only.
+
 ## Categories
 
 New recipes are sorted into your tags by Claude (every tag except the ones under **Source**), which is a

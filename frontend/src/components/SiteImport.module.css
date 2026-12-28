@@ -1,0 +1,35 @@
+/*
+ * Copyright (c) 2026 ZombieTech LLC. All rights reserved.
+ *
+ * SPDX-License-Identifier: PolyForm-Strict-1.0.0
+ * See LICENSE in the project root for the full terms.
+ *
+ * Licensing inquiries: license@zombietech.biz
+ */
+
+.wrap { display: flex; flex-direction: column; gap: 0.75rem; }
+.field { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; font-weight: 600; }
+.hint { font-size: 0.82rem; color: var(--color-text-muted); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.limit { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; }
+.number { width: 5rem; }
+.list { list-style: none; padding: 0; margin: 0; }
+.site {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--color-border);
+}
+.details { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
+.url { font-size: 0.88rem; font-weight: 600; word-break: break-all; }
+.action {
+  padding: 0.3rem 0.8rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.action:hover:not(:disabled) { color: var(--color-accent); }

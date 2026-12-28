@@ -17,8 +17,8 @@ use sqlx::{Connection, PgConnection};
 use crate::account_email::{EmailKind, EmailToSend, SendError, reset_password_link, send_account_email, verify_email_link};
 use crate::app::AppState;
 use crate::auth::{
-    AUTH_METHOD_PASSWORD, AuthContext, create_session, delete_all_sessions, hash_session_token, mark_reauthenticated,
-    new_token, require_app_origin, require_recent_auth, session_cookie,
+    AUTH_METHOD_PASSWORD, AuthContext, create_session, delete_all_sessions, hash_session_token, mark_reauthenticated, new_token,
+    require_app_origin, require_recent_auth, session_cookie,
 };
 use crate::config::AuthConfig;
 use crate::error::{ApiError, FieldIssue, is_unique_violation};
@@ -126,10 +126,7 @@ async fn check(connection: &mut PgConnection, email: &str, account: Option<Accou
 }
 
 async fn account_by_email(connection: &mut PgConnection, email: &str) -> Result<Option<Account>, sqlx::Error> {
-    sqlx::query_as("SELECT id, email, email_verified_at FROM users WHERE email = $1")
-        .bind(email)
-        .fetch_optional(connection)
-        .await
+    sqlx::query_as("SELECT id, email, email_verified_at FROM users WHERE email = $1").bind(email).fetch_optional(connection).await
 }
 
 fn weak(reason: WeakPassword) -> ApiError {
@@ -156,7 +153,12 @@ fn send_failure(error: SendError) -> ApiError {
 /// The user proved who they are: pick the household, start a session, commit, and answer 204
 /// with the cookie. A user with no household gets 403 `not_invited`, and whatever the sign-in
 /// already created (e.g. a newly verified account) stays.
-async fn finish_sign_in(state: &AppState, mut transaction: sqlx::Transaction<'_, sqlx::Postgres>, user_id: i32, method: &str) -> Result<Response, ApiError> {
+async fn finish_sign_in(
+    state: &AppState,
+    mut transaction: sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: i32,
+    method: &str,
+) -> Result<Response, ApiError> {
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1").bind(user_id).fetch_one(&mut *transaction).await?;
     let config = &state.config.auth;
     let tenant_id = match sign_in::resolve_household(&mut transaction, config, user_id, &email).await {
@@ -335,9 +337,14 @@ async fn start_registration(
     }
     if let Some(account) = account_by_email(connection, email).await? {
         let token = new_email_token(connection, PURPOSE_PASSWORD_RESET, email, RESET_TOKEN_LIFETIME, Some(account.id), None, None).await?;
-        return Ok(Some(EmailToSend { kind: EmailKind::AlreadyRegistered, to: email.to_owned(), link: reset_password_link(config, &token) }));
+        return Ok(Some(EmailToSend {
+            kind: EmailKind::AlreadyRegistered,
+            to: email.to_owned(),
+            link: reset_password_link(config, &token),
+        }));
     }
-    let token = new_email_token(connection, PURPOSE_REGISTER, email, REGISTER_TOKEN_LIFETIME, None, Some(&password_hash), display_name).await?;
+    let token =
+        new_email_token(connection, PURPOSE_REGISTER, email, REGISTER_TOKEN_LIFETIME, None, Some(&password_hash), display_name).await?;
     Ok(Some(EmailToSend { kind: EmailKind::Verification, to: email.to_owned(), link: verify_email_link(config, &token) }))
 }
 
@@ -436,7 +443,9 @@ pub async fn forgot_password(State(state): State<AppState>, ValidJson(body): Val
     // An unknown address, or one over its hourly quota, gets the same 202 as a known one.
     let to_send = match account_by_email(&mut transaction, &email).await? {
         Some(account) if email_quota_left(&mut transaction, &email).await? => {
-            let token = new_email_token(&mut transaction, PURPOSE_PASSWORD_RESET, &email, RESET_TOKEN_LIFETIME, Some(account.id), None, None).await?;
+            let token =
+                new_email_token(&mut transaction, PURPOSE_PASSWORD_RESET, &email, RESET_TOKEN_LIFETIME, Some(account.id), None, None)
+                    .await?;
             Some(EmailToSend { kind: EmailKind::PasswordReset, to: email.clone(), link: reset_password_link(&state.config.auth, &token) })
         }
         _ => None,
@@ -508,7 +517,11 @@ pub async fn reset_password(State(state): State<AppState>, ValidJson(body): Vali
 // ── signed in ─────────────────────────────────────────────────────────────────
 
 /// Re-confirms the signed-in user's own password. Throttled like sign-in.
-pub async fn reauth_password(State(state): State<AppState>, auth: AuthContext, ValidJson(body): ValidJson<PasswordBody>) -> Result<StatusCode, ApiError> {
+pub async fn reauth_password(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    ValidJson(body): ValidJson<PasswordBody>,
+) -> Result<StatusCode, ApiError> {
     let password = password_field(body.password)?;
     let mut transaction = state.pool.begin().await?;
     let account: Option<Account> = sqlx::query_as("SELECT id, email, email_verified_at FROM users WHERE id = $1")
@@ -658,7 +671,9 @@ mod tests {
     async fn registering_by_email_creates_the_account_only_after_the_link_is_followed() {
         let world = world(&["new@example.com"], None).await;
 
-        let (status, _) = post(&world, "/auth/password/register", json!({"email": " New@Example.com ", "password": GOOD, "display_name": "  Newbie  "})).await;
+        let (status, _) =
+            post(&world, "/auth/password/register", json!({"email": " New@Example.com ", "password": GOOD, "display_name": "  Newbie  "}))
+                .await;
 
         assert_eq!(status, StatusCode::ACCEPTED);
         let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&world.db.pool).await.unwrap();
@@ -670,12 +685,16 @@ mod tests {
         let stored: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM email_tokens").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(stored, [hash_session_token(&token)]);
 
-        let (status, headers, _) = send_raw(&world.app, Method::POST, "/auth/password/verify", None, None, Some(json!({"token": token}))).await;
+        let (status, headers, _) =
+            send_raw(&world.app, Method::POST, "/auth/password/verify", None, None, Some(json!({"token": token}))).await;
 
         assert_eq!(status, StatusCode::NO_CONTENT);
         let session = cookie(&headers).expect("signed in");
         let (_, me) = get(&world.app, "/auth/me", Some(&session)).await;
-        assert_eq!((me["user"]["email"].as_str(), me["user"]["display_name"].as_str(), me["role"].as_str()), (Some("new@example.com"), Some("Newbie"), Some("owner")));
+        assert_eq!(
+            (me["user"]["email"].as_str(), me["user"]["display_name"].as_str(), me["role"].as_str()),
+            (Some("new@example.com"), Some("Newbie"), Some("owner"))
+        );
         let verified: bool = sqlx::query_scalar("SELECT email_verified_at IS NOT NULL FROM users").fetch_one(&world.db.pool).await.unwrap();
         assert!(verified);
         let method: String = sqlx::query_scalar("SELECT auth_method FROM user_sessions").fetch_one(&world.db.pool).await.unwrap();
@@ -693,14 +712,16 @@ mod tests {
         let world = world(&[], None).await;
         account(&world, "cook@example.com", GOOD).await;
 
-        let (status, _) = post(&world, "/auth/password/register", json!({"email": "cook@example.com", "password": "another long password"})).await;
+        let (status, _) =
+            post(&world, "/auth/password/register", json!({"email": "cook@example.com", "password": "another long password"})).await;
 
         assert_eq!(status, StatusCode::ACCEPTED);
         assert!(world.inbox.lock().unwrap()[0].contains("already has an account"));
         let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users").fetch_one(&world.db.pool).await.unwrap();
         assert_eq!(users, 1);
         // The emailed link resets the password rather than creating anything.
-        let (status, _) = post(&world, "/auth/password/reset", json!({"token": emailed_token(&world, 0), "password": "a brand new password"})).await;
+        let (status, _) =
+            post(&world, "/auth/password/reset", json!({"token": emailed_token(&world, 0), "password": "a brand new password"})).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert_eq!(login(&world, "cook@example.com", "a brand new password").await.0, StatusCode::NO_CONTENT);
     }
@@ -826,10 +847,12 @@ mod tests {
     #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
     async fn a_user_in_no_household_who_is_not_allowlisted_is_refused_and_gets_no_session() {
         let world = world(&[], None).await;
-        let user_id: i32 = sqlx::query_scalar("INSERT INTO users (email, created_at, email_verified_at) VALUES ('lone@example.com', now(), now()) RETURNING id")
-            .fetch_one(&world.db.pool)
-            .await
-            .unwrap();
+        let user_id: i32 = sqlx::query_scalar(
+            "INSERT INTO users (email, created_at, email_verified_at) VALUES ('lone@example.com', now(), now()) RETURNING id",
+        )
+        .fetch_one(&world.db.pool)
+        .await
+        .unwrap();
         sqlx::query("INSERT INTO password_credentials (user_id, password_hash, created_at, updated_at) VALUES ($1, $2, now(), now())")
             .bind(user_id)
             .bind(passwords::hash_blocking(GOOD).unwrap())
@@ -851,13 +874,18 @@ mod tests {
     async fn signing_in_upgrades_a_hash_made_with_weaker_parameters() {
         let world = world(&[], None).await;
         let (user_id, _) = account(&world, "cook@example.com", GOOD).await;
-        let weak = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, argon2::Params::new(8, 1, 1, Some(32)).unwrap());
+        let weak =
+            argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, argon2::Params::new(8, 1, 1, Some(32)).unwrap());
         let old = argon2::password_hash::PasswordHasher::hash_password(&weak, GOOD.as_bytes()).unwrap().to_string();
         sqlx::query("UPDATE password_credentials SET password_hash = $1").bind(&old).execute(&world.db.pool).await.unwrap();
 
         assert_eq!(login(&world, "cook@example.com", GOOD).await.0, StatusCode::NO_CONTENT);
 
-        let now: String = sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE user_id = $1").bind(user_id).fetch_one(&world.db.pool).await.unwrap();
+        let now: String = sqlx::query_scalar("SELECT password_hash FROM password_credentials WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&world.db.pool)
+            .await
+            .unwrap();
         assert_ne!(now, old);
         assert!(!passwords::needs_rehash(&now));
         assert_eq!(login(&world, "cook@example.com", GOOD).await.0, StatusCode::NO_CONTENT);
@@ -920,16 +948,26 @@ mod tests {
             async move { send(&app, Method::POST, "/auth/reauth/password", Some("browser"), None, Some(json!({"password": password}))).await }
         };
 
-        assert_eq!(send(&world.app, Method::POST, "/auth/reauth/password", None, None, Some(json!({"password": GOOD}))).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            send(&world.app, Method::POST, "/auth/reauth/password", None, None, Some(json!({"password": GOOD}))).await.0,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(reauth("wrong password here").await, (StatusCode::UNAUTHORIZED, json!({"detail": "invalid_credentials"})));
-        let stale: bool = sqlx::query_scalar("SELECT authenticated_at < now() - interval '30 minutes' FROM user_sessions").fetch_one(&world.db.pool).await.unwrap();
+        let stale: bool = sqlx::query_scalar("SELECT authenticated_at < now() - interval '30 minutes' FROM user_sessions")
+            .fetch_one(&world.db.pool)
+            .await
+            .unwrap();
         assert!(stale, "a failed re-auth doesn't refresh the proof");
-        let failures: i64 = sqlx::query_scalar("SELECT count(*) FROM login_attempts WHERE NOT succeeded").fetch_one(&world.db.pool).await.unwrap();
+        let failures: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM login_attempts WHERE NOT succeeded").fetch_one(&world.db.pool).await.unwrap();
         assert_eq!(failures, 1);
 
         assert_eq!(reauth(GOOD).await.0, StatusCode::NO_CONTENT);
 
-        let fresh: bool = sqlx::query_scalar("SELECT authenticated_at > now() - interval '1 minute' FROM user_sessions").fetch_one(&world.db.pool).await.unwrap();
+        let fresh: bool = sqlx::query_scalar("SELECT authenticated_at > now() - interval '1 minute' FROM user_sessions")
+            .fetch_one(&world.db.pool)
+            .await
+            .unwrap();
         assert!(fresh);
     }
 
@@ -947,9 +985,15 @@ mod tests {
 
         assert_eq!(put(None, Some(APP), "a brand new password").await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(put(Some("this"), None, "a brand new password").await, (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"})));
-        assert_eq!(put(Some("this"), Some(APP), "short").await, (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "weak_password:too_short"})));
+        assert_eq!(
+            put(Some("this"), Some(APP), "short").await,
+            (StatusCode::UNPROCESSABLE_ENTITY, json!({"detail": "weak_password:too_short"}))
+        );
         sqlx::query("UPDATE user_sessions SET authenticated_at = now() - interval '11 minutes'").execute(&world.db.pool).await.unwrap();
-        assert_eq!(put(Some("this"), Some(APP), "a brand new password").await, (StatusCode::FORBIDDEN, json!({"detail": "reauth_required"})));
+        assert_eq!(
+            put(Some("this"), Some(APP), "a brand new password").await,
+            (StatusCode::FORBIDDEN, json!({"detail": "reauth_required"}))
+        );
         sqlx::query("UPDATE user_sessions SET authenticated_at = now()").execute(&world.db.pool).await.unwrap();
 
         assert_eq!(put(Some("this"), Some(APP), "a brand new password").await.0, StatusCode::NO_CONTENT);

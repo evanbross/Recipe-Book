@@ -84,11 +84,8 @@ impl Fetched {
     /// The body as text, in the charset the server declared (UTF-8 if none, or an unknown
     /// one), with undecodable bytes replaced rather than failing, like httpx's `.text`.
     pub fn text(&self) -> String {
-        let encoding = self
-            .charset
-            .as_deref()
-            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
-            .unwrap_or(encoding_rs::UTF_8);
+        let encoding =
+            self.charset.as_deref().and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes())).unwrap_or(encoding_rs::UTF_8);
         encoding.decode(&self.bytes).0.into_owned()
     }
 }
@@ -182,10 +179,7 @@ impl PageFetcher {
         let addresses: Vec<SocketAddr> = match url.host().ok_or(FetchError::NotAllowed)? {
             Host::Ipv4(ip) => vec![SocketAddr::new(IpAddr::V4(ip), port)],
             Host::Ipv6(ip) => vec![SocketAddr::new(IpAddr::V6(ip), port)],
-            Host::Domain(name) => tokio::net::lookup_host((name, port))
-                .await
-                .map_err(|_| FetchError::Unresolvable)?
-                .collect(),
+            Host::Domain(name) => tokio::net::lookup_host((name, port)).await.map_err(|_| FetchError::Unresolvable)?.collect(),
         };
         if addresses.is_empty() {
             return Err(FetchError::Unresolvable);
@@ -306,13 +300,43 @@ mod tests {
             assert!(is_public(ip(public)), "{public} should be public");
         }
         for internal in [
-            "127.0.0.1", "127.255.255.254", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1",
-            "169.254.169.254", "0.0.0.0", "0.1.2.3", "100.64.0.1", "100.127.255.255", "192.0.0.1",
-            "198.18.0.1", "198.19.255.255", "192.0.2.1", "198.51.100.1", "203.0.113.1", "224.0.0.1",
-            "240.0.0.1", "255.255.255.255",
-            "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1", "2001:db8::1", "100::1",
-            "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::127.0.0.1",
-            "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::1", "2002:a9fe:a9fe::",
+            "127.0.0.1",
+            "127.255.255.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "0.1.2.3",
+            "100.64.0.1",
+            "100.127.255.255",
+            "192.0.0.1",
+            "198.18.0.1",
+            "198.19.255.255",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "fec0::1",
+            "ff02::1",
+            "2001:db8::1",
+            "100::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.169.254",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "2002:7f00:1::1",
+            "2002:a9fe:a9fe::",
         ] {
             assert!(!is_public(ip(internal)), "{internal} should be refused");
         }
@@ -335,23 +359,20 @@ mod tests {
             // A hand-built response: axum labels a bare byte body application/octet-stream.
             .route("/untyped", get(counted(|| axum::response::Response::new(axum::body::Body::from("x")))))
             .route("/hop", get(counted(|| Redirect::temporary("/img").into_response())))
-            .route(
-                "/elsewhere",
-                get(move || async move { Redirect::temporary(&format!("http://127.0.0.1:{elsewhere_port}/img")) }),
-            )
+            .route("/elsewhere", get(move || async move { Redirect::temporary(&format!("http://127.0.0.1:{elsewhere_port}/img")) }))
             .route("/forever", get(counted(|| Redirect::temporary("/forever").into_response())))
             .route("/no-location", get(counted(|| StatusCode::FOUND.into_response())))
             .route("/gone", get(counted(|| StatusCode::NOT_FOUND.into_response())))
             .route("/big", get(counted(|| vec![0u8; 5000].into_response())))
-            .route("/to-file", get(counted(|| {
-                let mut reply = StatusCode::FOUND.into_response();
-                reply.headers_mut().insert(header::LOCATION, HeaderValue::from_static("file:///etc/passwd"));
-                reply
-            })))
             .route(
-                "/to-metadata",
-                get(counted(|| Redirect::temporary("http://169.254.169.254/latest/meta-data/").into_response())),
+                "/to-file",
+                get(counted(|| {
+                    let mut reply = StatusCode::FOUND.into_response();
+                    reply.headers_mut().insert(header::LOCATION, HeaderValue::from_static("file:///etc/passwd"));
+                    reply
+                })),
             )
+            .route("/to-metadata", get(counted(|| Redirect::temporary("http://169.254.169.254/latest/meta-data/").into_response())))
     }
 
     #[tokio::test]

@@ -42,13 +42,10 @@ pub fn make_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, UnreadableImage> {
         decoded
     };
     let mut out = Vec::new();
-    fitted
-        .to_rgb8()
-        .write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY))
-        .map_err(|error| {
-            tracing::warn!("[imaging] could not encode a thumbnail: {error}");
-            UnreadableImage
-        })?;
+    fitted.to_rgb8().write_with_encoder(JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)).map_err(|error| {
+        tracing::warn!("[imaging] could not encode a thumbnail: {error}");
+        UnreadableImage
+    })?;
     Ok(out)
 }
 

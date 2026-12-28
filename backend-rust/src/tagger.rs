@@ -53,11 +53,8 @@ fn build_prompt(title: &str, description: Option<&str>, ingredients: Option<&str
             None => uncategorized.push(tag),
         }
     }
-    let list = |tags: &[&TagOut]| {
-        tags.iter().map(|tag| format!("{} (id:{})", tag.name(), tag.id())).collect::<Vec<_>>().join(", ")
-    };
-    let mut tag_lines: Vec<String> =
-        by_category.iter().map(|(category, tags)| format!("{category}: {}", list(tags))).collect();
+    let list = |tags: &[&TagOut]| tags.iter().map(|tag| format!("{} (id:{})", tag.name(), tag.id())).collect::<Vec<_>>().join(", ");
+    let mut tag_lines: Vec<String> = by_category.iter().map(|(category, tags)| format!("{category}: {}", list(tags))).collect();
     if !uncategorized.is_empty() {
         tag_lines.push(format!("Uncategorized: {}", list(&uncategorized)));
     }
@@ -161,12 +158,8 @@ mod tests {
     // The expected text is what the Python `suggest_tags` builds for the same inputs.
     #[test]
     fn builds_the_python_prompt_with_tags_grouped_by_sorted_category() {
-        let tags = [
-            tag(3, "Italian", Some("Cuisine")),
-            tag(1, "Soup", None),
-            tag(2, "Dinner", Some("Course")),
-            tag(4, "French", Some("Cuisine")),
-        ];
+        let tags =
+            [tag(3, "Italian", Some("Cuisine")), tag(1, "Soup", None), tag(2, "Dinner", Some("Course")), tag(4, "French", Some("Cuisine"))];
 
         let prompt = build_prompt("Minestrone", Some("A hearty soup"), Some("beans\ncarrots"), &tags);
 

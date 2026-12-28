@@ -6,6 +6,7 @@ import { Search, Plus, BookOpen, Settings, LogOut } from 'lucide-react'
 import { logout } from '../api/client'
 import { useMe } from '../api/useMe'
 import WatchlistAlert from './WatchlistAlert'
+import SiteImportBar from './SiteImportBar'  // ai: claude-sonnet-5-6 | 2026-12-28
 import styles from './Layout.module.css'
 
 export default function Layout() {
@@ -74,6 +75,8 @@ export default function Layout() {
       <main className={styles.main}>
         <Outlet />
       </main>
+
+      <SiteImportBar />
     </div>
   )
 }

@@ -272,7 +272,11 @@ mod tests {
 
         assert_eq!(by(json!({"publisher": {"name": "  The Blog Co "}})).as_deref(), Some("The Blog Co"));
         assert_eq!(by(json!({"author": "Jane Cook "})).as_deref(), Some("Jane Cook"));
-        assert_eq!(by(json!({"publisher": {"name": ""}, "author": "Jane"})).as_deref(), Some("Some Blog"), "falls to the domain when the object has no name");
+        assert_eq!(
+            by(json!({"publisher": {"name": ""}, "author": "Jane"})).as_deref(),
+            Some("Some Blog"),
+            "falls to the domain when the object has no name"
+        );
         assert_eq!(by(json!({"author": [{"name": "A"}]})).as_deref(), Some("Some Blog"));
         assert_eq!(by(json!({"author": "   "})).as_deref(), Some(""), "a blank string is returned as is, like Python");
         assert_eq!(resolve_source_name("https://some-blog.com/p", None).as_deref(), Some("Some Blog"));

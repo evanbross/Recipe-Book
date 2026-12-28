@@ -59,15 +59,14 @@ pub fn parse_only(arguments: &[String]) -> Result<Option<Vec<String>>, String> {
 
 /// The household's tags a recipe can be categorized with: all but the source names.
 async fn category_tags(pool: &PgPool, tenant: TenantId) -> Result<Vec<TagOut>, sqlx::Error> {
-    let sources: HashSet<i32> = sqlx::query_scalar(
-        "SELECT t.id FROM tags t JOIN tag_categories c ON c.id = t.category_id WHERE t.tenant_id = $1 AND c.slug = $2",
-    )
-    .bind(tenant.0)
-    .bind(SOURCE_CATEGORY_SLUG)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .collect();
+    let sources: HashSet<i32> =
+        sqlx::query_scalar("SELECT t.id FROM tags t JOIN tag_categories c ON c.id = t.category_id WHERE t.tenant_id = $1 AND c.slug = $2")
+            .bind(tenant.0)
+            .bind(SOURCE_CATEGORY_SLUG)
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
     let mut tags = TagRepository::new(pool).list(tenant, None).await?;
     tags.retain(|tag| !sources.contains(&tag.id()));
     Ok(tags)
@@ -214,11 +213,8 @@ mod tests {
         assert_eq!(categorize(&database.pool, &claude, tenant, recipe, None).await.unwrap(), 1);
         assert_eq!(categorize(&database.pool, &claude, tenant, recipe, None).await.unwrap(), 0);
 
-        let tagged: Vec<i32> = sqlx::query_scalar("SELECT tag_id FROM recipe_tags WHERE recipe_id = $1")
-            .bind(recipe)
-            .fetch_all(&database.pool)
-            .await
-            .unwrap();
+        let tagged: Vec<i32> =
+            sqlx::query_scalar("SELECT tag_id FROM recipe_tags WHERE recipe_id = $1").bind(recipe).fetch_all(&database.pool).await.unwrap();
         assert_eq!(tagged, [soup]);
         assert_eq!(seen.lock().unwrap().len(), 1, "an already categorized recipe costs nothing");
     }

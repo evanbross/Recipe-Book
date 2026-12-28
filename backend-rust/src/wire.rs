@@ -9,10 +9,7 @@ pub fn naive_timestamp<S: Serializer>(value: &NaiveDateTime, serializer: S) -> R
     serializer.serialize_str(&format_naive(value))
 }
 
-pub fn naive_timestamp_option<S: Serializer>(
-    value: &Option<NaiveDateTime>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
+pub fn naive_timestamp_option<S: Serializer>(value: &Option<NaiveDateTime>, serializer: S) -> Result<S::Ok, S::Error> {
     match value {
         Some(value) => naive_timestamp(value, serializer),
         None => serializer.serialize_none(),

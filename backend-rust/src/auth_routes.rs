@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
 use crate::auth::{
-    AUTH_METHOD_GOOGLE, AuthContext, REAUTH_REQUIRED, authenticate, clearing_cookie, create_session, delete_session,
-    mark_reauthenticated, oauth_cookie, started_oauth_flow, require_app_origin, require_recent_auth, session_cookie, session_token,
+    AUTH_METHOD_GOOGLE, AuthContext, REAUTH_REQUIRED, authenticate, clearing_cookie, create_session, delete_session, mark_reauthenticated,
+    oauth_cookie, require_app_origin, require_recent_auth, session_cookie, session_token, started_oauth_flow,
 };
 use crate::error::ApiError;
 use crate::extract::{ValidPath, ValidQuery};
@@ -112,13 +112,7 @@ pub async fn google_link(State(state): State<AppState>, auth: AuthContext) -> Re
 /// Proves it's you again with Google: `max_age=0` makes Google ask for the password.
 pub async fn reauth_google(State(state): State<AppState>, auth: AuthContext) -> Response {
     let on_error = to_settings(&state, "error=not_configured");
-    start_google(
-        &state,
-        Purpose::Reauth,
-        on_error,
-        Some((auth.user_id, auth.session_id)),
-        &[("prompt", "login"), ("max_age", "0")],
-    )
+    start_google(&state, Purpose::Reauth, on_error, Some((auth.user_id, auth.session_id)), &[("prompt", "login"), ("max_age", "0")])
 }
 
 #[derive(Deserialize)]
@@ -171,7 +165,14 @@ pub async fn callback(
             match sign_in::sign_in(&mut transaction, &state.config.auth, &identity).await {
                 Ok((user_id, tenant_id)) => {
                     transaction.commit().await?;
-                    Ticket { browser_state, purpose: Purpose::SignIn, user_id, tenant_id: Some(tenant_id), session_id: None, identity: None }
+                    Ticket {
+                        browser_state,
+                        purpose: Purpose::SignIn,
+                        user_id,
+                        tenant_id: Some(tenant_id),
+                        session_id: None,
+                        identity: None,
+                    }
                 }
                 Err(SignInError::Refused(refusal)) => {
                     transaction.rollback().await?;
@@ -195,15 +196,19 @@ pub async fn callback(
             {
                 return Ok(failure(&state, flow.purpose, refusal));
             }
-            Ticket { browser_state, purpose: flow.purpose, user_id, tenant_id: None, session_id: Some(session_id), identity: Some(identity) }
+            Ticket {
+                browser_state,
+                purpose: flow.purpose,
+                user_id,
+                tenant_id: None,
+                session_id: Some(session_id),
+                identity: Some(identity),
+            }
         }
     };
 
     let ticket = state.google.tickets.put(ticket);
-    Ok(Redirect::to(&format!(
-        "{}{}/auth/complete?ticket={ticket}",
-        state.config.auth.public_url, state.config.api_public_prefix
-    )))
+    Ok(Redirect::to(&format!("{}{}/auth/complete?ticket={ticket}", state.config.auth.public_url, state.config.api_public_prefix)))
 }
 
 async fn exchange(state: &AppState, code: &str, flow: &FlowState) -> Result<GoogleIdentity, crate::google_oauth::GoogleError> {
@@ -215,14 +220,12 @@ async fn exchange(state: &AppState, code: &str, flow: &FlowState) -> Result<Goog
 /// Why a Google re-auth doesn't count, or `None` if it does: it must be one of the user's
 /// own linked Google accounts, and the password typed just now.
 async fn reauth_refusal(state: &AppState, user_id: i32, identity: &GoogleIdentity) -> Result<Option<&'static str>, ApiError> {
-    let linked: Option<i32> = sqlx::query_scalar(
-        "SELECT id FROM user_identities WHERE user_id = $1 AND provider = $2 AND subject = $3",
-    )
-    .bind(user_id)
-    .bind(sign_in::PROVIDER_GOOGLE)
-    .bind(&identity.subject)
-    .fetch_optional(&state.pool)
-    .await?;
+    let linked: Option<i32> = sqlx::query_scalar("SELECT id FROM user_identities WHERE user_id = $1 AND provider = $2 AND subject = $3")
+        .bind(user_id)
+        .bind(sign_in::PROVIDER_GOOGLE)
+        .bind(&identity.subject)
+        .fetch_optional(&state.pool)
+        .await?;
     if linked.is_none() {
         tracing::info!("Google re-auth by an account not linked to user {user_id}.");
         return Ok(Some("reauth_wrong_account"));
@@ -265,14 +268,8 @@ pub async fn complete(
             return Err(ApiError::Database(sqlx::Error::RowNotFound));
         };
         let mut connection = state.pool.acquire().await?;
-        let token = create_session(
-            &mut connection,
-            ticket.user_id,
-            tenant_id,
-            AUTH_METHOD_GOOGLE,
-            state.config.auth.session_lifetime_days,
-        )
-        .await?;
+        let token =
+            create_session(&mut connection, ticket.user_id, tenant_id, AUTH_METHOD_GOOGLE, state.config.auth.session_lifetime_days).await?;
         let cookie = session_cookie(&token, &state.config.auth);
         let home = Redirect::to(&format!("{}/", state.config.auth.public_url));
         return Ok(([(SET_COOKIE, cookie)], home).into_response());
@@ -329,14 +326,8 @@ pub struct MeOut {
 }
 
 pub async fn me(State(state): State<AppState>, auth: AuthContext) -> Result<Json<MeOut>, ApiError> {
-    let user = sqlx::query_as("SELECT id, email, display_name FROM users WHERE id = $1")
-        .bind(auth.user_id)
-        .fetch_one(&state.pool)
-        .await?;
-    let household = sqlx::query_as("SELECT id, name FROM tenants WHERE id = $1")
-        .bind(auth.tenant_id.0)
-        .fetch_one(&state.pool)
-        .await?;
+    let user = sqlx::query_as("SELECT id, email, display_name FROM users WHERE id = $1").bind(auth.user_id).fetch_one(&state.pool).await?;
+    let household = sqlx::query_as("SELECT id, name FROM tenants WHERE id = $1").bind(auth.tenant_id.0).fetch_one(&state.pool).await?;
     Ok(Json(MeOut { user, household, role: auth.role, is_admin: auth.is_admin }))
 }
 
@@ -463,8 +454,7 @@ mod tests {
     /// Follows the ticket to `/auth/complete`; returns the session token it set.
     async fn complete(world: &World, callback_target: &str) -> String {
         let ticket = query_of(callback_target, "ticket");
-        let (status, headers, _) =
-            send_raw(&world.app, Method::GET, &format!("/auth/complete?ticket={ticket}"), None, None, None).await;
+        let (status, headers, _) = send_raw(&world.app, Method::GET, &format!("/auth/complete?ticket={ticket}"), None, None, None).await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert_eq!(location(&headers), format!("{APP}/"));
         cookie_token(&headers).expect("a session cookie")
@@ -540,10 +530,7 @@ mod tests {
         assert_eq!(me["role"], "owner");
         assert_eq!(me["is_admin"], false);
         // The token is stored hashed, never raw.
-        let stored: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM user_sessions")
-            .fetch_all(&world.db.pool)
-            .await
-            .unwrap();
+        let stored: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM user_sessions").fetch_all(&world.db.pool).await.unwrap();
         assert_eq!(stored, [crate::auth::hash_session_token(&token)]);
         let method: String = sqlx::query_scalar("SELECT auth_method FROM user_sessions").fetch_one(&world.db.pool).await.unwrap();
         assert_eq!(method, "google");
@@ -568,8 +555,7 @@ mod tests {
         assert_eq!(location(&second.1), format!("{APP}/login?error=expired"));
         assert!(second.1.get(SET_COOKIE).is_none());
         // The OAuth state is single-use too.
-        let replay =
-            send_raw(&world.app, Method::GET, &format!("/auth/callback?code=abc&state={oauth_state}"), None, None, None).await;
+        let replay = send_raw(&world.app, Method::GET, &format!("/auth/callback?code=abc&state={oauth_state}"), None, None, None).await;
         assert_eq!(location(&replay.1), format!("{APP}/login?error=expired"));
     }
 
@@ -578,11 +564,9 @@ mod tests {
     async fn the_second_allowlisted_user_is_a_member_not_an_owner() {
         let world = world(&["cook@example.com", "second@example.com"]).await;
         let first = complete(&world, &through_google(&world, json!({})).await).await;
-        let second = complete(
-            &world,
-            &through_google(&world, json!({"sub": "google-sub-2", "email": "second@example.com", "name": null})).await,
-        )
-        .await;
+        let second =
+            complete(&world, &through_google(&world, json!({"sub": "google-sub-2", "email": "second@example.com", "name": null})).await)
+                .await;
 
         assert_eq!(get(&world.app, "/auth/me", Some(&first)).await.1["role"], "owner");
         let (_, me) = get(&world.app, "/auth/me", Some(&second)).await;
@@ -768,10 +752,7 @@ mod tests {
         // Signed out: 401 before anything else. A foreign origin is refused before the re-auth check.
         assert_eq!(send(&world.app, Method::DELETE, &path(only), None, Some(APP), None).await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(delete(only, None).await, (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"})));
-        assert_eq!(
-            delete(only, Some("chrome-extension://abc")).await,
-            (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"}))
-        );
+        assert_eq!(delete(only, Some("chrome-extension://abc")).await, (StatusCode::FORBIDDEN, json!({"detail": "untrusted_origin"})));
         // Last method, someone else's row, and a row that doesn't exist.
         assert_eq!(delete(only, Some(APP)).await, (StatusCode::CONFLICT, json!({"detail": "last_method"})));
         assert_eq!(delete(theirs, Some(APP)).await, (StatusCode::NOT_FOUND, json!({"detail": "not_found"})));
@@ -875,8 +856,7 @@ mod tests {
             .await
             .unwrap();
 
-        let (to_google, wrong_account) =
-            session_flow(&world, "/auth/reauth/google", &me.token, json!({"sub": "someone-else"})).await;
+        let (to_google, wrong_account) = session_flow(&world, "/auth/reauth/google", &me.token, json!({"sub": "someone-else"})).await;
         assert_eq!((query_of(&to_google, "prompt").as_str(), query_of(&to_google, "max_age").as_str()), ("login", "0"));
         assert_eq!(wrong_account, format!("{APP}/settings?error=reauth_wrong_account"));
         let (_, stale_login) =

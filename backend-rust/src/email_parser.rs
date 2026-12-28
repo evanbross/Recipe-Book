@@ -124,7 +124,12 @@ pub async fn parse_recipe_from_page(claude: &ClaudeClient, url: &str, page_text:
 
 // ai: claude-sonnet-5-5 | 2026-12-19
 /// A recipe from an email's text, or `None` if the email has none.
-pub async fn parse_recipe_from_email(claude: &ClaudeClient, subject: &str, sender: &str, body: &str) -> Result<Option<CaptureResult>, ClaudeError> {
+pub async fn parse_recipe_from_email(
+    claude: &ClaudeClient,
+    subject: &str,
+    sender: &str,
+    body: &str,
+) -> Result<Option<CaptureResult>, ClaudeError> {
     let email_text = format!("From: {sender}\nSubject: {subject}\n\n{}", clip(body));
     let reply = request_extraction(claude, &format!("Email:\n{email_text}")).await.inspect_err(|error| {
         tracing::warn!("Claude API error parsing email {subject:?}: {error}");
@@ -164,7 +169,9 @@ mod tests {
     async fn claude_replying(text: &str) -> (ClaudeClient, crate::test_support::Seen) {
         let reply = json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"});
         let (url, seen) = fake_api(vec![(200, reply)]).await;
-        let claude = ClaudeClient::new(&ClaudeConfig { api_key: "sk-test".to_owned(), model: "claude-test-model".to_owned(), base_url: url }).unwrap();
+        let claude =
+            ClaudeClient::new(&ClaudeConfig { api_key: "sk-test".to_owned(), model: "claude-test-model".to_owned(), base_url: url })
+                .unwrap();
         (claude, seen)
     }
 
