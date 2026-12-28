@@ -98,6 +98,8 @@ export const scanForLinks = (data) => api.post('/capture/scan', data).then(r => 
 
 // ── Site import ────────────────────────────────────────────────────────────
 // Rust API only: the Python backend has no site import.
+export const getExcludeWords = () => api.get('/import/exclusions').then(r => r.data.words)
+export const saveExcludeWords = (words) => api.put('/import/exclusions', { words }).then(r => r.data.words)
 export const getSiteImports = () => api.get('/crawl').then(r => r.data)
 export const startSiteImport = (data) => api.post('/crawl', data).then(r => r.data)
 export const resumeSiteImport = (id, data) => api.post(`/crawl/${id}/run`, data).then(r => r.data)

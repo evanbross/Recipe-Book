@@ -16,6 +16,7 @@ mod email_parser;
 mod email_rules;
 mod email_scan;
 mod error;
+mod exclusions;
 mod extract;
 mod extraction;
 mod gmail;
