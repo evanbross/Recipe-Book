@@ -168,7 +168,7 @@ export default function EmailScanTab({ onRecipeImported }) {
           {isScanning ? 'Scanning…' : 'Scan Now'}
         </button>
         <p className={styles.hint}>
-          Scans your <strong>{emailSettings?.labels?.join(', ') ?? 'Cooking'}</strong> label{emailSettings?.labels?.length !== 1 ? 's' : ''} (all emails, including sublabels){emailSettings?.scan_inbox ? `, and inbox (last ${emailSettings?.inbox_lookback_days ?? 30} days)` : ''}.
+          Scans your <strong>{emailSettings?.labels?.join(', ') ?? 'Cooking'}</strong> label{emailSettings?.labels?.length !== 1 ? 's' : ''} (all emails, including sublabels){emailSettings?.scan_inbox ? `, and ${emailSettings?.inbox_unread_only === false ? '' : 'unread '}inbox mail (last ${emailSettings?.inbox_lookback_days ?? 30} days)` : ''}.
         </p>
       </div>
 

@@ -58,6 +58,7 @@ const KEY_AUTO_IMPORT: &str = "email_auto_import";
 const KEY_LABELS: &str = "email_scan_labels";
 const KEY_SCAN_INBOX: &str = "email_scan_inbox";
 const KEY_LOOKBACK_DAYS: &str = "email_inbox_lookback_days";
+const KEY_INBOX_UNREAD_ONLY: &str = "email_inbox_unread_only";
 const KEY_MAX_PER_FOLDER: &str = "email_scan_max_per_folder";
 /// The two lists are saved as JSON: a label name may hold a comma, and a rule is two fields.
 const KEY_IGNORED_LABELS: &str = "email_scan_ignored_labels";
@@ -385,6 +386,7 @@ pub struct EmailSettings {
     auto_import: bool,
     labels: Vec<String>,
     scan_inbox: bool,
+    inbox_unread_only: bool,
     inbox_lookback_days: i64,
     max_per_folder: i64,
     /// Labels (and their sublabels) never scanned, even when `labels` or a rule would reach
@@ -418,6 +420,7 @@ async fn load_settings(state: &AppState, tenant: TenantId) -> Result<EmailSettin
         auto_import: get_setting(&state.pool, tenant, KEY_AUTO_IMPORT, "true").await? == "true",
         labels: if labels.is_empty() { vec![DEFAULT_LABEL.to_owned()] } else { labels },
         scan_inbox: get_setting(&state.pool, tenant, KEY_SCAN_INBOX, "false").await? == "true",
+        inbox_unread_only: get_setting(&state.pool, tenant, KEY_INBOX_UNREAD_ONLY, "true").await? == "true",
         inbox_lookback_days: whole_number(
             &get_setting(&state.pool, tenant, KEY_LOOKBACK_DAYS, &defaults.inbox_lookback_days.to_string()).await?,
             defaults.inbox_lookback_days,
@@ -443,6 +446,7 @@ pub struct EmailSettingsUpdate {
     auto_import: Option<bool>,
     labels: Option<Vec<String>>,
     scan_inbox: Option<bool>,
+    inbox_unread_only: Option<bool>,
     inbox_lookback_days: Option<i64>,
     max_per_folder: Option<i64>,
     ignored_labels: Option<Vec<String>>,
@@ -475,6 +479,9 @@ pub async fn update_settings(
     }
     if let Some(value) = payload.scan_inbox {
         set_setting(&mut transaction, auth.tenant_id, KEY_SCAN_INBOX, flag(value)).await?;
+    }
+    if let Some(value) = payload.inbox_unread_only {
+        set_setting(&mut transaction, auth.tenant_id, KEY_INBOX_UNREAD_ONLY, flag(value)).await?;
     }
     if let Some(days) = payload.inbox_lookback_days {
         set_setting(&mut transaction, auth.tenant_id, KEY_LOOKBACK_DAYS, &days.to_string()).await?;
@@ -949,7 +956,7 @@ async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSet
 
     if settings.scan_inbox {
         in_folder("Listing: Inbox".to_owned());
-        let ids = gmail.list_inbox_messages(settings.inbox_lookback_days, &exclude).await.unwrap_or_else(|error| {
+        let ids = gmail.list_inbox_messages(settings.inbox_lookback_days, settings.inbox_unread_only, &exclude).await.unwrap_or_else(|error| {
             tracing::warn!("Email scan: failed to list inbox: {error}");
             Vec::new()
         });
@@ -1876,15 +1883,15 @@ mod tests {
     async fn settings_start_at_the_servers_defaults_change_one_field_at_a_time_and_belong_to_the_household() {
         let world = world("settings", vec![]).await;
         let other = world.db.signed_in("joneses", true).await;
-        let defaults = json!({"auto_import": true, "labels": ["Cooking"], "scan_inbox": false, "inbox_lookback_days": 30, "max_per_folder": 50, "ignored_labels": [], "sender_rules": []});
+        let defaults = json!({"auto_import": true, "labels": ["Cooking"], "scan_inbox": false, "inbox_unread_only": true, "inbox_lookback_days": 30, "max_per_folder": 50, "ignored_labels": [], "sender_rules": []});
         assert_eq!(world.call(Method::GET, "/email/settings").await, (StatusCode::OK, defaults));
 
         let (status, saved) = world.patch_settings(json!({"labels": [" Dinner ", "Cooking/Italian"], "scan_inbox": true, "max_per_folder": 0})).await;
 
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(saved, json!({"auto_import": true, "labels": ["Dinner", "Cooking/Italian"], "scan_inbox": true, "inbox_lookback_days": 30, "max_per_folder": 0, "ignored_labels": [], "sender_rules": []}));
-        let (_, more) = world.patch_settings(json!({"auto_import": false, "inbox_lookback_days": 7})).await;
-        assert_eq!((&more["auto_import"], &more["inbox_lookback_days"], &more["scan_inbox"]), (&json!(false), &json!(7), &json!(true)));
+        assert_eq!(saved, json!({"auto_import": true, "labels": ["Dinner", "Cooking/Italian"], "scan_inbox": true, "inbox_unread_only": true, "inbox_lookback_days": 30, "max_per_folder": 0, "ignored_labels": [], "sender_rules": []}));
+        let (_, more) = world.patch_settings(json!({"auto_import": false, "inbox_lookback_days": 7, "inbox_unread_only": false})).await;
+        assert_eq!((&more["auto_import"], &more["inbox_lookback_days"], &more["scan_inbox"], &more["inbox_unread_only"]), (&json!(false), &json!(7), &json!(true), &json!(false)));
         let (_, theirs) = send(&world.app, Method::GET, "/email/settings", Some(&other.token), None, None).await;
         assert_eq!(theirs["auto_import"], true, "another household still has the defaults");
         let (_, blank) = world.patch_settings(json!({"labels": ["", "  "]})).await;

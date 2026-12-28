@@ -173,6 +173,7 @@ def start_scan(db: Session = Depends(get_db)) -> dict[str, str]:
     labels = [lbl.strip() for lbl in raw_labels.split(",") if lbl.strip()] or ["Cooking"]
     scan_inbox = _get_setting(db, "email_scan_inbox", "false") == "true"
     lookback = int(_get_setting(db, "email_inbox_lookback_days", str(settings.email_scan_inbox_lookback_days)))
+    unread_only = _get_setting(db, "email_inbox_unread_only", "true") == "true"
     max_per_folder = int(_get_setting(db, "email_scan_max_per_folder", str(settings.email_scan_max_per_folder)))
 
     global _scan_owner_tenant_id
@@ -197,7 +198,7 @@ def start_scan(db: Session = Depends(get_db)) -> dict[str, str]:
 
     thread = threading.Thread(
         target=_run_scan,
-        args=(tenant_id, auto_import, labels, scan_inbox, lookback, max_per_folder),  # ai: claude-opus-5-5 | 2026-11-16
+        args=(tenant_id, auto_import, labels, scan_inbox, lookback, max_per_folder, unread_only),  # ai: claude-opus-5-5 | 2026-11-16
         daemon=True,
         name="email-scan",
     )
@@ -243,6 +244,7 @@ def get_settings(db: Session = Depends(get_db)) -> EmailSettings:
         auto_import=_get_setting(db, "email_auto_import", "true") == "true",
         labels=labels or ["Cooking"],
         scan_inbox=_get_setting(db, "email_scan_inbox", "false") == "true",
+        inbox_unread_only=_get_setting(db, "email_inbox_unread_only", "true") == "true",
         inbox_lookback_days=int(
             _get_setting(db, "email_inbox_lookback_days", str(settings.email_scan_inbox_lookback_days))
         ),
@@ -260,6 +262,8 @@ def update_settings(payload: EmailSettingsUpdate, db: Session = Depends(get_db))
         _set_setting(db, "email_scan_labels", ",".join(payload.labels))
     if payload.scan_inbox is not None:
         _set_setting(db, "email_scan_inbox", "true" if payload.scan_inbox else "false")
+    if payload.inbox_unread_only is not None:
+        _set_setting(db, "email_inbox_unread_only", "true" if payload.inbox_unread_only else "false")
     if payload.inbox_lookback_days is not None:
         _set_setting(db, "email_inbox_lookback_days", str(payload.inbox_lookback_days))
     if payload.max_per_folder is not None:
@@ -367,6 +371,7 @@ def _run_scan(
     scan_inbox: bool,
     lookback_days: int,
     max_per_folder: int,
+    inbox_unread_only: bool = True,
 ) -> None:
     """
     Scan configured Gmail labels (recursively including sublabels) and optionally the
@@ -418,7 +423,7 @@ def _run_scan(
             with _scan_lock:
                 _scan_status["current_folder"] = "Listing: Inbox"
             try:
-                inbox_msgs = gmail.list_inbox_messages(lookback_days)
+                inbox_msgs = gmail.list_inbox_messages(lookback_days, inbox_unread_only)
             except Exception as exc:
                 logger.warning("Email scan: failed to list inbox: %s", exc)
                 inbox_msgs = []

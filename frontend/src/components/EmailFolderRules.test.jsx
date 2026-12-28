@@ -25,7 +25,7 @@ const FOLDERS = [
 function setup(props = {}) {
   const handlers = { onLabelsChange: vi.fn(), onIgnoredLabelsChange: vi.fn(), onSenderRulesChange: vi.fn() }
   const view = renderWithProviders(
-    <EmailFolderRules labels={[]} ignoredLabels={[]} senderRules={[]} {...handlers} {...props} />,
+    <EmailFolderRules labels={[]} ignoredLabels={[]} senderRules={[]} inbox={{ scan: false, unreadOnly: true, lookback: '30' }} onInboxChange={() => {}} {...handlers} {...props} />,
   )
   return { ...handlers, ...view }
 }

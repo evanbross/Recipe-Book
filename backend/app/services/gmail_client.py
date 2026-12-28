@@ -126,9 +126,11 @@ class GmailClient:
         logger.info("Found %d messages in label %r.", len(messages), label_name)
         return messages
 
-    def list_inbox_messages(self, lookback_days: int) -> list[dict[str, Any]]:
-        """List recent unread inbox messages within the lookback window."""
-        query = f"in:inbox is:unread newer_than:{lookback_days}d"
+    # ai: claude-sonnet-5-6 | 2026-12-28
+    def list_inbox_messages(self, lookback_days: int, unread_only: bool) -> list[dict[str, Any]]:
+        """List inbox messages within the lookback window, only the unread ones if asked."""
+        unread = " is:unread" if unread_only else ""
+        query = f"in:inbox{unread} newer_than:{lookback_days}d"
         logger.info("Gmail inbox query: %s", query)
 
         messages: list[dict] = []

@@ -24,6 +24,7 @@ const SAVED = {
   auto_import: false,
   labels: ['Dinner', 'Baking'],
   scan_inbox: true,
+  inbox_unread_only: true,
   inbox_lookback_days: 14,
   max_per_folder: 25,
   ignored_labels: ['Newsletters'],
@@ -61,7 +62,8 @@ describe('Settings — email scan form', () => {
     expect(await screen.findByLabelText('Inbox lookback')).toHaveValue(14)
     expect(screen.getByLabelText('Max per folder')).toHaveValue(25)
     expect(screen.getByRole('checkbox', { name: /Auto-import/ })).not.toBeChecked()
-    expect(screen.getByRole('checkbox', { name: /Scan Inbox/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Inbox' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Only unread mail' })).toBeChecked()
     expect(screen.getByRole('button', { name: 'Remove Dinner' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remove Baking' })).toBeInTheDocument()
   })
@@ -73,10 +75,11 @@ describe('Settings — email scan form', () => {
 
     await user.clear(lookback)
     await user.type(lookback, '7')
+    await user.click(screen.getByRole('checkbox', { name: 'Only unread mail' }))
     await user.click(screen.getByRole('button', { name: 'Remove Baking' }))
     await user.click(screen.getByRole('button', { name: /Save Settings/ }))
 
-    await waitFor(() => expect(updatePayloads()).toEqual([{ ...SAVED, labels: ['Dinner'], inbox_lookback_days: 7 }]))
+    await waitFor(() => expect(updatePayloads()).toEqual([{ ...SAVED, labels: ['Dinner'], inbox_lookback_days: 7, inbox_unread_only: false }]))
   })
 
   // ai: claude-sonnet-5-5 | 2026-12-19

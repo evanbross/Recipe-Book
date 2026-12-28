@@ -238,6 +238,7 @@ class EmailSettings(BaseModel):
     auto_import: bool = True
     labels: list[str] = ["Cooking"]
     scan_inbox: bool = False
+    inbox_unread_only: bool = True
     inbox_lookback_days: int = 30
     max_per_folder: int = 50
 
@@ -245,6 +246,7 @@ class EmailSettingsUpdate(BaseModel):
     auto_import: Optional[bool] = None
     labels: Optional[list[str]] = None
     scan_inbox: Optional[bool] = None
+    inbox_unread_only: Optional[bool] = None
     # ai: claude-opus-5-5 | 2026-11-13
     inbox_lookback_days: Optional[int] = Field(default=None, ge=1)
     max_per_folder: Optional[int] = Field(default=None, ge=0)  # 0 = unlimited

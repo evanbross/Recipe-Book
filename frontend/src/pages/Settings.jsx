@@ -80,6 +80,7 @@ export default function Settings() {
   const [senderRules, setSenderRules] = useState([])
   const [scanInbox, setScanInbox] = useState(false)
   const [lookback, setLookback] = useState('30')
+  const [inboxUnreadOnly, setInboxUnreadOnly] = useState(true)
   const [maxPerFolder, setMaxPerFolder] = useState('50')
   const [settingsSaved, setSettingsSaved] = useState(false)
 
@@ -96,6 +97,7 @@ export default function Settings() {
     setSenderRules(emailSettings.sender_rules ?? [])
     setScanInbox(emailSettings.scan_inbox ?? false)
     setLookback(String(emailSettings.inbox_lookback_days))
+    setInboxUnreadOnly(emailSettings.inbox_unread_only ?? true)
     setMaxPerFolder(String(emailSettings.max_per_folder ?? 50))
   }
 
@@ -141,6 +143,13 @@ export default function Settings() {
   })
 
   // ── Handlers ──────────────────────────────────────────────────────────────
+  // ai: claude-sonnet-5-6 | 2026-12-28
+  const changeInbox = (change) => {
+    if ('scan' in change) setScanInbox(change.scan)
+    if ('unreadOnly' in change) setInboxUnreadOnly(change.unreadOnly)
+    if ('lookback' in change) setLookback(change.lookback)
+  }
+
   const handleSaveSettings = (e) => {
     e.preventDefault()
     const days = parseInt(lookback, 10)
@@ -159,6 +168,7 @@ export default function Settings() {
       ignored_labels: ignoredLabels,
       sender_rules: senderRules,
       scan_inbox: scanInbox,
+      inbox_unread_only: inboxUnreadOnly,
       inbox_lookback_days: days,
       max_per_folder: cap,
     })
@@ -329,36 +339,9 @@ export default function Settings() {
                 onLabelsChange={setLabels}
                 onIgnoredLabelsChange={setIgnoredLabels}
                 onSenderRulesChange={setSenderRules}
+                inbox={{ scan: scanInbox, unreadOnly: inboxUnreadOnly, lookback }}
+                onInboxChange={changeInbox}
               />
-
-              <label className={styles.checkRow}>
-                <input
-                  type="checkbox"
-                  checked={scanInbox}
-                  onChange={e => setScanInbox(e.target.checked)}
-                />
-                <span>
-                  <strong>Scan Inbox</strong> — also check recent inbox emails for recipes
-                </span>
-              </label>
-
-              {scanInbox && (
-                <div className={styles.fieldRow}>
-                  <label className={styles.fieldLabel} htmlFor="scan-lookback">Inbox lookback</label>
-                  <div className={styles.numberRow}>
-                    <input
-                      id="scan-lookback"
-                      className={`input ${styles.fieldInputShort}`}
-                      type="number"
-                      min="1"
-                      max="365"
-                      value={lookback}
-                      onChange={e => setLookback(e.target.value)}
-                    />
-                    <span className={styles.unit}>days</span>
-                  </div>
-                </div>
-              )}
 
               <div className={styles.fieldRow}>
                 <label className={styles.fieldLabel} htmlFor="scan-max-per-folder">Max per folder</label>
