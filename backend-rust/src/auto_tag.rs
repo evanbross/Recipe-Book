@@ -1,6 +1,7 @@
 //! Putting new recipes into categories: Claude picks from the household's own tags (never the
 //! "Source" ones), so editing the tag list changes what gets assigned. A recipe that already
-//! has such a tag is left alone. `recipe-api categorize` does the recipes already in the book.
+//! has such a tag is left alone. `recipe-api categorize` does the recipes already in the book, and
+//! `categorize --tags "Asian,German"` offers just those (newly made) tags to every recipe.
 
 use std::collections::HashSet;
 
@@ -31,11 +32,29 @@ pub fn spawn(state: &AppState, tenant: TenantId, recipe_ids: Vec<i32>) {
     tokio::spawn(async move {
         let _turn = QUEUE.lock().await;
         for recipe_id in recipe_ids {
-            if let Err(error) = categorize(&pool, &claude, tenant, recipe_id).await {
+            if let Err(error) = categorize(&pool, &claude, tenant, recipe_id, None).await {
                 tracing::warn!("Could not categorize recipe {recipe_id}: {error}");
             }
         }
     });
+}
+
+fn same_name(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.to_lowercase()
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-28
+/// The arguments after `categorize`: none, or `--tags "Name,Name"`.
+pub fn parse_only(arguments: &[String]) -> Result<Option<Vec<String>>, String> {
+    let usage = || "usage: recipe-api categorize [--tags \"Name,Name\"]".to_owned();
+    match arguments {
+        [] => Ok(None),
+        [flag, list] if flag == "--tags" => {
+            let names: Vec<String> = list.split(',').map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()).collect();
+            if names.is_empty() { Err(usage()) } else { Ok(Some(names)) }
+        }
+        _ => Err(usage()),
+    }
 }
 
 /// The household's tags a recipe can be categorized with: all but the source names.
@@ -55,17 +74,30 @@ async fn category_tags(pool: &PgPool, tenant: TenantId) -> Result<Vec<TagOut>, s
 }
 
 // ai: claude-sonnet-5-6 | 2026-12-28
-/// Tags one recipe; returns how many tags it was given.
-pub async fn categorize(pool: &PgPool, claude: &ClaudeClient, tenant: TenantId, recipe_id: i32) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
-    let tags = category_tags(pool, tenant).await?;
+/// Tags one recipe; returns how many tags it was given. With `only`, just the tags of those
+/// names are offered, also to a recipe that already has others; without, every category tag,
+/// to a recipe that has none. Tags are only ever added.
+pub async fn categorize(
+    pool: &PgPool,
+    claude: &ClaudeClient,
+    tenant: TenantId,
+    recipe_id: i32,
+    only: Option<&[String]>,
+) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+    let mut tags = category_tags(pool, tenant).await?;
+    if let Some(names) = only {
+        tags.retain(|tag| names.iter().any(|name| same_name(name, tag.name())));
+    }
     let allowed: Vec<i32> = tags.iter().map(TagOut::id).collect();
     let recipe: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT title, description, ingredients FROM recipes WHERE id = $1 AND tenant_id = $2 \
-         AND NOT EXISTS (SELECT 1 FROM recipe_tags WHERE recipe_id = recipes.id AND tag_id = ANY($3))",
+         AND (SELECT count(*) FROM recipe_tags WHERE recipe_id = recipes.id AND tag_id = ANY($3)) < $4",
     )
     .bind(recipe_id)
     .bind(tenant.0)
     .bind(&allowed)
+    // Nothing to ask when it has every named tag; in the general run, when it has any tag.
+    .bind(if only.is_some() { allowed.len() as i64 } else { 1 })
     .fetch_optional(pool)
     .await?;
     let Some((title, description, ingredients)) = recipe.filter(|_| !allowed.is_empty()) else {
@@ -116,16 +148,29 @@ async fn seed_starter_tags(pool: &PgPool, tenant: TenantId) -> Result<(), sqlx::
 
 // ai: claude-sonnet-5-6 | 2026-12-28
 /// `recipe-api categorize`: every household with recipes gets category tags (the starter set
-/// if it has none), and each recipe without one is categorized. Safe to run again.
-pub async fn categorize_all(pool: &PgPool, claude: &ClaudeClient) -> Result<(), sqlx::Error> {
+/// if it has none), and each recipe without one is categorized. Safe to run again. With `only`
+/// (`--tags`), nothing is seeded and every recipe is offered just those tags.
+pub async fn categorize_all(pool: &PgPool, claude: &ClaudeClient, only: Option<&[String]>) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(names) = only {
+        // A misspelt name would otherwise do nothing, or less than asked, without saying so.
+        let known: Vec<String> = sqlx::query_scalar(
+            "SELECT t.name FROM tags t LEFT JOIN tag_categories c ON c.id = t.category_id WHERE c.slug IS DISTINCT FROM $1",
+        )
+        .bind(SOURCE_CATEGORY_SLUG)
+        .fetch_all(pool)
+        .await?;
+        if let Some(unknown) = names.iter().find(|name| !known.iter().any(|tag| same_name(name, tag))) {
+            return Err(format!("There is no tag named {unknown:?}. Nothing was changed.").into());
+        }
+    }
     let recipes: Vec<(i32, i32)> = sqlx::query_as("SELECT tenant_id, id FROM recipes ORDER BY tenant_id, id").fetch_all(pool).await?;
     let (mut tagged, mut failed, mut seeded) = (0, 0, HashSet::new());
     for (tenant_id, recipe_id) in recipes {
         let tenant = TenantId(tenant_id);
-        if seeded.insert(tenant_id) {
+        if only.is_none() && seeded.insert(tenant_id) {
             seed_starter_tags(pool, tenant).await?;
         }
-        match categorize(pool, claude, tenant, recipe_id).await {
+        match categorize(pool, claude, tenant, recipe_id, only).await {
             Ok(0) => {}
             Ok(_) => tagged += 1,
             Err(error) => {
@@ -166,8 +211,8 @@ mod tests {
         let claude = claude_at(&url);
         let tenant = TenantId(me.tenant_id);
 
-        assert_eq!(categorize(&database.pool, &claude, tenant, recipe).await.unwrap(), 1);
-        assert_eq!(categorize(&database.pool, &claude, tenant, recipe).await.unwrap(), 0);
+        assert_eq!(categorize(&database.pool, &claude, tenant, recipe, None).await.unwrap(), 1);
+        assert_eq!(categorize(&database.pool, &claude, tenant, recipe, None).await.unwrap(), 0);
 
         let tagged: Vec<i32> = sqlx::query_scalar("SELECT tag_id FROM recipe_tags WHERE recipe_id = $1")
             .bind(recipe)
@@ -176,6 +221,47 @@ mod tests {
             .unwrap();
         assert_eq!(tagged, [soup]);
         assert_eq!(seen.lock().unwrap().len(), 1, "an already categorized recipe costs nothing");
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    #[test]
+    fn only_a_tag_list_or_nothing_is_accepted_after_categorize() {
+        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+
+        assert_eq!(parse_only(&[]), Ok(None));
+        assert_eq!(parse_only(&words(&["--tags", "Asian, Smoked Meats,"])), Ok(Some(words(&["Asian", "Smoked Meats"]))));
+        for wrong in [&["--tag", "Asian"][..], &["--tags"], &["--tags", " , "]] {
+            assert!(parse_only(&words(wrong)).is_err(), "{wrong:?}");
+        }
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn a_named_new_tag_is_offered_alone_to_an_already_tagged_recipe() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let kind = database.category(me.tenant_id, "Dish Type", "dish-type").await;
+        let soup = database.tag(me.tenant_id, Some(kind), "Soup", "soup").await;
+        let asian = database.tag(me.tenant_id, None, "Asian", "asian").await;
+        let recipe = database.recipe(me.tenant_id, "Wonton Soup", None, &[soup]).await;
+        let reply = json!({
+            "content": [{"type": "text", "text": format!("{{\"existing_tag_ids\": [{asian}]}}")}],
+            "stop_reason": "end_turn"
+        });
+        let (url, seen) = fake_api(vec![(200, reply)]).await;
+        let claude = claude_at(&url);
+        let tenant = TenantId(me.tenant_id);
+        let only = vec!["asian".to_owned()];
+
+        assert_eq!(categorize(&database.pool, &claude, tenant, recipe, Some(&only)).await.unwrap(), 1);
+        assert_eq!(categorize(&database.pool, &claude, tenant, recipe, Some(&only)).await.unwrap(), 0);
+
+        let prompt = seen.lock().unwrap()[0].1["messages"][0]["content"].as_str().unwrap().to_owned();
+        assert!(prompt.contains("Asian") && !prompt.contains("Dish Type: Soup"), "{prompt}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let misspelt = categorize_all(&database.pool, &claude, Some(&["Asain".to_owned()])).await;
+        assert!(misspelt.unwrap_err().to_string().contains("Asain"));
     }
 
     // ai: claude-sonnet-5-6 | 2026-12-28

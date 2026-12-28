@@ -145,8 +145,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
     // ai: claude-sonnet-5-6 | 2026-12-28
-    if std::env::args().nth(1).as_deref() == Some("categorize") {
-        auto_tag::categorize_all(&pool, &claude).await?;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "categorize"
+    {
+        let only = auto_tag::parse_only(rest)?;
+        auto_tag::categorize_all(&pool, &claude, only.as_deref()).await?;
         return Ok(());
     }
     let listener = if standalone {

@@ -117,6 +117,14 @@ docker compose exec api recipe-api categorize
 
 It skips recipes that already have a category, so it is safe to run again.
 
+After adding tags of your own, offer just those to every recipe, including ones already categorized:
+
+```
+docker compose exec api recipe-api categorize --tags "Asian,Smoked Meats"
+```
+
+This only adds the named tags, one paid call per recipe that doesn't have all of them yet.
+
 ## Backups
 
 `./backup.sh` writes `backups/<UTC time>/` holding `database.dump` (Postgres custom format) and
