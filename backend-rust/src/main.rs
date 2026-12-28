@@ -34,6 +34,7 @@ mod passkey_routes;
 mod password_routes;
 mod passwords;
 mod recipes;
+mod repair;
 mod search;
 mod sign_in;
 mod slug;
@@ -146,6 +147,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     {
         let only = auto_tag::parse_only(rest)?;
         auto_tag::categorize_all(&pool, &claude, only.as_deref()).await?;
+        return Ok(());
+    }
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    if arguments.first().is_some_and(|command| command == "repair-instructions") {
+        repair::run(&pool, arguments.get(1).map(String::as_str)).await?;
         return Ok(());
     }
     let listener = if standalone { listener::bind_exact(preferred_port).await? } else { listener::bind_first_free(preferred_port).await? };

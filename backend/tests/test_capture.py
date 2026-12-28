@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import models
 from app.schemas import CaptureResult
 from app.services.claude_client import ClaudeRefusalError
+from app.services.vision import extract_from_jsonld
 
 
 @pytest.fixture()
@@ -355,3 +356,17 @@ def test_capture_image_recipe_id_tagged_after_commit(client, capture_result):
     recipe_id = response.json()["id"]
     assert recipe_id > 0
     mock_tag.assert_called_once_with("originals/xyz.jpg", "thumbnails/xyz.jpg", recipe_id)
+
+
+# ai: claude-sonnet-5-6 | 2026-12-28
+def test_jsonld_sections_keep_their_steps() -> None:
+    steps = [{"@type": "HowToStep", "text": "Soak."}, {"@type": "HowToStep", "text": "Drain."}]
+    result = extract_from_jsonld({
+        "name": "Noodles",
+        "recipeInstructions": [
+            {"@type": "HowToSection", "name": "Prepare:", "itemListElement": steps},
+            {"@type": "HowToSection", "name": "Finish", "itemListElement": [{"@type": "HowToStep", "text": "Fry."}]},
+        ],
+    })
+
+    assert result.instructions == "Prepare:\n1. Soak.\n2. Drain.\nFinish:\n1. Fry."

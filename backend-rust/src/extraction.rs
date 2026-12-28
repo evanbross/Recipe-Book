@@ -115,35 +115,57 @@ fn jsonld_ingredients(value: Option<&Value>) -> Option<String> {
     }
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-28
+/// Steps numbered by their position among all items, as in Python, even ones that give no text.
+/// A section (`HowToSection`) becomes a heading line ending in ":" followed by its own steps,
+/// numbered from 1.
+fn instruction_lines(items: &[Value]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (index, step) in items.iter().enumerate() {
+        let number = index + 1;
+        let text_of = |fields: &serde_json::Map<String, Value>, key: &str| fields.get(key).filter(|value| is_truthy(value)).map(python_str);
+        match step {
+            Value::String(text) => lines.push(format!("{number}. {text}")),
+            Value::Object(fields) => {
+                match fields.get("itemListElement").and_then(Value::as_array).filter(|children| !children.is_empty()) {
+                    Some(children) => {
+                        let name = text_of(fields, "name").unwrap_or_default();
+                        let heading = name.trim().trim_end_matches([':', '.', ' ']);
+                        if !heading.is_empty() {
+                            lines.push(format!("{heading}:"));
+                        }
+                        lines.extend(instruction_lines(children));
+                    }
+                    None => {
+                        let text = text_of(fields, "text").or_else(|| text_of(fields, "name")).unwrap_or_default();
+                        lines.push(format!("{number}. {text}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    lines
+}
+
 fn jsonld_instructions(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::String(text) => Some(text.trim().to_owned()).filter(|text| !text.is_empty()),
-        Value::Array(items) => {
-            // Numbered by position among all items, as in Python, even ones that give no text.
-            let steps: Vec<String> = items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, step)| {
-                    let number = index + 1;
-                    match step {
-                        Value::String(text) => Some(format!("{number}. {text}")),
-                        Value::Object(fields) => {
-                            let text = ["text", "name"]
-                                .iter()
-                                .filter_map(|key| fields.get(*key))
-                                .find(|value| is_truthy(value))
-                                .map(python_str)
-                                .unwrap_or_default();
-                            Some(format!("{number}. {text}"))
-                        }
-                        _ => None,
-                    }
-                })
-                .collect();
-            Some(steps.join("\n")).filter(|text| !text.is_empty())
-        }
+        Value::Array(items) => Some(instruction_lines(items).join("\n")).filter(|text| !text.is_empty()),
         _ => None,
     }
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-28
+/// What the reader made of a page's steps before it looked inside sections (see `repair`).
+pub fn flat_instructions(recipe: &Value) -> Option<String> {
+    let mut steps = recipe.get("recipeInstructions")?.clone();
+    for step in steps.as_array_mut().into_iter().flatten() {
+        if let Some(fields) = step.as_object_mut() {
+            fields.remove("itemListElement");
+        }
+    }
+    jsonld_instructions(Some(&steps))
 }
 
 fn jsonld_servings(value: Option<&Value>) -> Option<String> {

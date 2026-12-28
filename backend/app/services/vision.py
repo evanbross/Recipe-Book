@@ -58,19 +58,35 @@ def _jsonld_ingredients(value: object) -> str | None:
     return "\n".join(str(i) for i in value) or None
 
 
+# ai: claude-sonnet-5-6 | 2026-12-28
+def _instruction_lines(items: list[object]) -> list[str]:
+    """Steps numbered by their position. A section (HowToSection) becomes a heading line
+    ending in ":" followed by its own steps, numbered from 1."""
+    lines: list[str] = []
+    for i, step in enumerate(items, 1):
+        if isinstance(step, str):
+            lines.append(f"{i}. {step}")
+        elif isinstance(step, dict):
+            children = step.get("itemListElement")
+            if isinstance(children, list) and children:
+                heading = str(step.get("name") or "").strip().rstrip(":. ")
+                if heading:
+                    lines.append(f"{heading}:")
+                lines.extend(_instruction_lines(children))
+            else:
+                text = step.get("text") or step.get("name") or ""
+                lines.append(f"{i}. {text}")
+    return lines
+
+
 def _jsonld_instructions(value: object) -> str | None:
     if not value:
         return None
     if isinstance(value, str):
         return value.strip() or None
-    steps: list[str] = []
-    for i, step in enumerate(value, 1):
-        if isinstance(step, str):
-            steps.append(f"{i}. {step}")
-        elif isinstance(step, dict):
-            text = step.get("text") or step.get("name") or ""
-            steps.append(f"{i}. {text}")
-    return "\n".join(steps) or None
+    if not isinstance(value, list):
+        return None
+    return "\n".join(_instruction_lines(value)) or None
 
 
 def _jsonld_servings(value: object) -> str | None:

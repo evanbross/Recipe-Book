@@ -63,6 +63,8 @@
 }
 .ingredientList li:nth-child(odd) { background: var(--color-surface-alt); }
 
+.instructionSection + .instructionSection { margin-top: 1.25rem; }
+.subHead { font-size: 1.05rem; margin-bottom: 0.6rem; }
 .instructionList {
   list-style: none;
   counter-reset: step;

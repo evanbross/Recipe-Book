@@ -34,6 +34,22 @@ import RecipeNotes from '../components/RecipeNotes'  // ai: claude-sonnet-5-5 | 
 import TagCategorizeDialog from '../components/TagCategorizeDialog'
 import styles from './RecipeDetail.module.css'
 
+// ai: claude-sonnet-5-6 | 2026-12-28
+/** The stored instructions, one line per step, as sections. An unnumbered line ending in ":" is
+ *  a section heading. A step's own leading number is dropped, since the list numbers them. */
+function instructionSections(text) {
+  const sections = []
+  for (const line of text?.split('\n').map(part => part.trim()).filter(Boolean) ?? []) {
+    if (line.endsWith(':') && !/^\d+[.)]/.test(line)) {
+      sections.push({ heading: line.slice(0, -1), steps: [] })
+      continue
+    }
+    if (!sections.length) sections.push({ heading: null, steps: [] })
+    sections[sections.length - 1].steps.push(line.replace(/^\d+[.)]\s+/, ''))
+  }
+  return sections
+}
+
 export default function RecipeDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -73,7 +89,7 @@ export default function RecipeDetail() {
   if (!recipe) return <div className="page-container"><p>Recipe not found.</p></div>
 
   const ingredients = recipe.ingredients?.split('\n').filter(Boolean) ?? []
-  const instructions = recipe.instructions?.split('\n').filter(Boolean) ?? []
+  const instructions = instructionSections(recipe.instructions)
 
   return (
     <div className="page-container">
@@ -130,9 +146,14 @@ export default function RecipeDetail() {
             {instructions.length > 0 && (
               <section>
                 <h2 className={styles.sectionHead}>Instructions</h2>
-                <ol className={styles.instructionList}>
-                  {instructions.map((step, i) => <li key={i}>{step}</li>)}
-                </ol>
+                {instructions.map((section, i) => (
+                  <div key={i} className={styles.instructionSection}>
+                    {section.heading && <h3 className={styles.subHead}>{section.heading}</h3>}
+                    <ol className={styles.instructionList}>
+                      {section.steps.map((step, j) => <li key={j}>{step}</li>)}
+                    </ol>
+                  </div>
+                ))}
               </section>
             )}
 
