@@ -22,8 +22,8 @@ the API starts, the web container serves the app and proxies `/api`, a password 
 verification email) signs in with an HttpOnly session cookie, recipes and notes save and survive a
 restart, `docker stop` ends the API in about a second, and `backup.sh` writes a database dump and the
 image manifest. A backup was also restored into an emptied stack (Docker 29 on Windows): the account,
-password, recipe, notes, tag and images all came back. **Not tested**: Tailscale, Cloudflare Tunnel,
-running on the Lenovo itself, and Google sign-in and Gmail against real Google (see below).
+password, recipe, notes, tag and images all came back. It also runs on the Lenovo (Ubuntu 24.04), served by
+Tailscale on port 8443, where the same restore worked. **Not tested**: Cloudflare Tunnel and Google sign-in and Gmail against real Google (see below).
 
 ## Set up
 
@@ -53,6 +53,8 @@ and can give the app a real HTTPS address, which passkeys and secure cookies nee
 2. In the Tailscale admin console, turn on **MagicDNS** and **HTTPS certificates**.
 3. On the server: `sudo tailscale serve --bg 8080`. It prints the address, like
    `https://lenovo.your-tailnet.ts.net`.
+   Check `tailscale serve status` first: if another app already has that address, this command replaces
+   it. Use `sudo tailscale serve --bg --https=8443 8080` instead, and the address ends in `:8443`.
 4. Put exactly that address in `.env` as `APP_PUBLIC_URL` (no trailing slash), then
    `docker compose up -d`. The API only accepts writes from that origin, so a mismatch shows up as
    "Request from an untrusted origin."
