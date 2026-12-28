@@ -36,7 +36,7 @@ const RECIPE_PATH_SEGMENTS: [&str; 2] = ["/recipe/", "/recipes/"];
 const NOISE_SUBSTRINGS: [&str; 10] =
     ["unsubscribe", "manage-pref", "optout", "opt-out", "click.em.", "email.mg.", "trk.", "tracking", "mailchimp", "klaviyo"];
 
-const MAX_LINKS: usize = 10;
+const MAX_LINKS: usize = 30; // ai: claude-sonnet-5-6 | 2026-12-27
 
 /// `urlparse(href)`'s `(scheme, netloc, path)`: the address up to its query, with a trailing
 /// `;params` cut from the last path segment, as Python does.
@@ -149,14 +149,14 @@ mod tests {
     }
 
     #[test]
-    fn at_most_ten_are_returned_in_order() {
-        let html: String = (0..15).map(|index| a(&format!("https://a.com/recipes/{index}"), &format!("r{index}"))).collect();
+    fn at_most_thirty_are_returned_in_order() {
+        let html: String = (0..35).map(|index| a(&format!("https://a.com/recipes/{index}"), &format!("r{index}"))).collect();
 
         let links = extract_recipe_links(&html);
 
-        assert_eq!(links.len(), 10);
+        assert_eq!(links.len(), 30);
         assert_eq!(links[0], "https://a.com/recipes/0");
-        assert_eq!(links[9], "https://a.com/recipes/9");
+        assert_eq!(links[29], "https://a.com/recipes/29");
     }
 
     #[test]

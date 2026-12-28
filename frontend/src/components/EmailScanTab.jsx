@@ -218,6 +218,30 @@ function formatDuration(ms) {
   return `${m}m ${s % 60}s`
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-27
+const SHOWN_ERRORS = 3
+
+// ai: claude-sonnet-5-6 | 2026-12-27
+/** What went wrong in a scan, with any web address in a message made clickable. */
+function ScanErrors({ errors }) {
+  const hidden = errors.length - SHOWN_ERRORS
+  return (
+    <div className={styles.scanErrorNote}>
+      <strong>{errors.length} error{errors.length !== 1 ? 's' : ''}</strong>
+      <ul>
+        {errors.slice(0, SHOWN_ERRORS).map((message, index) => (
+          <li key={index}>
+            {message.split(/(https:\/\/\S+)/).map((part, i) => (
+              i % 2 === 1 ? <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a> : part
+            ))}
+          </li>
+        ))}
+      </ul>
+      {hidden > 0 && <p>and {hidden} more (see View Report).</p>}
+    </div>
+  )
+}
+
 function ScanProgressDialog({ scanStatus, autoImport, onClose, onViewReport }) {
   const isRunning = scanStatus.running
   const processed = scanStatus.processed ?? 0
@@ -299,11 +323,7 @@ function ScanProgressDialog({ scanStatus, autoImport, onClose, onViewReport }) {
           </div>
         )}
 
-        {errorCount > 0 && (
-          <p className={styles.scanErrorNote}>
-            {errorCount} error{errorCount !== 1 ? 's' : ''} — check server.log
-          </p>
-        )}
+        {errorCount > 0 && <ScanErrors errors={scanStatus.errors} />}
 
         {!isRunning && (
           <div className={styles.scanDialogFooter}>
