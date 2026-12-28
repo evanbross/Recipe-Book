@@ -22,6 +22,20 @@ def test_search_by_title_ilike(client, make_recipe):
     assert payload["results"][0]["title"] == "Spicy Thai Noodles"
 
 
+# ai: claude-sonnet-5-6 | 2026-12-27
+def test_search_by_source_ignores_case(client, make_recipe):
+    make_recipe(title="Dumplings", source_originator="Woks of Life")
+    make_recipe(title="Bao", source_originator="woks of life")
+    make_recipe(title="Ragu", source_originator="Serious Eats")
+    make_recipe(title="Unsourced")
+
+    sources = client.get("/search/sources").json()
+    found = client.get("/search?source=WOKS%20OF%20LIFE").json()
+
+    assert [name.lower() for name in sources] == ["serious eats", "woks of life"]
+    assert sorted(recipe["title"] for recipe in found["results"]) == ["Bao", "Dumplings"]
+
+
 def test_search_no_match(client, make_recipe):
     make_recipe(title="Chocolate Cake")
 

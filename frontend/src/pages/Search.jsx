@@ -27,7 +27,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { searchRecipes } from '../api/client'
+import { getRecipeSources, searchRecipes } from '../api/client'
 import RecipeCard from '../components/RecipeCard'
 import TagFilter from '../components/TagFilter'
 import { Search as SearchIcon } from 'lucide-react'
@@ -97,14 +97,30 @@ export default function Search() {
   const activeQ = searchParams.get('q') || ''
   const activeTagIds = searchParams.get('tag_ids') || ''
   const activeTagMode = searchParams.get('tag_mode') || 'and'
-  const hasFilters = !!(activeQ || activeTagIds)
+  const activeSource = searchParams.get('source') || ''
+  const hasFilters = !!(activeQ || activeTagIds || activeSource)
+
+  // ai: claude-sonnet-5-6 | 2026-12-27
+  const { data: sources = [] } = useQuery({ queryKey: ['recipe-sources'], queryFn: getRecipeSources })
+  // The address may spell the source differently from the list; the choice is the same one.
+  const selectedSource = sources.find(name => name.toLowerCase() === activeSource.toLowerCase()) ?? activeSource
+
+  const handleSourceChange = (e) => {
+    const source = e.target.value
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      if (source) next.set('source', source); else next.delete('source')
+      return next
+    }, { replace: true })
+  }
 
   const { data, isLoading } = useQuery({
-    queryKey: ['search', activeQ, activeTagIds, activeTagMode],
+    queryKey: ['search', activeQ, activeTagIds, activeTagMode, activeSource],
     queryFn: () => searchRecipes({
       q: activeQ,
       tag_ids: activeTagIds,
       tag_mode: activeTagMode,
+      source: activeSource,
       page: 1,
       page_size: 48,
     }),
@@ -138,6 +154,15 @@ export default function Search() {
           Supports <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses, and <code>*</code> wildcards
           &mdash; e.g. <em>(Chicken or Duck) and Noodle*</em>
         </p>
+
+        <label className={styles.sourceRow}>
+          Source
+          <select className="input" value={selectedSource} onChange={handleSourceChange}>
+            <option value="">All sources</option>
+            {selectedSource && !sources.includes(selectedSource) && <option value={selectedSource}>{selectedSource}</option>}
+            {sources.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
 
         {/* Tag filter */}
         <TagFilter

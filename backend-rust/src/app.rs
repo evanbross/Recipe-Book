@@ -108,6 +108,7 @@ pub fn router(state: AppState) -> Router {
         .route("/recipes/{recipe_id}/image-pending", delete(images::skip_image_selection))
         .route("/images/{*key}", get(images::get_image))
         .route("/search", get(search::search_recipes))
+        .route("/search/sources", get(search::list_sources))
         .route("/household", get(households::get_household))
         .route("/household/invites", post(households::create_invite))
         .route("/household/invites/{invite_id}", delete(households::revoke_invite))

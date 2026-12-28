@@ -117,6 +117,7 @@ export const captureFromFile = (file, tagIds = []) => {
 
 // ── Search ─────────────────────────────────────────────────────────────────
 export const searchRecipes = (params) => api.get('/search', { params }).then(r => r.data)
+export const getRecipeSources = () => api.get('/search/sources').then(r => r.data)  // ai: claude-sonnet-5-6 | 2026-12-27
 
 // ── Email scan ─────────────────────────────────────────────────────────────
 export const getEmailAuthStatus = () => api.get('/email/auth/status').then(r => r.data)
