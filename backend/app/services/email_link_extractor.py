@@ -94,7 +94,7 @@ _NOISE_SUBSTRINGS: tuple[str, ...] = (
     "klaviyo",
 )
 
-_MAX_LINKS = 10
+_MAX_LINKS = 30  # ai: claude-sonnet-5-6 | 2026-12-27
 
 
 def extract_recipe_links(html: str) -> list[str]:

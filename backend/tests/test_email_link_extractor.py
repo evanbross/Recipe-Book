@@ -65,8 +65,8 @@ def test_duplicates_differing_only_in_query_fragment_or_slash_are_collapsed():
     assert extract_recipe_links(html) == ["https://a.com/recipes/soup?utm=1"]
 
 
-def test_result_is_capped_at_ten():
-    html = "".join(_a(f"https://a.com/recipes/{i}", f"r{i}") for i in range(15))
+def test_result_is_capped_at_thirty():
+    html = "".join(_a(f"https://a.com/recipes/{i}", f"r{i}") for i in range(35))
     links = extract_recipe_links(html)
-    assert len(links) == 10
+    assert len(links) == 30
     assert links[0] == "https://a.com/recipes/0"

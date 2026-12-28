@@ -506,6 +506,7 @@ pub struct FolderOut {
 fn gmail_unavailable(error: GmailError) -> ApiError {
     match error {
         GmailError::NotAuthenticated(message) => ApiError::Detail(StatusCode::UNAUTHORIZED, message),
+        disabled @ GmailError::ApiDisabled { .. } => ApiError::Detail(StatusCode::BAD_GATEWAY, disabled.to_string()),
         other => {
             tracing::warn!("Could not read the Gmail folders: {other}");
             ApiError::Detail(StatusCode::BAD_GATEWAY, "Gmail could not be reached. Try again in a moment.".to_owned())
@@ -979,7 +980,12 @@ async fn scan_folders(state: &AppState, gmail: &GmailClient, tenant: TenantId, s
         Ok(folders) => folders,
         Err(error) => {
             tracing::error!("Email scan: could not read the Gmail labels: {error}");
-            state.email_scan.update(|status| status.errors.push("Could not read your Gmail folders, so nothing was scanned.".to_owned()));
+            // ai: claude-sonnet-5-6 | 2026-12-27
+            let cause = match error {
+                GmailError::ApiDisabled { .. } => format!(" {error}"),
+                _ => String::new(),
+            };
+            state.email_scan.update(|status| status.errors.push(format!("Could not read your Gmail folders, so nothing was scanned.{cause}")));
             return;
         }
     };

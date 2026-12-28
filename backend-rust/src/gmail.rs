@@ -34,6 +34,8 @@ pub enum GmailError {
     NotAuthenticated(String),
     /// Gmail answered with an error status.
     Api { status: u16, detail: String },
+    /// The Gmail API is switched off in the OAuth client's Google Cloud project.
+    ApiDisabled { enable_url: String },
     /// Gmail couldn't be reached, or answered with something unreadable.
     Transport(String),
 }
@@ -43,12 +45,36 @@ impl fmt::Display for GmailError {
         match self {
             Self::NotAuthenticated(message) => formatter.write_str(message),
             Self::Api { status, detail } => write!(formatter, "Gmail answered HTTP {status}: {detail}"),
+            Self::ApiDisabled { enable_url } => write!(
+                formatter,
+                "The Gmail API isn't enabled in this server's Google Cloud project. Enable it at {enable_url} , wait a few minutes, then try again."
+            ),
             Self::Transport(message) => write!(formatter, "could not reach Gmail: {message}"),
         }
     }
 }
 
 impl std::error::Error for GmailError {}
+
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// Where to switch the Gmail API on, if that is what a 403 `body` is complaining about.
+/// Google's own link names the project; anything not on its console is replaced.
+fn disabled_api_url(body: &str) -> Option<String> {
+    const LIBRARY: &str = "https://console.cloud.google.com/apis/library/gmail.googleapis.com";
+    const CONSOLES: [&str; 2] = ["https://console.developers.google.com/", "https://console.cloud.google.com/"];
+    let reply: Value = serde_json::from_str(body).ok()?;
+    let error = reply.get("error")?;
+    let entries = |key: &str| error.get(key).and_then(Value::as_array).into_iter().flatten();
+    let disabled = entries("errors").any(|entry| entry["reason"] == "accessNotConfigured")
+        || entries("details").any(|entry| entry["reason"] == "SERVICE_DISABLED");
+    if !disabled {
+        return None;
+    }
+    let link = entries("details")
+        .filter_map(|entry| entry["metadata"]["activationUrl"].as_str())
+        .find(|url| CONSOLES.iter().any(|console| url.starts_with(console)) && !url.contains(char::is_whitespace));
+    Some(link.unwrap_or(LIBRARY).to_owned())
+}
 
 /// The refresh token's flavour of "connect again", used by every not-authenticated message.
 const RECONNECT: &str = "Re-authenticate via /email/auth/connect.";
@@ -239,8 +265,15 @@ impl GmailClient {
             .map_err(|error| GmailError::Transport(error.without_url().to_string()))?;
         let status = response.status();
         if !status.is_success() {
-            let detail: String = response.text().await.unwrap_or_default().chars().take(300).collect();
+            // ai: claude-sonnet-5-6 | 2026-12-27
+            let body = response.text().await.unwrap_or_default();
             tracing::error!("[gmail] {path} answered {status}");
+            if status.as_u16() == 403
+                && let Some(enable_url) = disabled_api_url(&body)
+            {
+                return Err(GmailError::ApiDisabled { enable_url });
+            }
+            let detail: String = body.chars().take(300).collect();
             return Err(GmailError::Api { status: status.as_u16(), detail });
         }
         response.json().await.map_err(|error| GmailError::Transport(format!("unreadable answer ({})", error.without_url())))
@@ -729,6 +762,22 @@ mod tests {
 
     use super::fake::*;
     use super::*;
+
+    #[test]
+    fn a_switched_off_gmail_api_is_told_apart_from_other_refusals() {
+        let link = "https://console.developers.google.com/apis/api/gmail.googleapis.com/overview?project=42";
+        let disabled = json!({"error": {"code": 403, "details": [
+            {"reason": "SERVICE_DISABLED", "metadata": {"activationUrl": link}}]}});
+        assert_eq!(disabled_api_url(&disabled.to_string()).as_deref(), Some(link));
+
+        let foreign = json!({"error": {"errors": [{"reason": "accessNotConfigured"}], "details": [
+            {"metadata": {"activationUrl": "https://evil.example/"}}]}});
+        assert!(disabled_api_url(&foreign.to_string()).unwrap().starts_with("https://console.cloud.google.com/"));
+
+        let other = json!({"error": {"errors": [{"reason": "insufficientPermissions"}]}});
+        assert_eq!(disabled_api_url(&other.to_string()), None);
+        assert_eq!(disabled_api_url("not json"), None);
+    }
 
     fn in_an_hour() -> String {
         format_expiry(Utc::now() + chrono::Duration::hours(1))

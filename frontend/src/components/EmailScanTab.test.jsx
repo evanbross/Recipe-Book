@@ -111,6 +111,20 @@ describe('EmailScanTab', () => {
     )
   })
 
+  // ai: claude-sonnet-5-6 | 2026-12-27
+  it('shows what went wrong, with the address to fix it as a link', async () => {
+    const url = 'https://console.developers.google.com/apis/api/gmail.googleapis.com/overview?project=42'
+    getEmailScanStatus.mockResolvedValue({
+      ...runningSince(1_000),
+      errors: [`The Gmail API isn't enabled. Enable it at ${url} , then try again.`],
+    })
+
+    renderWithProviders(<EmailScanTab />)
+
+    expect(await screen.findByRole('link', { name: url })).toHaveAttribute('href', url)
+    expect(screen.getByText('1 error')).toBeInTheDocument()
+  })
+
   it('does not talk about waiting when nothing is held back, and uses the singular', async () => {
     getEmailScanStatus.mockResolvedValue({ ...runningSince(1_000), found: 1, waiting: 0, per_folder_limit: 0 })
 
