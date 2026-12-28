@@ -124,6 +124,15 @@ enum TagMode {
     Any,
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// What a search is narrowed by, apart from its text.
+#[derive(Clone, Copy)]
+struct Narrowing<'a> {
+    tag_ids: &'a [i32],
+    mode: TagMode,
+    source: Option<&'a str>,
+}
+
 /// What the text part of a search asks for.
 enum TextFilter {
     None,
@@ -157,9 +166,9 @@ fn search_query(
     what: &str,
     tenant: TenantId,
     text: &TextFilter,
-    tag_ids: &[i32],
-    mode: TagMode,
+    narrow: Narrowing<'_>,
 ) -> QueryBuilder<Postgres> {
+    let Narrowing { tag_ids, mode, source } = narrow;
     let mut query = QueryBuilder::<Postgres>::new("SELECT ");
     query.push(what).push(" FROM recipes WHERE tenant_id = ").push_bind(tenant.0);
 
@@ -195,6 +204,11 @@ fn search_query(
         }
     }
 
+    // ai: claude-sonnet-5-6 | 2026-12-27
+    if let Some(source) = source {
+        query.push(" AND lower(trim(source_originator)) = lower(").push_bind(source.to_owned()).push(")");
+    }
+
     // A tag counts only if it is the household's, so an id from elsewhere can never match.
     let has_tag = " AND EXISTS (SELECT 1 FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id \
                    WHERE rt.recipe_id = recipes.id AND t.tenant_id = recipes.tenant_id AND ";
@@ -216,16 +230,15 @@ async fn run_search(
     pool: &PgPool,
     tenant: TenantId,
     text: &TextFilter,
-    tag_ids: &[i32],
-    mode: TagMode,
+    narrow: Narrowing<'_>,
     page: i64,
     page_size: i64,
 ) -> Result<(i64, Vec<RecipeRow>), sqlx::Error> {
-    let total: i64 = search_query("count(*)", tenant, text, tag_ids, mode)
+    let total: i64 = search_query("count(*)", tenant, text, narrow)
         .build_query_scalar()
         .fetch_one(pool)
         .await?;
-    let mut query = search_query(RECIPE_COLUMNS, tenant, text, tag_ids, mode);
+    let mut query = search_query(RECIPE_COLUMNS, tenant, text, narrow);
     query.push(" ORDER BY created_at DESC, id DESC OFFSET ").push_bind((page - 1) * page_size);
     query.push(" LIMIT ").push_bind(page_size);
     let rows = query.build_query_as().fetch_all(pool).await?;
@@ -237,6 +250,7 @@ pub struct SearchParams {
     q: Option<String>,
     tag_ids: Option<String>,
     tag_mode: Option<String>,
+    source: Option<String>,
     page: Option<i64>,
     page_size: Option<i64>,
 }
@@ -253,6 +267,21 @@ pub struct SearchResult {
 
 fn query_issue(message: &str) -> ApiError {
     ApiError::Validation(vec![FieldIssue::new("query", message)])
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-27
+/// `GET /search/sources`: who the household's recipes came from, for the source filter. Names
+/// differing only in case are one entry.
+pub async fn list_sources(State(state): State<AppState>, auth: AuthContext) -> Result<Json<Vec<String>>, ApiError> {
+    let names = sqlx::query_scalar(
+        "SELECT min(trim(source_originator)) FROM recipes \
+         WHERE tenant_id = $1 AND trim(source_originator) <> '' \
+         GROUP BY lower(trim(source_originator)) ORDER BY lower(trim(source_originator))",
+    )
+    .bind(auth.tenant_id.0)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(names))
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -278,16 +307,18 @@ pub async fn search_recipes(
     let text = params.q.as_deref().unwrap_or_default();
     let tag_ids = parse_tag_ids(params.tag_ids.as_deref().unwrap_or_default());
     let tenant = auth.tenant_id;
+    let source = params.source.as_deref().map(str::trim).filter(|name| !name.is_empty());
 
     let filter = text_filter(text);
-    let (total, rows) = match run_search(&state.pool, tenant, &filter, &tag_ids, mode, page, page_size).await {
+    let narrow = Narrowing { tag_ids: &tag_ids, mode, source };
+    let (total, rows) = match run_search(&state.pool, tenant, &filter, narrow, page, page_size).await {
         Ok(found) => found,
         // Postgres refused the generated tsquery (a malformed one is possible from free
         // text): the Python route falls back to a title substring match, keeping the tags.
         Err(sqlx::Error::Database(error)) => {
             tracing::warn!("search query failed (malformed tsquery?): {error}");
             let fallback = TextFilter::TitleOnly(text.trim().to_owned());
-            run_search(&state.pool, tenant, &fallback, &tag_ids, mode, page, page_size).await?
+            run_search(&state.pool, tenant, &fallback, narrow, page, page_size).await?
         }
         Err(error) => return Err(error.into()),
     };
@@ -388,6 +419,43 @@ mod database_tests {
         let (_, page) = get(&app, "/search?page=2&page_size=2", token).await;
         assert_eq!((page["total"].clone(), page["page"].clone(), page["page_size"].clone()), (3.into(), 2.into(), 2.into()));
         assert_eq!(titles(&page), ["Tomato Soup"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    async fn filters_by_source_ignoring_case_within_the_household() {
+        let database = TestDatabase::fresh().await;
+        let me = database.signed_in("ours", false).await;
+        let other = database.signed_in("theirs", false).await;
+        for (tenant, title, source) in [
+            (me.tenant_id, "Dumplings", "Woks of Life"),
+            (me.tenant_id, "Bao", "woks of life"),
+            (me.tenant_id, "Ragu", "Serious Eats"),
+            (other.tenant_id, "Theirs", "Milk Street"),
+        ] {
+            let id = database.recipe(tenant, title, None, &[]).await;
+            sqlx::query("UPDATE recipes SET source_originator = $1 WHERE id = $2")
+                .bind(source)
+                .bind(id)
+                .execute(&database.pool)
+                .await
+                .unwrap();
+        }
+        database.recipe(me.tenant_id, "Unsourced", None, &[]).await;
+        let app = database.app();
+        let token = Some(me.token.as_str());
+
+        let (status, sources) = get(&app, "/search/sources", token).await;
+        assert_eq!(status, StatusCode::OK);
+        let names: Vec<String> = sources.as_array().unwrap().iter().map(|name| name.as_str().unwrap().to_lowercase()).collect();
+        assert_eq!(names, ["serious eats", "woks of life"]);
+
+        let (_, found) = get(&app, "/search?source=WOKS%20OF%20LIFE", token).await;
+        assert_eq!(titles(&found), ["Bao", "Dumplings"]);
+        let (_, foreign) = get(&app, "/search?source=Milk%20Street", token).await;
+        assert_eq!(foreign["total"], 0);
+        let (_, both) = get(&app, "/search?source=woks%20of%20life&q=bao", token).await;
+        assert_eq!(titles(&both), ["Bao"]);
     }
 
     #[tokio::test]

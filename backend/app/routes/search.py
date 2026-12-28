@@ -71,11 +71,21 @@ def _parse_tsquery(raw: str) -> str:
     return ' '.join(parts)
 
 
+# ai: claude-sonnet-5-6 | 2026-12-27
+@router.get("/sources", response_model=list[str])
+def list_sources(db: Session = Depends(get_db)) -> list[str]:
+    """Who the household's recipes came from; names differing only in case are one entry."""
+    name = func.trim(models.Recipe.source_originator)
+    rows = db.query(func.min(name)).filter(name != "").group_by(func.lower(name)).order_by(func.lower(name)).all()
+    return [row[0] for row in rows]
+
+
 @router.get("", response_model=schemas.SearchResult)
 def search_recipes(
     q: str = Query(default=""),
     tag_ids: str = Query(default="", description="Comma-separated tag IDs"),
     tag_mode: str = Query(default="and", pattern="^(and|or)$"),
+    source: str = Query(default="", description="Who the recipe came from, ignoring case"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=24, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -87,6 +97,11 @@ def search_recipes(
     Tag mode: 'and' = must have ALL tags,  'or' = must have ANY tag.
     """
     query = db.query(models.Recipe)
+    # ai: claude-sonnet-5-6 | 2026-12-27
+    source_filters = []
+    if source.strip():
+        source_filters.append(func.lower(func.trim(models.Recipe.source_originator)) == func.lower(source.strip()))
+    query = query.filter(*source_filters)
 
     # ── Text filter ───────────────────────────────────────────────────────────
     if q.strip():
@@ -146,7 +161,7 @@ def search_recipes(
         logger.warning("Search query failed (malformed tsquery?): %s", exc)
         db.rollback()
         fallback = db.query(models.Recipe).filter(
-            models.Recipe.title.ilike(f"%{q.strip()}%")
+            models.Recipe.title.ilike(f"%{q.strip()}%"), *source_filters
         )
         total = fallback.count()
         results = (
