@@ -26,6 +26,20 @@ describe('RecipeDetail', () => {
   })
 
   // ai: claude-sonnet-5-6 | 2026-12-29
+  it('says who the recipe came from', async () => {
+    getRecipe.mockResolvedValue({
+      id: 3, title: 'Steak', source_type: 'email', source_originator: 'Gusto Della Vita', tags: [],
+      ingredients: null, instructions: null,
+    })
+    renderWithProviders(
+      <Routes><Route path="/recipes/:id" element={<RecipeDetail />} /></Routes>,
+      { route: '/recipes/3' },
+    )
+
+    expect(await screen.findByText('Email: Gusto Della Vita')).toBeInTheDocument()
+  })
+
+  // ai: claude-sonnet-5-6 | 2026-12-29
   it('shows step photos under their step, the rest in the gallery, and reassigns one', async () => {
     getRecipe.mockResolvedValue({
       id: 5, title: 'Meatloaf', source_type: 'email', ingredients: null, tags: [], image_url: '/main.jpg',

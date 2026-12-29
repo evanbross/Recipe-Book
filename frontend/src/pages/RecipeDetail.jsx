@@ -28,7 +28,8 @@ import { useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { ArrowLeft, Clock, Users, Globe, Trash2, Tag } from 'lucide-react'
+import { ArrowLeft, Clock, Users, Globe, Trash2, Tag, FileText } from 'lucide-react'
+import { SOURCE_ICON, sourceDescription } from '../utils/recipeSource'  // ai: claude-sonnet-5-6 | 2026-12-29
 import { getRecipe, deleteRecipe, updateRecipe } from '../api/client'
 import RecipeNotes from '../components/RecipeNotes'  // ai: claude-sonnet-5-5 | 2026-12-19
 import PhotoManager, { Photo, usePhotos } from '../components/RecipePhotos'  // ai: claude-sonnet-5-6 | 2026-12-29
@@ -93,6 +94,7 @@ export default function RecipeDetail() {
 
   const ingredients = recipe.ingredients?.split('\n').filter(Boolean) ?? []
   const instructions = instructionSections(recipe.instructions)
+  const SourceIcon = SOURCE_ICON[recipe.source_type] || FileText  // ai: claude-sonnet-5-6 | 2026-12-29
   // ai: claude-sonnet-5-6 | 2026-12-29
   // Steps are numbered across sections; a photo of a step the text no longer has joins the gallery.
   const stepCount = instructions.reduce((total, section) => total + section.steps.length, 0)
@@ -126,6 +128,8 @@ export default function RecipeDetail() {
           {recipe.description && <p className={styles.description}>{recipe.description}</p>}
 
           <div className={styles.meta}>
+            {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
+            <span><SourceIcon size={14} aria-hidden="true" /> {sourceDescription(recipe)}</span>
             {recipe.prep_time && <span><Clock size={14} /> Prep: {recipe.prep_time}</span>}
             {recipe.cook_time && <span><Clock size={14} /> Cook: {recipe.cook_time}</span>}
             {recipe.servings  && <span><Users size={14} /> {recipe.servings}</span>}
