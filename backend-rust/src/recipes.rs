@@ -11,6 +11,7 @@ use crate::auto_tag;
 use crate::error::{ApiError, FieldIssue};
 use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
 use crate::images::storage_unavailable;
+use crate::source_aliases;
 use crate::storage::StoredImages;
 use crate::tags::{TagOut, tags_by_recipe};
 use crate::wire::naive_timestamp;
@@ -234,7 +235,13 @@ impl<'a> RecipeRepository<'a> {
         new: &NewRecipe,
         tag_ids: &[i32],
     ) -> Result<i32, sqlx::Error> {
-        // `created_at`, `updated_at` and `image_pending` have Python-side defaults only.
+        // ai: claude-sonnet-5-6 | 2026-12-28
+        // Every way of adding a recipe comes through here, so aliases are applied here.
+        let originator = match new.source_originator.as_deref() {
+            Some(name) => Some(source_aliases::canonical(transaction, tenant, name).await?),
+            None => None,
+        };
+        // `created_at`, `updated_at` and `image_pending` have no database defaults.
         let (recipe_id,): (i32,) = sqlx::query_as(
             "INSERT INTO recipes (tenant_id, title, description, ingredients, instructions, servings, \
              prep_time, cook_time, source_url, source_type, source_originator, notes, image_key, thumbnail_key, image_url, \
@@ -252,7 +259,7 @@ impl<'a> RecipeRepository<'a> {
         .bind(&new.cook_time)
         .bind(&new.source_url)
         .bind(&new.source_type)
-        .bind(&new.source_originator)
+        .bind(&originator)
         .bind(&new.notes)
         .bind(&new.image_key)
         .bind(&new.thumbnail_key)

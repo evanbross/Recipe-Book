@@ -263,6 +263,19 @@ class CrawlPage(TenantScoped, Base):
     )
 
 
+# ai: claude-sonnet-5-6 | 2026-12-28
+class SourceAlias(TenantScoped, Base):
+    """Another name a household counts as one recipe source."""
+    __tablename__ = "source_aliases"
+
+    sal_id: Mapped[int] = mapped_column(primary_key=True)
+    sal_alias: Mapped[str] = mapped_column(String(100))
+    sal_alias_key: Mapped[str] = mapped_column(Text)   # slug of sal_alias, what names are matched by
+    sal_source: Mapped[str] = mapped_column(String(100))
+
+    __table_args__ = (UniqueConstraint("tenant_id", "sal_alias_key", name="uq_source_aliases_tenant_id_alias_key"),)
+
+
 class EmailImagePreference(TenantScoped, Base):
     """Per-sender-domain record of which image the user tends to pick."""
     __tablename__ = "email_image_preferences"

@@ -128,6 +128,10 @@ export const captureFromFile = (file, tagIds = []) => {
 // ── Search ─────────────────────────────────────────────────────────────────
 export const searchRecipes = (params) => api.get('/search', { params }).then(r => r.data)
 export const getRecipeSources = () => api.get('/search/sources').then(r => r.data)  // ai: claude-sonnet-5-6 | 2026-12-27
+// ai: claude-sonnet-5-6 | 2026-12-28
+export const getSourceAliases = () => api.get('/sources/aliases').then(r => r.data)
+export const addSourceAlias = ({ alias, source }) => api.post('/sources/aliases', { alias, source }).then(r => r.data)
+export const deleteSourceAlias = (id) => api.delete(`/sources/aliases/${id}`)
 
 // ── Email scan ─────────────────────────────────────────────────────────────
 export const getEmailAuthStatus = () => api.get('/email/auth/status').then(r => r.data)

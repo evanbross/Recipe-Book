@@ -41,6 +41,7 @@ import {
   deleteWatchedSite,
   purgeAllRecipes,
 } from '../api/client'
+import SourceAliases from '../components/SourceAliases'  // ai: claude-sonnet-5-6 | 2026-12-28
 import EmailFolderRules from '../components/EmailFolderRules'  // ai: claude-sonnet-5-5 | 2026-12-19
 import HouseholdSection from './HouseholdSection'  // ai: claude-opus-5-5 | 2026-11-17
 import SignInMethodsSection from './SignInMethodsSection'  // ai: claude-opus-5-5 | 2026-11-19
@@ -276,6 +277,7 @@ export default function Settings() {
       <HouseholdSection />
       <SignInMethodsSection />{/* ai: claude-opus-5-5 | 2026-11-19 */}
       <SmtpSettingsSection />
+      <SourceAliases />
 
       {/* ── Gmail Integration ──────────────────────────────────────────────── */}
       <section className={styles.section}>

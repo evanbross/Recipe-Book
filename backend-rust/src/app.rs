@@ -23,6 +23,7 @@ use crate::passkey_routes::PasskeyFlow;
 use crate::password_routes;
 use crate::recipes;
 use crate::search;
+use crate::source_aliases;
 use crate::storage::Storage;
 use crate::tags;
 use crate::watchlist;
@@ -108,6 +109,8 @@ pub fn router(state: AppState) -> Router {
         .route("/images/{*key}", get(images::get_image))
         .route("/search", get(search::search_recipes))
         .route("/search/sources", get(search::list_sources))
+        .route("/sources/aliases", get(source_aliases::list_aliases).post(source_aliases::create_alias))
+        .route("/sources/aliases/{alias_id}", delete(source_aliases::delete_alias))
         .route("/household", get(households::get_household))
         .route("/household/invites", post(households::create_invite))
         .route("/household/invites/{invite_id}", delete(households::revoke_invite))

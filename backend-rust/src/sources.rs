@@ -7,6 +7,7 @@ use sqlx::{Postgres, Transaction};
 
 use crate::auth::TenantId;
 use crate::slug::slugify;
+use crate::source_aliases;
 
 const SOURCE_CATEGORY_NAME: &str = "Source";
 pub(crate) const SOURCE_CATEGORY_SLUG: &str = "source";
@@ -14,7 +15,8 @@ pub(crate) const SOURCE_CATEGORY_SLUG: &str = "source";
 const TAG_NAME_MAX_CHARS: usize = 100;
 
 /// Domain (no `www.`) to the name people know the site by.
-const KNOWN_SOURCES: [(&str, &str); 44] = [
+const KNOWN_SOURCES: [(&str, &str); 45] = [
+    ("smoking-meat.com", "Smoking Meat"),
     ("seriouseats.com", "Serious Eats"),
     ("cooksillustrated.com", "Cook's Illustrated"),
     ("americastestkitchen.com", "America's Test Kitchen"),
@@ -185,6 +187,8 @@ pub async fn get_or_create_source_tag(
     tenant: TenantId,
     source_name: &str,
 ) -> Result<Option<i32>, sqlx::Error> {
+    let source_name = source_aliases::canonical(transaction, tenant, source_name).await?; // ai: claude-sonnet-5-6 | 2026-12-28
+    let source_name = source_name.as_str();
     let slug = slugify(source_name);
     if slug.is_empty() {
         tracing::info!("[sources] No sluggable characters in source name {source_name:?}; skipping tag");
