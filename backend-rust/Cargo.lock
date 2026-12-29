@@ -2557,6 +2557,7 @@ dependencies = [
  "jsonwebtoken",
  "lettre",
  "p256",
+ "percent-encoding",
  "rand",
  "regex",
  "reqwest",

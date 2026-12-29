@@ -5,8 +5,10 @@
 //! address whose path contains `/recipe/` or `/recipes/`. Tier 1 comes first so the likeliest
 //! pages are fetched first.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
+use percent_encoding::percent_decode_str;
 use scraper::{Html, Selector};
 
 /// Link texts that are a recipe button, lower-cased, without trailing periods.
@@ -51,6 +53,20 @@ pub fn split_address(href: &str) -> (&str, &str, &str) {
     (scheme, netloc, &path[..params_from.unwrap_or(path.len())])
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// Where a click-tracking link really leads, when it carries the address percent-encoded as
+/// one path segment (`https://x.awstrack.me/L0/https:%2F%2Fsite.com%2Frecipes%2Fsoup/1/...`,
+/// as Amazon SES writes it). Any other link is returned as it is.
+fn destination(href: &str) -> Cow<'_, str> {
+    href.split('/')
+        .skip(3)
+        .find(|segment| {
+            let lower = segment.to_ascii_lowercase();
+            lower.starts_with("https:%2f%2f") || lower.starts_with("http:%2f%2f")
+        })
+        .map_or(Cow::Borrowed(href), |segment| percent_decode_str(segment).decode_utf8_lossy())
+}
+
 /// Up to ten distinct likely recipe-page addresses from the email's HTML: button-like links
 /// first, then `/recipe/` paths. Two addresses that differ only in query, fragment or a
 /// trailing slash are one.
@@ -65,10 +81,12 @@ pub fn extract_recipe_links(html: &str) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
 
     for anchor in document.select(&anchors) {
-        let href = anchor.value().attr("href").unwrap_or_default().trim();
-        if !(href.starts_with("http://") || href.starts_with("https://")) {
+        let written = anchor.value().attr("href").unwrap_or_default().trim();
+        if !(written.starts_with("http://") || written.starts_with("https://")) {
             continue;
         }
+        let unwrapped = destination(written);
+        let href: &str = &unwrapped;
         let lower_href = href.to_lowercase();
         if NOISE_SUBSTRINGS.iter().any(|noise| lower_href.contains(noise)) {
             continue;
@@ -171,6 +189,17 @@ mod tests {
     fn an_empty_document_or_no_links_gives_nothing() {
         assert!(extract_recipe_links("").is_empty());
         assert!(extract_recipe_links("<p>No links here</p>").is_empty());
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[test]
+    fn a_tracking_link_carrying_its_destination_is_unwrapped() {
+        let wrap = |encoded: &str| format!("https://abc.r.eu-central-1.awstrack.me/L0/{encoded}/1/0107-000000/sig=258");
+        let html = a(&wrap("https:%2F%2Fwurstcircle.com%2Frecipes%2Faspic%2F%3Fwc_reader=1%26utm_source=newsletter"), "blog post here")
+            + &a(&wrap("https:%2F%2Fplunk.example.com%2Funsubscribe%2F1"), "recipe")
+            + &a(&wrap("https:%2F%2Fwurstcircle.com%2Fbooks-courses%2F"), "my books");
+
+        assert_eq!(extract_recipe_links(&html), ["https://wurstcircle.com/recipes/aspic/?wc_reader=1&utm_source=newsletter"]);
     }
 
     // ai: claude-sonnet-5-5 | 2026-12-19
