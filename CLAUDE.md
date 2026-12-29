@@ -4,15 +4,17 @@
 @../Dev-Standards/DATABASE_STANDARDS.md
 @../Dev-Standards/JAVASCRIPT_TYPESCRIPT_STANDARDS.md
 @../Dev-Standards/REACT_STANDARDS.md
-@../Dev-Standards/FASTAPI_STANDARDS.md
 @../Dev-Standards/TESTING_STANDARDS.md
 @../Dev-Standards/INFRASTRUCTURE_STANDARDS.md
+@../Dev-Standards/GOOGLE_CODING_STANDARDS.md
 
-## backend-rust
+## Where the code lives
 
-A Rust (Axum) API at `backend-rust/` (`/health`, tags (list/create categories, list/create/delete tags), the watch list (6), the household (view, invites, remove member), recipes (list/get/create/patch/delete), `/search`, image serving, the image picker (candidates, skip, select-image), tag suggestions, recipe capture (url, html, scan, image), sign-in (Google, password, passkeys), admin/SMTP, the recipe purge and the email scan: every route is ported; site import `/crawl` exists only here). It registers its own Caddy route (same id as the
-FastAPI backend, so run one at a time). `main.py` starts it only with `RECIPE_BACKEND=rust`
-(default `python`). The self-hosted deployment (Docker Compose, the Rust API only) is `deploy/`; see `deploy/README.md`. See `AGENTS.md` and the README's "Rust backend" section.
+The API is `backend-rust/` (Axum), the only one; the FastAPI app was retired on 2026-12-28 (its last commit is
+`6400337`). `backend/` holds what stays in Python: the Alembic migrations and ORM models that own the schema,
+the settings `main.py` reads from `backend/.env`, and the image backup script. A schema change is a model change
+plus a migration there. See `AGENTS.md` and the README's "Rust API" section. The self-hosted deployment is
+`deploy/`; see `deploy/README.md`.
 
 ## SQLAlchemy / Python Datetime
 

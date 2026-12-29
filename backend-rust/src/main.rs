@@ -135,8 +135,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // ai: claude-sonnet-5-5 | 2026-12-17
     let settings = config::Settings::from_env()?;
     let pool = PgPoolOptions::new().max_connections(5).acquire_timeout(Duration::from_secs(10)).connect(&settings.database_url).await?;
-    // Like the Python backend, refuse to start if image storage isn't there, instead of
-    // failing later on the first image.
+    // Refuse to start if image storage isn't there, instead of failing later on the
+    // first image.
     let storage = storage::Storage::new(&settings.storage);
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;

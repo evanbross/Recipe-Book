@@ -63,7 +63,8 @@ pub struct SmtpUpdate {
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
-/// `Fernet(urlsafe_b64encode(sha256(SECRET_KEY)))`: the key derivation the Python backend uses.
+/// `Fernet(urlsafe_b64encode(sha256(SECRET_KEY)))`: the key derivation stored passwords were
+/// encrypted with.
 fn cipher(mail: &MailConfig) -> Fernet {
     let key = URL_SAFE.encode(Sha256::digest(mail.secret_key().as_bytes()));
     Fernet::new(&key).expect("a base64 SHA-256 digest is a valid Fernet key")
@@ -161,33 +162,13 @@ pub async fn save(connection: &mut PgConnection, mail: &MailConfig, update: Smtp
 mod tests {
     use super::*;
 
+    // ai: claude-sonnet-5-6 | 2026-12-28
     #[test]
-    fn the_cipher_reads_a_token_python_wrote_and_python_reads_ours() {
+    fn the_cipher_reads_a_token_python_wrote() {
+        // Passwords the retired Python backend saved are still in databases:
         // `Fernet(urlsafe_b64encode(sha256(b"test-secret-key").digest())).encrypt(b"relay-password")`
-        let mail = crate::config::test_mail();
-        let ours = cipher(&mail).encrypt(b"relay-password");
+        let from_python = "gAAAAABrMx5-3qYPQ5Zarm0y6hHXKZi3jjbYgt4INVZGSMZ4idYBrS448BIdp1LbFLhKSU77lokCxtQ7BAb9hWNykYcfPSA6CQ==";
 
-        let backend = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
-        let Ok(output) = std::process::Command::new("uv")
-            .args(["run", "--frozen", "python", "-c"])
-            .arg(
-                "import sys, base64, hashlib; from cryptography.fernet import Fernet; \
-                 f = Fernet(base64.urlsafe_b64encode(hashlib.sha256(sys.argv[1].encode()).digest())); \
-                 print(f.decrypt(sys.argv[2].encode()).decode()); print(f.encrypt(b'from-python').decode())",
-            )
-            .arg(mail.secret_key())
-            .arg(&ours)
-            .current_dir(backend)
-            .output()
-        else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
-
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let mut lines = stdout.lines();
-        assert_eq!(lines.next(), Some("relay-password"), "{}", String::from_utf8_lossy(&output.stderr));
-        let from_python = lines.next().expect("python's token");
-        assert_eq!(cipher(&mail).decrypt(from_python).unwrap(), b"from-python");
+        assert_eq!(cipher(&crate::config::test_mail()).decrypt(from_python).unwrap(), b"relay-password");
     }
 }

@@ -28,7 +28,7 @@
 """
 GUI launcher — starts main.py as a subprocess and displays status in a small
 Tkinter window.  All service management (port allocation, Caddy registration,
-npm, uvicorn) lives in main.py; this file just shows progress and provides
+npm, cargo) lives in main.py; this file just shows progress and provides
 Open Browser / Restart / Stop buttons.
 
 main.py writes subprocess output to server.log and emits control lines to

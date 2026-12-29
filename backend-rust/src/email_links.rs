@@ -175,7 +175,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[test]
-    fn the_links_found_are_what_the_python_extractor_finds() {
+    fn the_links_found_match_the_recorded_ones() {
         let newsletter = [
             a("https://www.seriouseats.com/x?utm=1", "Read more"),
             a("https://nyt.com/recipes/pasta;sess=1?x", "Pasta"),
@@ -191,11 +191,10 @@ mod tests {
         .concat();
         let samples =
             [newsletter, a("https://a.com/recipe/1", "x") + &a("https://a.com/recipe/1?a=b", "y"), String::new(), "<p>none</p>".to_owned()];
-        let script = "from app.services.email_link_extractor import extract_recipe_links\nprint(json.dumps([extract_recipe_links(h) for h in json.load(sys.stdin)]))";
-        let Some(expected) = crate::test_support::ask_python(script, &json!(samples)) else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
+        // ai: claude-sonnet-5-6 | 2026-12-28
+        // Recorded from the retired Python backend, so behaviour stays what it was.
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("test_fixtures/email_links.json")).expect("the recorded results");
 
         let ours: Vec<Vec<String>> = samples.iter().map(|html| extract_recipe_links(html)).collect();
 

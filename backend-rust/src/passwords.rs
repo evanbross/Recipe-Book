@@ -162,25 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hash_this_module_wrote_verifies_in_argon2_cffi() {
-        let stored = hash_blocking("correct horse battery").unwrap();
-        let backend = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
-        let Ok(output) = std::process::Command::new("uv")
-            .args(["run", "--frozen", "python", "-c"])
-            .arg("import sys; from argon2 import PasswordHasher; h = PasswordHasher(); print(h.verify(sys.argv[1], sys.argv[2]), h.check_needs_rehash(sys.argv[1]))")
-            .arg(&stored)
-            .arg("correct horse battery")
-            .current_dir(backend)
-            .output()
-        else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
-
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "True False", "{}", String::from_utf8_lossy(&output.stderr));
-    }
-
-    #[test]
     fn weaker_parameters_or_garbage_are_handled() {
         let weaker = argon2::Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(8, 1, 1, Some(32)).unwrap())
             .hash_password(b"whatever whatever")

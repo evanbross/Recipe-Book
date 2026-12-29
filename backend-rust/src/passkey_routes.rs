@@ -558,7 +558,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn registering_a_passkey_stores_the_cose_key_and_lists_it_under_methods() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn registration_needs_the_app_origin_and_a_recent_proof_and_each_flow_works_once_for_its_user() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_same_authenticator_cannot_be_registered_twice() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -662,7 +662,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_passkey_signs_in_without_a_username_and_the_counter_moves_forward() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -701,7 +701,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_replayed_cloned_or_stolen_assertion_is_refused() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -734,7 +734,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_user_handle_must_belong_to_the_passkeys_owner() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -751,7 +751,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_user_without_a_household_who_is_not_invited_is_refused() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn reauth_offers_only_the_users_own_passkeys_and_refreshes_the_proof() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;
@@ -808,7 +808,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn renaming_and_removing_a_passkey_need_the_app_origin_a_recent_proof_and_ownership() {
         let world = world().await;
         let me = world.db.signed_in("smiths", true).await;

@@ -19,7 +19,7 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Missing(name) => write!(
                 formatter,
-                "{name} is not set. main.py passes it when RECIPE_BACKEND=rust; \
+                "{name} is not set. main.py passes it; \
                  when running backend-rust directly, export it yourself"
             ),
             Self::NotUnicode(name) => write!(formatter, "{name} is not valid unicode"),
@@ -31,7 +31,7 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {}
 
 // ai: claude-sonnet-5-5 | 2026-12-18
-/// Sign-in settings, as the Python `Settings` resolve them (main.py passes them down).
+/// Sign-in settings, as backend/app/config.py resolves them (main.py passes them down).
 #[derive(Clone, Debug)]
 pub struct AuthConfig {
     /// Where the browser reaches the app, no trailing slash (`settings.public_url`).
@@ -92,7 +92,7 @@ impl fmt::Debug for MailConfig {
 /// page's own saved values (in `app_settings`) override.
 #[derive(Clone, Debug)]
 pub struct EmailScanConfig {
-    /// `gmail_token.json`, written when Gmail is connected (the Python backend's file).
+    /// `gmail_token.json`, written when Gmail is connected.
     pub token_file: PathBuf,
     /// Comma-separated Gmail label names to scan (`EMAIL_SCAN_LABELS`).
     pub labels: String,
@@ -120,8 +120,8 @@ pub struct RuntimeConfig {
 }
 
 impl RuntimeConfig {
-    /// `public_url` and `cors_origins` as the Python `Settings` hold them. Trailing slashes
-    /// are dropped and blanks ignored, like `_TRUSTED_ORIGINS` in backend/app/main.py.
+    /// `public_url` and `cors_origins` as configured. Trailing slashes are dropped and
+    /// blanks ignored.
     fn new(
         public_url: &str,
         cors_origins: &str,
@@ -207,7 +207,7 @@ fn number(name: &'static str) -> Result<i64, ConfigError> {
 }
 
 impl Settings {
-    /// The values main.py resolves from the Python backend's `Settings` and passes down, so
+    /// The values main.py resolves from backend/app/config.py and passes down, so
     /// the rules for resolving them (`DATABASE_URL` or the `POSTGRES_*` parts, the public URL
     /// default) live in one place instead of being re-implemented here.
     pub fn from_env() -> Result<Self, ConfigError> {

@@ -28,21 +28,14 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from zt_common.smtp import SmtpConfig
-
-# OAuthlib raises a fatal error when Google returns a superset of the requested
-# scopes (e.g. the user previously granted gmail.modify). Relax that check so
-# the token exchange succeeds without requiring us to expand our scope list.
-os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
 # Gmail OAuth credentials live here; not env-var configurable (fixed layout).
 _CREDENTIALS_DIR = Path(__file__).resolve().parent.parent / "credentials"
 GOOGLE_CREDENTIALS_FILE = _CREDENTIALS_DIR / "google_credentials.json"
 GOOGLE_TOKEN_FILE = _CREDENTIALS_DIR / "gmail_token.json"
-GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
 _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
@@ -102,13 +95,8 @@ AUTH_ALLOWED_EMAILS=
 
 # Caddy reverse proxy: main.py registers http://<CADDY_APP_NAME>.localhost with the
 # shared ../infra Caddy (zt-common's caddy_registry, from ../infra/zt-common, finds its admin port).
-# /api/* and /* go to free ports chosen at each startup (FastAPI, Vite).
+# /api/* (the Rust API) and /* (Vite) go to free ports chosen at each startup.
 CADDY_APP_NAME=recipe-box
-
-# Which API main.py starts: python (FastAPI, the default) or rust (backend-rust/, which
-# has every route; it registers its own /api route with Caddy). Also read from the
-# process environment, which wins. Never run both against the same hostname.
-#RECIPE_BACKEND=python
 """
 
 
@@ -149,27 +137,25 @@ class Settings(BaseSettings):
     postgres_sslmode: str = "prefer"
 
     anthropic_api_key: str
-    # ai: claude-opus-5-5 | 2026-11-13
-    # Single source for the model every Claude call uses (services/claude_client.py).
+    # ai: claude-sonnet-5-6 | 2026-12-28
+    # Single source for the model every Claude call uses.
     claude_model: str = "claude-sonnet-5-5"
     minio_endpoint: str
     minio_access_key: str
     minio_secret_key: str
     minio_bucket_name: str
-    # ai: claude-opus-5-5 | 2026-11-16
+    # ai: claude-sonnet-5-6 | 2026-12-28
     # Images are served through the API (GET /images/{key}, household-checked), never
     # straight from MinIO; this is the path prefix the browser reaches the API under.
     api_public_prefix: str = "/api"
-    # Household that allowlisted users join on first sign-in (services/auth.py).  # ai: claude-opus-5-5 | 2026-11-17
+    # Household that allowlisted users join on first sign-in.
     default_tenant_slug: str = "default"
     secret_key: str
     cors_origins: str = "http://localhost:5174"
 
-    # ai: claude-opus-5-5 | 2026-11-17
-    # Google sign-in and Gmail use a Desktop OAuth client, which Google only lets
-    # redirect to http://localhost:<port>. main.py passes the port uvicorn actually
-    # bound as API_PORT, so the redirect URI is derived from that one value instead
-    # of a fixed port that drifts from the real one (services/google_oauth.py).
+    # ai: claude-sonnet-5-6 | 2026-12-28
+    # A Desktop OAuth client redirects to http://localhost:<port>. main.py passes the
+    # port it gave the API as API_PORT, so no fixed port can drift from the real one.
     api_port: int | None = None
     # Where the browser reaches the app. Defaults to the Caddy hostname main.py
     # registers; set APP_PUBLIC_URL only when serving it somewhere else.
@@ -184,7 +170,7 @@ class Settings(BaseSettings):
     session_lifetime_days: int = 30
 
     # ai: claude-opus-5-5 | 2026-11-19
-    # Account emails (verification, password reset) through zt_common.smtp.
+    # Account emails (verification, password reset).
     # Defaults reach ../infra's MailHog from the host.
     smtp_host: str = "localhost"
     smtp_port: int = 11025
@@ -196,7 +182,6 @@ class Settings(BaseSettings):
 
     # Gmail / email scanning
     email_scan_labels: str = "Cooking"
-    email_scan_inbox: bool = False
     email_scan_inbox_lookback_days: int = 30
     email_scan_max_per_folder: int = 50
 
@@ -205,37 +190,6 @@ class Settings(BaseSettings):
     def public_url(self) -> str:
         """The app's browser-facing origin, without a trailing slash."""
         return (self.app_public_url or f"http://{self.caddy_app_name}.localhost").rstrip("/")
-
-    # ai: claude-opus-5-5 | 2026-11-17
-    @property
-    def allowed_emails(self) -> frozenset[str]:
-        return frozenset(e.strip().lower() for e in self.auth_allowed_emails.split(",") if e.strip())
-
-    @property
-    def admin_emails(self) -> frozenset[str]:
-        return frozenset(e.strip().lower() for e in self.auth_admin_emails.split(",") if e.strip())  # ai: gpt-5 | 2026-11-21
-
-    # ai: claude-opus-5-5 | 2026-11-19
-    @property
-    def webauthn_rp_id(self) -> str:
-        """The passkey relying-party ID: the public URL's host. Derived, so passkeys
-        and the session cookie can never end up on different hosts."""
-        host = urlparse(self.public_url).hostname
-        if not host:
-            raise ValueError(f"APP_PUBLIC_URL {self.public_url!r} has no host")
-        return host
-
-    # ai: claude-opus-5-5 | 2026-11-19
-    @property
-    def smtp_config(self) -> SmtpConfig:
-        return SmtpConfig(
-            host=self.smtp_host,
-            port=self.smtp_port,
-            from_address=self.smtp_from_address,
-            user=self.smtp_user,
-            password=self.smtp_password,
-            use_tls=self.smtp_use_tls,
-        )
 
     @model_validator(mode="after")
     def _resolve_database_url(self) -> "Settings":

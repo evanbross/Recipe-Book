@@ -18,8 +18,7 @@ pub const AUTH_METHOD_GOOGLE: &str = "google";
 pub const AUTH_METHOD_PASSWORD: &str = "password";
 pub const AUTH_METHOD_PASSKEY: &str = "passkey";
 
-/// Must match `SESSION_COOKIE_NAME` in backend/app/database/tenancy.py: the Python backend
-/// sets this cookie at sign-in and the Rust API only reads it.
+/// The cookie set at sign-in.
 pub const SESSION_COOKIE_NAME: &str = "recipe_session";
 
 // ai: claude-sonnet-5-5 | 2026-12-17

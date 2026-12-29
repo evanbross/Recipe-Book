@@ -70,8 +70,8 @@ impl CaddyClient {
         Ok(Self {
             http,
             host: format!("{app_name}.localhost"),
-            // Same id main.py registers for the Python API, so exactly one backend
-            // owns /api for this hostname at a time (the newest registration wins).
+            // One API owns /api for this hostname at a time (the newest registration wins).
+            // main.py deletes this id when it stops.
             route_id: format!("app-{app_name}-api"),
         })
     }

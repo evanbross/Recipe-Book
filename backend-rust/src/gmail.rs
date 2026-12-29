@@ -1105,7 +1105,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[test]
-    fn the_text_of_an_email_is_what_the_python_extractor_makes_of_it() {
+    fn the_text_of_an_email_matches_the_recorded_text() {
         let samples = [
             "<p>Hello</p><p>World</p>",
             "<html><head><title>T</title><style>p{}</style></head><body><div>One</div><div>Two<br>Three</div></body></html>",
@@ -1118,12 +1118,9 @@ mod tests {
             "plain text with no tags at all",
             "<script>alert(1)</script>visible<style>x{}</style>",
         ];
-        let script =
-            "from app.services.gmail_client import _html_to_text\nprint(json.dumps([_html_to_text(h) for h in json.load(sys.stdin)]))";
-        let Some(expected) = crate::test_support::ask_python(script, &json!(samples)) else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
+        // ai: claude-sonnet-5-6 | 2026-12-28
+        // Recorded from the retired Python backend, so behaviour stays what it was.
+        let expected: Value = serde_json::from_str(include_str!("test_fixtures/email_text.json")).expect("the recorded results");
 
         let ours: Vec<String> = samples.iter().map(|html| html_to_text(html)).collect();
 

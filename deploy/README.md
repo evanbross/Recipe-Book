@@ -13,7 +13,7 @@ Runs the app on one machine (a home server, say) with Docker Compose, so you can
 your phone and laptop. Five containers: Postgres, MinIO (recipe images), the migrations (a one-off),
 the Rust API and a web container (the React app plus the proxy that sends `/api` to the API).
 
-Everything here uses the **Rust API** only. The Python backend is not part of this image.
+Python is used only to run the database migrations and to back up images.
 
 ## What was tested
 
@@ -23,7 +23,8 @@ verification email) signs in with an HttpOnly session cookie, recipes and notes 
 restart, `docker stop` ends the API in about a second, and `backup.sh` writes a database dump and the
 image manifest. A backup was also restored into an emptied stack (Docker 29 on Windows): the account,
 password, recipe, notes, tag and images all came back. It also runs on the Lenovo (Ubuntu 24.04), served by
-Tailscale on port 8443, where the same restore worked. **Not tested**: Cloudflare Tunnel and Google sign-in and Gmail against real Google (see below).
+Tailscale on port 8443, where the same restore worked. Google sign-in and Gmail work there against real
+Google. **Not tested**: Cloudflare Tunnel.
 
 ## Set up
 
@@ -76,7 +77,7 @@ front of it. Don't expose the app directly without something like that.
 
 ### Google sign-in and Gmail
 
-Not tested against real Google yet. Do this once `APP_PUBLIC_URL` is your HTTPS address.
+Do this once `APP_PUBLIC_URL` is your HTTPS address.
 
 1. In Google Cloud Console, under **APIs & Services → Credentials**, create an **OAuth client ID** of type
    **Web application**.
@@ -92,8 +93,7 @@ Not tested against real Google yet. Do this once `APP_PUBLIC_URL` is your HTTPS 
    *Testing* your address must be listed as a test user. Google expires a testing app's refresh tokens after
    seven days, so publish the app if you don't want to reconnect every week.
 
-Only the Rust API handles a Web client. Keep the Desktop file in `backend/credentials/` for local
-development with the Python API.
+Keep the Desktop file in `backend/credentials/` for local development.
 
 ## Updating
 
@@ -115,7 +115,7 @@ A progress bar along the bottom of the window shows the run, with a Stop button.
 The importer stays on the one site, obeys its `robots.txt` and waits a few seconds between requests.
 It takes only pages that publish complete recipe data, so reading them costs no Claude calls, and
 they wait in the review queue until you keep them. A run continues if you close the browser, but not
-if the `api` container restarts; press Resume afterwards. Rust backend only.
+if the `api` container restarts; press Resume afterwards.
 
 ## Restoring missing steps
 

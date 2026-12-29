@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::config::ClaudeConfig;
 
-/// What the Python backend's SDK sends today, so responses have the shape the app already
+/// The API version the app was built against, so responses have the shape the app already
 /// handles. (The API has newer versions; moving to one is a separate, tested change.)
 const API_VERSION: &str = "2023-06-01";
 /// Server-side refusal fallback: if a safety classifier declines, the API re-runs the same

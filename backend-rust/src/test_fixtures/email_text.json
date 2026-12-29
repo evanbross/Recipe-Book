@@ -1,0 +1,12 @@
+[
+  "Hello\nWorld",
+  "One\nTwo\nThree",
+  "Ingredients\n\n2 eggs\n1 cup flour",
+  "Make it: Get the recipe\nGet the recipe: https://example.com/r/1 now",
+  "https://example.com/r/2\nhttps://example.com/r/3",
+  "Mail No href Relative",
+  "Title\nSub\n\nBody & <soul> \u00a0done",
+  "after blanks",
+  "plain text with no tags at all",
+  "visible"
+]

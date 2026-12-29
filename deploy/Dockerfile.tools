@@ -1,7 +1,7 @@
 # The Python side, for the jobs the Rust API doesn't do: running the Alembic migrations (the
 # schema is owned by backend/alembic) and backing up the image bucket. Build context: the
 # repository root, plus a named context "infra" for the sibling ../infra repository that holds
-# zt-common (the backend's shared package). See deploy/README.md.
+# zt-common (a shared package in its dependencies). See deploy/README.md.
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \

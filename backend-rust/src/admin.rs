@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn only_an_administrator_sees_the_settings_and_they_start_from_the_environment() {
         let world = world().await;
         let member = world.db.signed_in("plain", true).await;
@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn saving_needs_the_app_origin_a_recent_proof_and_an_administrator_in_that_order() {
         let world = world().await;
         let member = world.db.signed_in("plain", true).await;
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn saved_settings_hide_and_encrypt_the_password_and_a_blank_or_missing_one_means_clear_or_keep() {
         let world = world().await;
         let token = &world.admin.token;
@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn bad_settings_are_refused_with_the_field_named() {
         let world = world().await;
         let base = settings_body(&world);
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_test_message_goes_to_the_admins_own_address_through_the_saved_relay() {
         let world = world().await;
         let token = &world.admin.token;
@@ -324,34 +324,16 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn settings_the_python_backend_saved_can_be_read_and_used() {
         let world = world().await;
-        let backend = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
-        let secret = test_mail().secret_key().to_owned();
-        let Ok(output) = std::process::Command::new("uv")
-            .args(["run", "--frozen", "python", "-c"])
-            .arg(
-                "import sys, json, base64, hashlib; from cryptography.fernet import Fernet; \
-                 f = Fernet(base64.urlsafe_b64encode(hashlib.sha256(sys.argv[1].encode()).digest())); \
-                 print(json.dumps({'host': '127.0.0.1', 'port': int(sys.argv[2]), 'user': '', \
-                 'password': f.encrypt(b'python-secret').decode(), 'use_tls': False, 'from_address': 'py@example.com'}, separators=(',', ':')))",
-            )
-            .arg(&secret)
-            .arg(world.relay_port.to_string())
-            .current_dir(backend)
-            .output()
-        else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
-        let value = String::from_utf8(output.stdout).unwrap();
-        assert!(value.contains("\"password\""), "{}", String::from_utf8_lossy(&output.stderr));
-        sqlx::query("INSERT INTO system_settings (key, value) VALUES ('smtp', $1)")
-            .bind(value.trim())
-            .execute(&world.db.pool)
-            .await
-            .unwrap();
+        // ai: claude-sonnet-5-6 | 2026-12-28
+        // What the retired Python backend stored: `b"python-secret"` encrypted under test_mail()'s key.
+        let password = "gAAAAABrMx5-1Uzj7w31JwlxbquVOzwzxkzyE6DRs2L7T7E3EzVH5wwbo-GxnK4xXFQt-uCwgxRN-SkrTR6oZ8CujgRDfz_XIg==";
+        let value = json!({"host": "127.0.0.1", "port": world.relay_port, "user": "", "password": password,
+            "use_tls": false, "from_address": "py@example.com"})
+        .to_string();
+        sqlx::query("INSERT INTO system_settings (key, value) VALUES ('smtp', $1)").bind(value).execute(&world.db.pool).await.unwrap();
 
         let (_, view) = get(&world.app, "/admin/smtp", Some(&world.admin.token)).await;
         let sent = send(&world.app, Method::POST, "/admin/smtp/test", Some(&world.admin.token), Some(APP), None).await;
@@ -362,7 +344,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and TEST_MINIO_* (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL and TEST_MINIO_* (see the README)"]
     async fn purging_deletes_the_owners_recipes_and_images_and_nobody_elses() {
         let database = TestDatabase::fresh().await;
         let storage = TestStorage::fresh().await;
