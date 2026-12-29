@@ -16,7 +16,7 @@ const TAG_NAME_MAX_CHARS: usize = 100;
 
 /// Domain (no `www.`) to the name people know the site by.
 const KNOWN_SOURCES: [(&str, &str); 45] = [
-    ("smoking-meat.com", "Smoking Meat"),
+    ("smoking-meat.com", "Smoking-Meat.com"),
     ("seriouseats.com", "Serious Eats"),
     ("cooksillustrated.com", "Cook's Illustrated"),
     ("americastestkitchen.com", "America's Test Kitchen"),
@@ -241,6 +241,7 @@ mod tests {
         for (sender, name) in [
             ("Serious Eats <newsletter@seriouseats.com>", Some("Serious Eats")),
             ("\"Eats Weekly\" <hi@mail.seriouseats.com>", Some("Serious Eats")),
+            ("Jeff Phillips <jeff@smoking-meat.com>", Some("Smoking-Meat.com")),
             ("Grandma Ruth <ruth@example.com>", Some("Grandma Ruth")),
             ("\"Chef, The\" <chef@news.example.com>", Some("Chef, The")),
             ("<hello@thefoodlab.co.uk>", Some("Thefoodlab")),
