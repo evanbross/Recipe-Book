@@ -161,14 +161,24 @@ impl fmt::Debug for StorageConfig {
 pub struct ClaudeConfig {
     pub api_key: String,
     pub model: String,
+    /// Reads the email scan's messages and linked pages.
+    pub scan_model: String,
     pub base_url: String,
 }
 
 impl fmt::Debug for ClaudeConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("ClaudeConfig").field("model", &self.model).field("base_url", &self.base_url).finish_non_exhaustive()
+        formatter
+            .debug_struct("ClaudeConfig")
+            .field("model", &self.model)
+            .field("scan_model", &self.scan_model)
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
     }
 }
+
+/// Used when `CLAUDE_SCAN_MODEL` is unset or blank.
+pub const DEFAULT_SCAN_MODEL: &str = "claude-haiku-5-5";
 
 /// Where the real API is. Only tests point the client anywhere else.
 const ANTHROPIC_API_URL: &str = "https://api.anthropic.com";
@@ -226,6 +236,10 @@ impl Settings {
             claude: ClaudeConfig {
                 api_key: required("ANTHROPIC_API_KEY")?,
                 model: required("CLAUDE_MODEL")?,
+                scan_model: env::var("CLAUDE_SCAN_MODEL")
+                    .ok()
+                    .filter(|model| !model.trim().is_empty())
+                    .unwrap_or_else(|| DEFAULT_SCAN_MODEL.to_owned()),
                 base_url: ANTHROPIC_API_URL.to_owned(),
             },
             runtime: RuntimeConfig::new(
@@ -345,6 +359,7 @@ mod redaction_tests {
             claude: ClaudeConfig {
                 api_key: "sk-ant-leaky".to_owned(),
                 model: "claude-sonnet-5-5".to_owned(),
+                scan_model: DEFAULT_SCAN_MODEL.to_owned(),
                 base_url: "https://api.anthropic.com".to_owned(),
             },
             runtime: RuntimeConfig {

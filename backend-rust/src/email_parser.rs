@@ -12,9 +12,6 @@ use crate::page_parser::title_case;
 /// How much of an email or page is sent (characters), as in Python.
 const MAX_BODY_CHARS: usize = 40_000;
 
-/// The scan runs over many emails, so it asks for the model's quickest setting.
-const SCAN_EFFORT: &str = "low";
-
 /// What Claude is asked to do with one email.
 const PROMPT: &str = r#"You are a recipe extraction assistant. Analyze the provided email and:
 1. Determine whether the email contains a recipe (must have at least ingredients AND instructions or steps).
@@ -108,7 +105,7 @@ fn to_capture_result(reply: &str, fallback_title: &str, source: &str) -> Option<
 }
 
 async fn request_extraction(claude: &ClaudeClient, user_content: &str) -> Result<String, ClaudeError> {
-    claude.request_text_with_effort(Value::String(format!("{PROMPT}\n\n{user_content}")), Some(SCAN_EFFORT)).await
+    claude.request_scan_text(Value::String(format!("{PROMPT}\n\n{user_content}"))).await
 }
 
 fn clip(text: &str) -> String {
@@ -179,7 +176,7 @@ pub async fn annotate_recipe(
     urls: &[String],
 ) -> Result<(Option<String>, Vec<PhotoRef>), ClaudeError> {
     let content = format!("{ANNOTATE_PROMPT}\n\nSaved recipe: {title}\nSaved steps:\n{steps}\n\nEmail:\n{}", clip(marked_body));
-    let reply = claude.request_text_with_effort(Value::String(content), Some(SCAN_EFFORT)).await?;
+    let reply = claude.request_text_with_effort(Value::String(content), Some("low")).await?;
     let notes = parse_json_reply(&reply).ok().and_then(|data| data.get("notes")?.as_str().map(str::to_owned));
     Ok((notes.filter(|notes| !notes.trim().is_empty()), chosen_photos(&reply, urls)))
 }
@@ -234,9 +231,13 @@ mod tests {
     async fn claude_replying(text: &str) -> (ClaudeClient, crate::test_support::Seen) {
         let reply = json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"});
         let (url, seen) = fake_api(vec![(200, reply)]).await;
-        let claude =
-            ClaudeClient::new(&ClaudeConfig { api_key: "sk-test".to_owned(), model: "claude-test-model".to_owned(), base_url: url })
-                .unwrap();
+        let claude = ClaudeClient::new(&ClaudeConfig {
+            api_key: "sk-test".to_owned(),
+            model: "claude-test-model".to_owned(),
+            scan_model: "claude-test-model".to_owned(),
+            base_url: url,
+        })
+        .unwrap();
         (claude, seen)
     }
 
@@ -311,7 +312,9 @@ mod tests {
     #[tokio::test]
     async fn a_claude_failure_is_an_error_not_no_recipe() {
         let (url, _) = fake_api(vec![(401, json!({"type": "error", "error": {"message": "bad key"}}))]).await;
-        let claude = ClaudeClient::new(&ClaudeConfig { api_key: "x".to_owned(), model: "m".to_owned(), base_url: url }).unwrap();
+        let claude =
+            ClaudeClient::new(&ClaudeConfig { api_key: "x".to_owned(), model: "m".to_owned(), scan_model: "m".to_owned(), base_url: url })
+                .unwrap();
 
         assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body", &[]).await.is_err());
         assert!(parse_recipe_from_page(&claude, "https://a.com/x", "text").await.is_err());

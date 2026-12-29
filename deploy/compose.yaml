@@ -10,6 +10,7 @@ x-shared-env: &shared-env
   DATABASE_URL: ${DATABASE_URL:-postgresql://recipe_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/recipe_db}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in deploy/.env}
   CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+  CLAUDE_SCAN_MODEL: ${CLAUDE_SCAN_MODEL:-claude-haiku-5-5}
   MINIO_ENDPOINT: http://minio:9000
   MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}
   MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}
