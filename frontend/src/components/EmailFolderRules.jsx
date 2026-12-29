@@ -26,6 +26,7 @@
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { getEmailFolders } from '../api/client'
 import { MODE_LABELS, typedPattern, withRule, withoutRule } from '../utils/senderRules'
 import { pathNames, setFolderChecked } from '../utils/folderTree'
@@ -159,6 +160,9 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
         <p className={styles.hint}>
           Always scan a sender&apos;s mail wherever it is in your mailbox, or never scan it, even inside a scanned folder.
           Use an address (chef@example.com) or a whole domain (seriouseats.com).
+        </p>
+        <p className={styles.hint}>
+          <Link to="/senders">Review who sent you mail in the last 30 days</Link> (save any changes here first).
         </p>
         {senderRules.length > 0 && (
           <ul className={styles.ruleList}>

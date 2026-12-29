@@ -524,12 +524,12 @@ pub struct FolderOut {
 }
 
 /// What a person is told when Gmail can't be read for them; the detail goes to the log.
-fn gmail_unavailable(error: GmailError) -> ApiError {
+pub(crate) fn gmail_unavailable(error: GmailError) -> ApiError {
     match error {
         GmailError::NotAuthenticated(message) => ApiError::Detail(StatusCode::UNAUTHORIZED, message),
         disabled @ GmailError::ApiDisabled { .. } => ApiError::Detail(StatusCode::BAD_GATEWAY, disabled.to_string()),
         other => {
-            tracing::warn!("Could not read the Gmail folders: {other}");
+            tracing::warn!("Could not read Gmail: {other}");
             ApiError::Detail(StatusCode::BAD_GATEWAY, "Gmail could not be reached. Try again in a moment.".to_owned())
         }
     }
@@ -915,6 +915,9 @@ struct Folders {
     names: HashMap<String, String>,
 }
 
+/// The longest "never" exclusion put into a listing's search.
+const MAX_EXCLUSION_CHARS: usize = 1500;
+
 /// Adds a folder's messages to what is listed, and to each message's folder names.
 fn add_folder(folders: &mut Folders, name: String, ids: Vec<String>, joiner: &str) {
     for id in &ids {
@@ -952,12 +955,21 @@ async fn ignored_messages(
 async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSettings) -> Result<Folders, GmailError> {
     let in_folder = |name: String| state.email_scan.update(|status| status.current_folder = Some(name));
     let mut folders = Folders { listed: Vec::new(), names: HashMap::new() };
-    let exclude = email_rules::never_exclusion(&settings.sender_rules);
+    let mut exclude = email_rules::never_exclusion(&settings.sender_rules);
 
     in_folder("Resolving labels…".to_owned());
     let mut labels = gmail.all_labels().await?;
     labels.sort_by(|left, right| left.0.to_lowercase().cmp(&right.0.to_lowercase()).then_with(|| left.0.cmp(&right.0)));
-    let blocked = ignored_messages(gmail, &labels, settings).await?;
+    let mut blocked = ignored_messages(gmail, &labels, settings).await?;
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    // Too many "never" senders to leave out inside one search: list their mail instead and
+    // take it away. A failure stops the scan, which must not read what was ruled out.
+    if exclude.len() > MAX_EXCLUSION_CHARS {
+        for senders in email_rules::never_groups(&settings.sender_rules) {
+            blocked.extend(gmail.list_messages_from(&senders, "").await?);
+        }
+        exclude.clear();
+    }
     let without_blocked = |mut ids: Vec<String>| {
         ids.retain(|id| !blocked.contains(id));
         ids
@@ -1587,6 +1599,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/email/scan/status", get(scan_status))
         .route("/email/scan/report", get(scan_report))
         .route("/email/folders", get(folder_list))
+        .route("/email/senders", get(crate::email_senders::list_senders))
         .route("/email/settings", get(get_settings).patch(update_settings))
         .route("/email/admin/reset-scan-history", delete(reset_scan_history))
         .route("/email/candidates", get(list_candidates))
@@ -1650,6 +1663,26 @@ mod tests {
         .execute(&db.pool)
         .await
         .unwrap();
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
+    async fn many_never_senders_are_listed_and_taken_away_instead_of_filling_the_search() {
+        let world = world("many-never", vec![claude_says(NO_RECIPE)]).await;
+        world.mail("kept", "Kept", "<p>Hello</p>");
+        world.mail("ruled-out", "Ruled out", "<p>Hello</p>");
+        let rules: Vec<Value> = (0..120).map(|index| json!({"pattern": format!("sender{index}.example.com"), "mode": "never"})).collect();
+        let first: Vec<String> = (0..25).map(|index| format!("sender{index}.example.com")).collect();
+        world.gmail.mailbox.lock().unwrap().by_query.insert(format!("from:({})", first.join(" OR ")), vec!["ruled-out".to_owned()]);
+        let (status, _) = world.patch_settings(json!({"sender_rules": rules})).await;
+        assert_eq!(status, StatusCode::OK);
+
+        world.scan().await;
+
+        assert_eq!(world.claude_seen.lock().unwrap().len(), 1, "only the message not ruled out is read");
+        let mailbox = world.gmail.mailbox.lock().unwrap();
+        assert!(mailbox.requests.iter().all(|(_, query, _)| query.get("q").is_none_or(|search| search.len() < 1500)));
     }
 
     // ai: claude-sonnet-5-5 | 2026-12-20

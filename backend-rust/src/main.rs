@@ -15,6 +15,7 @@ mod email_links;
 mod email_parser;
 mod email_rules;
 mod email_scan;
+mod email_senders;
 mod enrich;
 mod error;
 mod exclusions;

@@ -91,6 +91,13 @@ pub fn never_exclusion(rules: &[SenderRule]) -> String {
     if patterns.is_empty() { String::new() } else { format!("-from:({})", patterns.join(" OR ")) }
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// The "never" senders in groups small enough to search for, each as `(a OR b)`.
+pub fn never_groups(rules: &[SenderRule]) -> Vec<String> {
+    let patterns: Vec<&str> = rules.iter().filter(|rule| rule.mode == RuleMode::Never).map(|rule| rule.pattern.as_str()).collect();
+    patterns.chunks(25).map(|group| format!("({})", group.join(" OR "))).collect()
+}
+
 /// What the folder choices say about a Gmail label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderState {
@@ -125,6 +132,19 @@ mod tests {
 
     fn rule(pattern: &str, mode: RuleMode) -> SenderRule {
         SenderRule { pattern: pattern.to_owned(), mode }
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[test]
+    fn never_senders_are_grouped_for_searching() {
+        let mut rules: Vec<SenderRule> = (0..30).map(|index| rule(&format!("s{index}.com"), RuleMode::Never)).collect();
+        rules.push(rule("kept.com", RuleMode::Always));
+
+        let groups = never_groups(&rules);
+
+        assert_eq!(groups.len(), 2);
+        assert!(groups[0].starts_with("(s0.com OR s1.com OR "));
+        assert_eq!(groups[1], "(s25.com OR s26.com OR s27.com OR s28.com OR s29.com)");
     }
 
     #[test]
