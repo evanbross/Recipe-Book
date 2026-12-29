@@ -424,7 +424,7 @@ them. Email pictures are matched to the recipe and its steps by Claude; web page
 and the step pictures in their structured data.
 
 For recipes saved before this, run `recipe-api enrich --dry-run` to see how many web pages and emails would be
-read, then `recipe-api enrich` (`--limit N` to try a few). Each email is one paid Claude call. Notes you already
+read, then `recipe-api enrich` (`--limit N` to try a few, `--recipe ID` for one). Each email is one paid Claude call. Notes you already
 have are never overwritten. On the self-hosted deployment: `docker compose exec api recipe-api enrich --dry-run`.
 
 ## Rust API

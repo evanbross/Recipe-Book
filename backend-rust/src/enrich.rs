@@ -6,7 +6,7 @@
  *
  * Licensing inquiries: license@zombietech.biz
  */
-//! `recipe-api enrich [--dry-run] [--limit N]`: recipes saved before source notes and several
+//! `recipe-api enrich [--dry-run] [--limit N] [--recipe ID]`: recipes saved before source notes and several
 //! photos were kept get them now. A recipe with a web address has its page read again (free);
 //! one from an email has the email read again and Claude asked what was left out (one paid
 //! call each). Notes the household already has are never overwritten.
@@ -55,6 +55,8 @@ pub struct Options {
     /// Only count what would be read.
     pub dry_run: bool,
     pub limit: Option<usize>,
+    /// Only this recipe.
+    pub recipe: Option<i32>,
 }
 
 impl Options {
@@ -67,6 +69,10 @@ impl Options {
                 "--limit" => {
                     let limit = arguments.next().and_then(|value| value.parse().ok());
                     options.limit = Some(limit.ok_or("--limit needs a number")?);
+                }
+                "--recipe" => {
+                    let id = arguments.next().and_then(|value| value.parse().ok());
+                    options.recipe = Some(id.ok_or("--recipe needs a recipe id")?);
                 }
                 other => return Err(format!("unknown argument: {other}")),
             }
@@ -127,6 +133,7 @@ async fn from_email(
 pub async fn enrich(state: &AppState, options: Options, delay: Duration) -> Result<Enriched, Box<dyn std::error::Error>> {
     let mut done = Enriched::default();
     let mut recipes = pending(&state.pool).await?;
+    recipes.retain(|recipe| options.recipe.is_none_or(|id| id == recipe.id));
     recipes.truncate(options.limit.unwrap_or(usize::MAX));
     let mut gmail = None;
     for recipe in recipes {
@@ -249,9 +256,12 @@ mod tests {
         let found: Vec<_> = waiting.iter().map(|r| (r.title.as_str(), r.gmail_message_id.as_deref())).collect();
         assert_eq!(found, [("web", Some("m1")), ("mail", Some("m1"))], "a recipe with its own notes is left alone");
 
-        let dry = enrich(&state, Options { dry_run: true, limit: None }, Duration::ZERO).await.unwrap();
+        let dry = enrich(&state, Options { dry_run: true, ..Options::default() }, Duration::ZERO).await.unwrap();
         assert_eq!(dry, Enriched { pages: 1, emails: 1, ..Enriched::default() });
-        let done = enrich(&state, Options { dry_run: false, limit: Some(1) }, Duration::ZERO).await.unwrap();
+        let only_the_mail = Options::parse(&["--dry-run", "--recipe", &waiting[1].id.to_string()].map(str::to_owned)).unwrap();
+        let one = enrich(&state, only_the_mail, Duration::ZERO).await.unwrap();
+        assert_eq!(one, Enriched { emails: 1, ..Enriched::default() });
+        let done = enrich(&state, Options { limit: Some(1), ..Options::default() }, Duration::ZERO).await.unwrap();
         assert_eq!(done, Enriched { pages: 1, notes: 1, ..Enriched::default() });
         let notes: Vec<Option<String>> = sqlx::query_scalar("SELECT notes FROM recipes ORDER BY id").fetch_all(&state.pool).await.unwrap();
         assert_eq!(notes, [Some("Rest it.\nFreezes well.".to_owned()), Some("Grandma's".to_owned()), None]);
