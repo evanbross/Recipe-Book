@@ -26,7 +26,20 @@
  */
 // ai: claude-sonnet-5-5 | 2026-12-19
 // How a recipe says where it came from: a kind (email, web, photo, file, manual) and, when known,
-// who it came from ("Serious Eats"). The card shows an icon for the kind and the originator beside it.
+// who it came from ("Serious Eats"). The card and the recipe page show an icon for the kind and the
+// originator beside it.
+
+import { Camera, FileText, Globe, Mail, Pencil } from 'lucide-react'
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/** The icon for each kind, shared by the card and the recipe page. */
+export const SOURCE_ICON = {
+  web: Globe,
+  image: Camera,
+  file: FileText,
+  manual: Pencil,
+  email: Mail,
+}
 
 export const SOURCE_KINDS = {
   email: 'Email',

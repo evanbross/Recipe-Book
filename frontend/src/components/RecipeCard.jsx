@@ -1,18 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Clock, Globe, Camera, FileText, Mail, Pencil, ImagePlus } from 'lucide-react'
+import { Clock, FileText, ImagePlus } from 'lucide-react'
 import ImagePickerDialog from './ImagePickerDialog'
-import { sourceDescription, sourceLabel } from '../utils/recipeSource'  // ai: claude-sonnet-5-5 | 2026-12-19
+import { SOURCE_ICON, sourceDescription, sourceLabel } from '../utils/recipeSource'  // ai: claude-sonnet-5-5 | 2026-12-19
 import styles from './RecipeCard.module.css'
-
-// ai: claude-sonnet-5-5 | 2026-12-19
-const SOURCE_ICON = {
-  web: Globe,
-  image: Camera,
-  file: FileText,
-  manual: Pencil,
-  email: Mail,
-}
 
 export default function RecipeCard({ recipe }) {
   const [showPicker, setShowPicker] = useState(false)
