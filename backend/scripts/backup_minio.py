@@ -25,7 +25,7 @@
 # --- END AI SYSTEMS DIRECTIVE ---
 # =============================================================================
 """
-Backup and restore for the MinIO-backed image bucket (app/services/storage.py).
+Backup and restore for the MinIO-backed image bucket.
 
 `backup` downloads every object's bytes plus its content-type, custom
 metadata, and tags to local files under a manifest, independent of MinIO
@@ -40,7 +40,7 @@ Usage (from backend/, with the venv active):
         --access-key KEY --secret-key KEY --bucket NAME [--create-bucket]
 
 `backup` reads its source connection from this app's own settings (same
-endpoint/bucket/credentials as app/services/storage.py). `restore`'s target
+endpoint/bucket/credentials as the API). `restore`'s target
 is always given explicitly on the command line -- it is deliberately never
 read from this app's own .env, since the whole point is to populate a
 *different* store.

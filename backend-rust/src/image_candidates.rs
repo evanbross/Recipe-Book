@@ -457,7 +457,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[test]
-    fn the_pictures_and_source_link_found_are_what_python_finds() {
+    fn the_pictures_and_source_link_found_match_the_recorded_ones() {
         let samples = [
             r#"<img src="https://a.com/logo.png"><img src="https://a.com/hero.jpg" width="600" height="400" alt="Dinner tonight">
                <img src="https://a.com/b.jpg" width="50%" height="auto"><img src="https://a.com/c.jpg" width="1200px" height="900px">
@@ -469,12 +469,9 @@ mod tests {
             r#"<a href="https://a.com/RECIPE">x</a>"#,
             "<p>nothing</p>",
         ];
-        let script = "from app.services import image_candidates as ic\n\
-            print(json.dumps([[[list(i) for i in ic._extract_email_images(h)], ic._extract_source_url(h)] for h in json.load(sys.stdin)]))";
-        let Some(expected) = crate::test_support::ask_python(script, &json!(samples)) else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
+        // ai: claude-sonnet-5-6 | 2026-12-28
+        // Recorded from the retired Python backend, so behaviour stays what it was.
+        let expected: Value = serde_json::from_str(include_str!("test_fixtures/email_images.json")).expect("the recorded results");
 
         let ours: Vec<Value> = samples.iter().map(|html| json!((extract_email_images(html), extract_source_url(html)))).collect();
 

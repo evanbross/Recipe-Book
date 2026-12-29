@@ -15,7 +15,7 @@ const MAX_BODY_CHARS: usize = 15_000;
 /// The scan runs over many emails, so it asks for the model's quickest setting.
 const SCAN_EFFORT: &str = "low";
 
-/// `_PROMPT` in recipe_email_parser.py (a test compares the two, so they can't drift apart).
+/// What Claude is asked to do with one email.
 const PROMPT: &str = r#"You are a recipe extraction assistant. Analyze the provided email and:
 1. Determine whether the email contains a recipe (must have at least ingredients AND instructions or steps).
 2. If it does, extract the recipe details.
@@ -179,17 +179,6 @@ mod tests {
         let seen = seen.lock().unwrap();
         let body = &seen[0].1;
         (body["messages"][0]["content"].as_str().unwrap().to_owned(), body.clone())
-    }
-
-    #[test]
-    fn the_prompt_is_the_one_the_python_backend_sends() {
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../backend/app/services/recipe_email_parser.py"))
-            .expect("the Python backend's recipe_email_parser.py")
-            .replace("\r\n", "\n");
-        let start = source.find("_PROMPT = \"\"\"\n").expect("the prompt") + "_PROMPT = \"\"\"\n".len();
-        let end = start + source[start..].find("\n\"\"\".strip()").expect("its end");
-
-        assert_eq!(source[start..end].trim(), PROMPT);
     }
 
     #[tokio::test]

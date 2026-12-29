@@ -329,7 +329,7 @@ pub async fn auth_callback(State(state): State<AppState>, headers: HeaderMap, Va
         }
     };
 
-    // google-auth's authorized-user format, so the Python backend reads the same file.
+    // google-auth's authorized-user format, the one existing token files are in.
     let scopes: Vec<&str> = match grant.scope.as_deref() {
         Some(granted) if !granted.trim().is_empty() => granted.split_whitespace().collect(),
         _ => GMAIL_SCOPES.to_vec(),
@@ -1626,7 +1626,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-20
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_known_recipe_is_found_by_its_ingredients_in_the_book_or_the_review_queue_but_never_across_households() {
         let db = TestDatabase::fresh().await;
         let smiths = db.household("smiths").await;
@@ -1795,7 +1795,7 @@ mod tests {
     // ── Connecting Gmail ──
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_connection_status_follows_the_saved_token_and_disconnecting_forgets_it() {
         let world = world("status", vec![]).await;
         assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": true}));
@@ -1808,7 +1808,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn connecting_sends_the_user_to_google_for_read_only_offline_access_on_the_bound_port() {
         let world = world("connect", vec![]).await;
 
@@ -1828,7 +1828,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn connecting_without_google_credentials_is_a_400_that_says_where_to_put_them() {
         let mut world = world("noclient", vec![]).await;
         let mut config = (*world.state.config).clone();
@@ -1843,7 +1843,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_web_client_connects_gmail_only_from_the_browser_that_asked() {
         use tower::ServiceExt;
         let mut world = world("webclient", vec![]).await;
@@ -1883,7 +1883,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_callback_saves_a_token_python_can_read_and_the_state_works_once() {
         let world = world("callback", vec![]).await;
         std::fs::remove_file(&world.token_path).unwrap();
@@ -1917,7 +1917,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_refused_cancelled_or_forged_callback_goes_back_to_the_app_with_an_error_and_saves_nothing() {
         let world = world("badcallback", vec![]).await;
         std::fs::remove_file(&world.token_path).unwrap();
@@ -1940,7 +1940,7 @@ mod tests {
     // ── Settings ──
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn settings_start_at_the_servers_defaults_change_one_field_at_a_time_and_belong_to_the_household() {
         let world = world("settings", vec![]).await;
         let other = world.db.signed_in("joneses", true).await;
@@ -1968,7 +1968,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn settings_refuse_a_lookback_under_one_day_a_negative_cap_and_the_wrong_types_and_change_nothing() {
         let world = world("badsettings", vec![]).await;
 
@@ -1992,7 +1992,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn ignored_folders_and_sender_rules_are_saved_tidied_and_belong_to_the_household() {
         let world = world("rulesettings", vec![]).await;
         let other = world.db.signed_in("joneses", true).await;
@@ -2025,7 +2025,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_sender_rule_that_is_not_an_address_or_domain_is_refused_and_nothing_is_saved() {
         let world = world("badrules", vec![]).await;
 
@@ -2048,7 +2048,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_list_that_was_saved_wrongly_reads_as_empty_instead_of_breaking_the_settings() {
         let world = world("brokenrules", vec![]).await;
         sqlx::query("INSERT INTO app_settings (tenant_id, key, value) VALUES ($1, $2, 'not json')")
@@ -2065,7 +2065,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_folder_list_is_the_accounts_own_labels_and_needs_gmail_connected() {
         let world = world("folderlist", vec![]).await;
         std::fs::remove_file(&world.token_path).unwrap();
@@ -2116,7 +2116,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_ignored_folder_and_its_sublabels_are_not_scanned_even_for_mail_that_is_also_in_a_scanned_folder() {
         let world = world("ignorelabels", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
         labelled_mailbox(&world);
@@ -2132,7 +2132,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_nearest_folder_choice_decides_so_a_subfolder_can_be_left_out_and_a_deeper_one_put_back() {
         let world = world("nearestchoice", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
         {
@@ -2167,7 +2167,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_scan_that_cannot_read_the_ignored_folders_scans_nothing() {
         let world = world("ignorefails", vec![]).await;
         labelled_mailbox(&world);
@@ -2182,7 +2182,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_always_sender_is_scanned_from_the_whole_mailbox_and_never_senders_are_left_out_of_every_search() {
         let world = world("senderrules", vec![claude_says(NO_RECIPE); 5]).await;
         labelled_mailbox(&world);
@@ -2233,7 +2233,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_scan_saves_recipes_from_the_text_and_from_links_remembers_what_it_read_and_reports_each_email() {
         let world = world("scan", vec![claude_says(&recipe_json("Pancakes")), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
         world.mail("m1", "Weekend brunch", INLINE_RECIPE);
@@ -2328,7 +2328,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn without_auto_import_recipes_wait_as_candidates_until_the_user_keeps_or_discards_them() {
         let world = world("candidates", vec![claude_says(&recipe_json("Pancakes")), claude_says(NO_RECIPE)]).await;
         world.mail("m1", "Weekend brunch", INLINE_RECIPE);
@@ -2398,7 +2398,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn importing_a_candidate_still_works_when_gmail_can_no_longer_be_read() {
         let world = world("importoffline", vec![claude_says(&recipe_json("Pancakes"))]).await;
         world.mail("m1", "Weekend brunch", INLINE_RECIPE);
@@ -2415,7 +2415,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_message_that_fails_is_reported_left_unscanned_and_the_rest_carry_on() {
         let world = world("failing", vec![claude_says(&recipe_json("Pancakes"))]).await;
         world.mail("bad", "Broken", "<p>x</p>");
@@ -2444,7 +2444,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_claude_failure_is_a_per_email_error_and_saves_nothing() {
         let world = world(
             "claudedown",
@@ -2463,7 +2463,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-20
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_recipe_with_the_same_ingredients_as_one_already_known_is_not_added_again_but_a_shared_title_alone_is_not_enough() {
         let world = world(
             "sameingredients",
@@ -2506,7 +2506,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-20
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_recipe_waiting_in_the_review_queue_counts_as_known_but_a_discarded_one_does_not() {
         let world = world(
             "queueddup",
@@ -2539,7 +2539,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn linked_pages_that_hold_no_recipe_are_scanned_as_no_recipe_and_duplicates_are_skipped() {
         let world = world("links", vec![claude_says(NO_RECIPE)]).await;
         // Two addresses for the same page, then a page with nothing and a dead link, then the soup again.
@@ -2573,7 +2573,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn folders_are_named_per_message_sublabels_and_the_inbox_are_scanned_and_the_cap_applies_per_folder() {
         let world = world("folders", vec![claude_says(NO_RECIPE)]).await;
         {
@@ -2618,7 +2618,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn with_no_limit_nothing_waits_and_what_an_earlier_scan_read_is_not_counted_as_waiting() {
         let world =
             world("nowaiting", vec![claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE), claude_says(NO_RECIPE)]).await;
@@ -2659,7 +2659,7 @@ mod tests {
     // ── Control ──
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_scan_needs_gmail_connected_and_only_one_runs_at_a_time() {
         let world = world("control", vec![claude_says(NO_RECIPE)]).await;
         world.mail("m1", "x", "<p>x</p>");
@@ -2685,7 +2685,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_scan_whose_token_google_rejects_stops_with_the_reason_and_is_not_left_running() {
         let world = world("rejected", vec![]).await;
         world.mail("m1", "x", "<p>x</p>");
@@ -2744,7 +2744,7 @@ mod tests {
     // ── Households ──
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn one_household_sees_nothing_of_anothers_scan_candidates_or_history_and_resets_only_its_own() {
         let world = world("tenancy", vec![claude_says(&recipe_json("Pancakes"))]).await;
         let other = world.db.signed_in("joneses", true).await;
@@ -2787,7 +2787,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn every_email_route_but_the_callback_needs_a_signed_in_user() {
         let world = world("signedin", vec![]).await;
         let routes = [

@@ -8,8 +8,7 @@ use serde_json::json;
 use crate::app::AppState;
 
 // ai: claude-sonnet-5-5 | 2026-12-17
-/// Whether a write with this `Origin` header must be refused. Mirrors `_refuse_foreign_writes`
-/// in backend/app/main.py: the session cookie is SameSite=Lax, but every `*.localhost` dev
+/// Whether a write with this `Origin` header must be refused. The session cookie is SameSite=Lax, but every `*.localhost` dev
 /// app counts as the same site, so another local app could otherwise post with this one's
 /// cookie. A request with no Origin header (not a browser cross-origin one) passes, and so
 /// does the capture browser extension.

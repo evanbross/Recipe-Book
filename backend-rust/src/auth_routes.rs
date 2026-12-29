@@ -473,7 +473,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_web_client_redirects_to_the_public_address_and_only_the_starting_browser_can_finish() {
         let world = world_with(&["cook@example.com"], true).await;
         world.google.set_claims(json!({}));
@@ -498,7 +498,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_web_client_ticket_is_worthless_in_another_browser() {
         let world = world_with(&["cook@example.com"], true).await;
         world.google.set_claims(json!({}));
@@ -514,7 +514,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_allowlisted_google_user_signs_in_becomes_owner_and_is_known_to_me() {
         let world = world(&["cook@example.com"]).await;
 
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_callback_sets_no_cookie_and_a_ticket_works_once() {
         let world = world(&["cook@example.com"]).await;
         world.google.set_claims(json!({}));
@@ -560,7 +560,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_second_allowlisted_user_is_a_member_not_an_owner() {
         let world = world(&["cook@example.com", "second@example.com"]).await;
         let first = complete(&world, &through_google(&world, json!({})).await).await;
@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_stranger_is_not_invited_and_an_unverified_email_is_refused() {
         let world = world(&["someone-else@example.com"]).await;
 
@@ -591,7 +591,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_invited_email_joins_the_inviting_household_and_the_invite_is_used_up() {
         let world = world(&[]).await;
         let owner = world.db.signed_in("smiths", true).await;
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_known_email_that_signs_in_another_way_must_link_from_settings() {
         let world = world(&["cook@example.com"]).await;
         let household = world.db.household("smiths").await;
@@ -628,7 +628,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_user_from_the_earlier_google_flow_is_adopted_by_verified_email() {
         let world = world(&[]).await;
         let household = world.db.household("smiths").await;
@@ -647,7 +647,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_cancelled_or_unknown_callback_goes_back_to_login() {
         let world = world(&["cook@example.com"]).await;
         let (_, headers, _) = send_raw(&world.app, Method::GET, "/auth/login", None, None, None).await;
@@ -664,7 +664,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_unreachable_google_or_a_bad_token_is_a_google_error_not_a_crash() {
         let world = world(&["cook@example.com"]).await;
 
@@ -675,7 +675,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn login_without_credentials_says_not_configured() {
         let db = TestDatabase::fresh().await;
         let app = crate::app::router(db.state());
@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn logout_ends_the_session_and_clears_the_cookie() {
         let world = world(&[]).await;
         let SignedIn { token, .. } = world.db.signed_in("smiths", true).await;
@@ -702,7 +702,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn me_and_methods_need_a_session_and_methods_lists_what_the_user_has() {
         let world = world(&[]).await;
         let me = world.db.signed_in("smiths", true).await;
@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn unlinking_needs_the_app_origin_a_recent_proof_and_another_method() {
         let world = world(&[]).await;
         let me = world.db.signed_in("smiths", true).await;
@@ -796,7 +796,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn linking_a_google_account_needs_a_recent_proof_and_the_same_session_to_finish() {
         let world = world(&[]).await;
         let me = world.db.signed_in("smiths", true).await;
@@ -845,7 +845,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn google_reauth_needs_the_users_own_account_and_a_password_typed_just_now() {
         let world = world(&[]).await;
         let me = world.db.signed_in("smiths", true).await;
@@ -879,7 +879,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn link_and_reauth_need_a_session_to_start() {
         let world = world(&[]).await;
 

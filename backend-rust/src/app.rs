@@ -85,9 +85,9 @@ async fn health() -> Json<Health> {
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
-/// Every route. Paths are the backend's own: Caddy strips `/api` before forwarding.
-/// A route is public unless its handler takes an `AuthContext`; add new ones the same
-/// way the Python `main.py` does, deliberately, since `/health` is the only public one.
+/// Every route. Paths are the API's own: Caddy strips `/api` before forwarding.
+/// A route is public unless its handler takes an `AuthContext`; make a new one public
+/// only on purpose.
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))

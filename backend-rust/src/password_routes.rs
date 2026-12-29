@@ -667,7 +667,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn registering_by_email_creates_the_account_only_after_the_link_is_followed() {
         let world = world(&["new@example.com"], None).await;
 
@@ -707,7 +707,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn registering_an_existing_address_sends_a_reset_link_and_still_says_202() {
         let world = world(&[], None).await;
         account(&world, "cook@example.com", GOOD).await;
@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_address_gets_three_account_emails_an_hour_and_the_fourth_request_still_says_202() {
         let world = world(&[], None).await;
 
@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_weak_or_malformed_registration_is_refused_before_anything_is_stored() {
         let world = world(&[], None).await;
 
@@ -763,7 +763,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn when_the_relay_is_down_registration_reports_email_failed() {
         let world = world(&[], Some(1)).await;
 
@@ -773,7 +773,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn an_expired_or_made_up_verification_token_is_refused() {
         let world = world(&["new@example.com"], None).await;
         post(&world, "/auth/password/register", json!({"email": "new@example.com", "password": GOOD})).await;
@@ -792,7 +792,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn logging_in_needs_the_right_password_and_a_verified_address_and_says_nothing_more() {
         let world = world(&[], None).await;
         let (user_id, _) = account(&world, "cook@example.com", GOOD).await;
@@ -819,7 +819,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn five_failures_in_fifteen_minutes_lock_the_address_even_for_the_right_password() {
         let world = world(&[], None).await;
         account(&world, "cook@example.com", GOOD).await;
@@ -844,7 +844,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_user_in_no_household_who_is_not_allowlisted_is_refused_and_gets_no_session() {
         let world = world(&[], None).await;
         let user_id: i32 = sqlx::query_scalar(
@@ -870,7 +870,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn signing_in_upgrades_a_hash_made_with_weaker_parameters() {
         let world = world(&[], None).await;
         let (user_id, _) = account(&world, "cook@example.com", GOOD).await;
@@ -892,7 +892,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_reset_link_sets_a_new_password_once_and_signs_out_everywhere() {
         let world = world(&[], None).await;
         let (user_id, household) = account(&world, "cook@example.com", GOOD).await;
@@ -921,7 +921,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_newer_reset_link_makes_an_older_one_stale() {
         let world = world(&[], None).await;
         account(&world, "cook@example.com", GOOD).await;
@@ -937,7 +937,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn confirming_the_password_again_restarts_the_reauth_window_and_failures_are_counted() {
         let world = world(&[], None).await;
         let (user_id, household) = account(&world, "cook@example.com", GOOD).await;
@@ -972,7 +972,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn changing_the_password_needs_the_app_origin_and_a_recent_proof_and_signs_out_other_browsers() {
         let world = world(&[], None).await;
         let (user_id, household) = account(&world, "cook@example.com", GOOD).await;
@@ -1005,7 +1005,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (see backend-rust/README.md)"]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn a_google_only_user_can_add_a_password_and_the_last_method_cannot_be_removed() {
         let world = world(&[], None).await;
         let me = world.db.signed_in("smiths", true).await;

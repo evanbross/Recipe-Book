@@ -6,14 +6,11 @@ Read this at the start of every session before touching code.
 
 Do not repeat these.
 
-### Python / FastAPI
-1. **Never return raw `str(exc)` in HTTP `detail`.** Log the full exception server-side; return a sanitized message to the client.
-2. **Never use SELECT-then-INSERT for upserts.** That pattern is racy. Try INSERT first, catch `IntegrityError`, then fall back to SELECT.
-3. **ASCII-normalize slugs.** `lower().replace(" ", "-")` is not enough — non-ASCII characters like `é` leak through.
-4. **Type-hint every function parameter and return value.** `db` is not optional — it must be `db: Session`.
-5. **Remove dead `except Exception` blocks.** If a specific exception is already caught and re-raised above it, the generic handler is unreachable.
-6. **Group stdlib imports at the top.** Do not place `from urllib.parse import ...` between app-level imports.
-7. **Every new `.py` file must start with the copyright/license header.** Copy the template verbatim; do not abbreviate.
+### Rust API
+1. **Never return internal error text to the client.** Log it; answer with a stable message.
+2. **Never use SELECT-then-INSERT for upserts.** Use `ON CONFLICT`.
+3. **Every query on a household-owned table takes a `TenantId` and filters on it.**
+4. **Every new `.rs` or `.py` file needs the copyright/license header.**
 
 ### React / Frontend
 8. **Delete unused CSS module classes.** After removing JSX references, grep the `.module.css` file and delete orphaned classes.
@@ -26,24 +23,13 @@ Paste the output of each command in your final response.
 
 ### Backend
 ```bash
-cd backend
+cd backend-rust
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 
-# 1. Import order & lint
-ruff check app/ || echo "RUFF_FAILED"
-
-# 2. Type checks
-mypy app/ || echo "MYPY_FAILED"
-
-# 3. Raw exception strings in HTTP detail
-grep -rn 'detail=.*exc\|detail=.*e)' app/routes/*.py app/main.py || true
-
-# 4. Dead except Exception after raise_for_status
-grep -rn -B1 'except Exception as exc:' app/services/scraper.py || true
-
-# 5. Missing file headers (files without Copyright in first 5 lines)
-find app -name "*.py" | while read f; do
-  head -n5 "$f" | grep -q "Copyright" || echo "MISSING_HEADER: $f"
-done
+# after a model or migration change
+cd ../backend && uv run pytest -q
 ```
 
 ### Frontend
@@ -71,5 +57,5 @@ Before declaring a task complete, confirm:
 - [ ] I ran the backend checks above and they are clean (or I explained why a hit is acceptable).
 - [ ] I ran `npm run build` in `frontend/` and it succeeded.
 - [ ] I grepped for unused CSS module classes and removed any orphans.
-- [ ] Any new `.py` file has the full copyright header.
-- [ ] No raw `str(exc)` strings are returned to API callers.
+- [ ] Any new source file has the full copyright header.
+- [ ] No internal error text is returned to API callers.

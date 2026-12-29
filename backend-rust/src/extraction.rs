@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::claude::{ClaudeClient, ClaudeError};
 use crate::claude_json::parse_json_reply;
 
-/// `EXTRACTION_PROMPT` in vision.py (a test compares the two, so they can't drift apart).
+/// What Claude is asked to do with a page or a photo.
 const EXTRACTION_PROMPT: &str = r#"You are a recipe extraction assistant. Extract the recipe from the provided content and return
 a JSON object with exactly these fields (use null for any field you cannot find):
 
@@ -281,18 +281,6 @@ mod tests {
 
     fn answer(text: &str) -> (u16, Value) {
         (200, json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}))
-    }
-
-    #[test]
-    fn the_prompt_is_the_one_the_python_backend_sends() {
-        // Python compiles a CRLF checkout's string literals with plain newlines; so does this.
-        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../backend/app/services/vision.py"))
-            .expect("the Python backend's vision.py")
-            .replace("\r\n", "\n");
-        let start = source.find("EXTRACTION_PROMPT = \"\"\"").expect("the prompt") + "EXTRACTION_PROMPT = \"\"\"".len();
-        let end = start + source[start..].find("\"\"\".strip()").expect("its end");
-
-        assert_eq!(source[start..end].trim(), EXTRACTION_PROMPT);
     }
 
     #[test]

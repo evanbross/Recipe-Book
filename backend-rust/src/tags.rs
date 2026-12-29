@@ -105,8 +105,8 @@ impl<'a> TagCategoryRepository<'a> {
         Self { pool }
     }
 
-    /// The household's categories, by name. `ORDER BY name` runs in the database exactly as
-    /// the Python backend's does, so both order by the same collation.
+    /// The household's categories, by name. `ORDER BY name` runs in the database, so it
+    /// follows the database's collation.
     pub async fn list(&self, tenant: TenantId) -> Result<Vec<TagCategoryOut>, sqlx::Error> {
         let rows: Vec<(i32, String, String)> =
             sqlx::query_as("SELECT id, name, slug FROM tag_categories WHERE tenant_id = $1 ORDER BY name")

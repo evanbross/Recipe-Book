@@ -343,34 +343,24 @@ mod tests {
         credential_id: Vec<u8>,
     }
 
-    /// What py_webauthn-validated software authenticators make, for each algorithm.
-    fn made_by_python(alg: &str, sign_count: u32) -> Option<Made> {
-        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/test_fixtures/software_authenticator.py");
-        let backend = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
-        let output = std::process::Command::new("uv")
-            .args(["run", "--frozen", "python"])
-            .arg(script)
-            .args([alg, RP, ORIGIN, &b64url_encode(REGISTER_CHALLENGE), &b64url_encode(LOGIN_CHALLENGE), &sign_count.to_string()])
-            .current_dir(backend)
-            .output()
-            .ok()?;
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let made: Value = serde_json::from_slice(&output.stdout).expect("the authenticator prints JSON");
-        Some(Made {
+    // ai: claude-sonnet-5-6 | 2026-12-28
+    /// Registrations and assertions from software authenticators, each validated by
+    /// py_webauthn (which the retired Python backend used) when it was recorded.
+    fn recorded(name: &str) -> Made {
+        let all: Value = serde_json::from_str(include_str!("test_fixtures/webauthn.json")).expect("the recorded credentials");
+        let made = &all[name];
+        Made {
             registration: made["registration"].clone(),
             assertion: made["assertion"].clone(),
-            public_key: b64url_decode(made["public_key"].as_str().unwrap()).unwrap(),
-            credential_id: b64url_decode(made["credential_id"].as_str().unwrap()).unwrap(),
-        })
+            public_key: b64url_decode(made["public_key"].as_str().expect(name)).unwrap(),
+            credential_id: b64url_decode(made["credential_id"].as_str().expect(name)).unwrap(),
+        }
     }
 
     #[test]
     fn what_py_webauthn_accepts_this_accepts_for_every_algorithm_it_offers() {
         for alg in ["es256", "eddsa", "rs256"] {
-            let Some(made) = made_by_python(alg, 5) else {
-                eprintln!("skipped: uv is not on PATH");
-                return;
-            };
+            let made = recorded(&format!("{alg}_5"));
 
             let registered =
                 verify_registration(&made.registration, REGISTER_CHALLENGE, relying()).unwrap_or_else(|why| panic!("{alg}: {why}"));
@@ -386,10 +376,7 @@ mod tests {
 
     #[test]
     fn every_way_of_getting_it_wrong_is_refused() {
-        let Some(made) = made_by_python("es256", 0) else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
+        let made = recorded("es256_0");
         let verify = |assertion: &Value, challenge: &[u8], relying: Relying<'_>, count: i64| {
             verify_authentication(assertion, challenge, relying, &made.public_key, count)
         };
@@ -423,7 +410,7 @@ mod tests {
         let mut as_registration = made.assertion.clone();
         as_registration["response"]["clientDataJSON"] = made.registration["response"]["clientDataJSON"].clone();
         assert!(verify(&as_registration, LOGIN_CHALLENGE, relying(), 0).is_err(), "a registration's client data can't stand in");
-        let mut other_key = made_by_python("es256", 0).unwrap().public_key;
+        let mut other_key = recorded("es256-other_0").public_key;
         assert!(verify_authentication(&made.assertion, LOGIN_CHALLENGE, relying(), &other_key, 0).is_err(), "someone else's key");
         other_key.truncate(5);
         assert!(verify_authentication(&made.assertion, LOGIN_CHALLENGE, relying(), &other_key, 0).is_err(), "a corrupt stored key");
@@ -442,10 +429,7 @@ mod tests {
 
     #[test]
     fn registration_checks_the_ceremony_the_challenge_the_origin_and_the_id() {
-        let Some(made) = made_by_python("es256", 0) else {
-            eprintln!("skipped: uv is not on PATH");
-            return;
-        };
+        let made = recorded("es256_0");
         let register = |credential: &Value, challenge: &[u8], relying: Relying<'_>| verify_registration(credential, challenge, relying);
 
         assert!(register(&made.registration, REGISTER_CHALLENGE, relying()).is_ok());
