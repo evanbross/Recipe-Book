@@ -22,7 +22,14 @@ mkdir -p "$dir"
 trap 'status=$?; if [ "$status" -ne 0 ]; then rm -rf "$dir"; echo "backup failed ($status); removed $dir" >&2; fi' EXIT
 
 # Custom format: compressed, and pg_restore can restore all or part of it.
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' > "$dir/database.dump"
+# An external database (DATABASE_URL in .env) is dumped with a client at least as new as it.
+url="$(sed -n "s/^DATABASE_URL=//p" .env | tr -d "'\r")"
+if [ -n "$url" ]; then
+  URL="$url" docker run --rm -e URL postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 \
+    sh -c 'pg_dump "$URL" --schema=public --format=custom' > "$dir/database.dump"
+else
+  docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' > "$dir/database.dump"
+fi
 if [ ! -s "$dir/database.dump" ]; then
   echo "the database dump is empty" >&2
   exit 1
