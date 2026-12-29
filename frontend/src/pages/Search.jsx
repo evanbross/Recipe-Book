@@ -162,7 +162,8 @@ export default function Search() {
             <input
               className={`input ${styles.searchInput}`}
               type="search"
-              placeholder="Search by title, ingredient, or keyword…"
+              placeholder="Title or ingredient, e.g. (chicken or duck) and noodle*"
+              title="Combine words with and, or, not (or -word) and parentheses; part of a word is enough"
               value={inputQ}
               onChange={e => handleTextChange(e.target.value)}
             />
@@ -173,54 +174,56 @@ export default function Search() {
           )}
         </div>
 
-        {/* Operator hint */}
-        <p className={styles.hint}>
-          Supports <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses, and <code>*</code> wildcards
-          &mdash; e.g. <em>(Chicken or Duck) and Noodle*</em>
-        </p>
-
+        {/* ai: claude-sonnet-5-6 | 2026-12-29 — one compact row per category */}
         {tagGroups.map(group => (
-          <fieldset key={group.id} className={styles.boxGroup}>
-            <legend className={styles.boxLegend}>{group.name}</legend>
-            {group.tags.map(tag => (
-              <button
-                key={tag.id}
-                type="button"
-                className={tagIds.includes(tag.id) ? 'btn btn-primary' : 'btn'}
-                aria-pressed={tagIds.includes(tag.id)}
-                onClick={() => toggleTag(tag.id)}
-              >
-                {tag.name}
-              </button>
-            ))}
-          </fieldset>
+          <div key={group.id} className={styles.boxGroup} role="group" aria-labelledby={`category-${group.id}`}>
+            <span id={`category-${group.id}`} className={styles.boxLabel}>{group.name}</span>
+            <div className={styles.boxes}>
+              {group.tags.map(tag => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  className={tagIds.includes(tag.id) ? `${styles.box} ${styles.boxOn}` : styles.box}
+                  aria-pressed={tagIds.includes(tag.id)}
+                  onClick={() => toggleTag(tag.id)}
+                >
+                  {tag.name}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
-        {tagGroups.length > 0 && <Link to="/settings#tags" className={styles.editTags}>Edit tags</Link>}
 
-        <label className={styles.sourceRow}>
-          Sort
-          <select className="input" value={activeSort} onChange={handleSortChange}>
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-          </select>
-        </label>
+        {/* ai: claude-sonnet-5-6 | 2026-12-29 — the remaining controls share a row */}
+        <div className={styles.toolbar}>
+          <div className={styles.tagSearch}>
+            <TagFilter
+              selectedIds={tagIds}
+              onChangeIds={handleTagChange}
+              mode={tagMode}
+              onChangeMode={handleModeChange}
+            />
+          </div>
 
-        <label className={styles.sourceRow}>
-          Source
-          <select className="input" value={selectedSource} onChange={handleSourceChange}>
-            <option value="">All sources</option>
-            {selectedSource && !sources.includes(selectedSource) && <option value={selectedSource}>{selectedSource}</option>}
-            {sources.map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label>
+          <label className={styles.choice}>
+            Source
+            <select className="input" value={selectedSource} onChange={handleSourceChange}>
+              <option value="">All sources</option>
+              {selectedSource && !sources.includes(selectedSource) && <option value={selectedSource}>{selectedSource}</option>}
+              {sources.map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
 
-        {/* Tag filter */}
-        <TagFilter
-          selectedIds={tagIds}
-          onChangeIds={handleTagChange}
-          mode={tagMode}
-          onChangeMode={handleModeChange}
-        />
+          <label className={styles.choice}>
+            Sort
+            <select className="input" value={activeSort} onChange={handleSortChange}>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+          </label>
+
+          {tagGroups.length > 0 && <Link to="/settings#tags" className={styles.editTags}>Edit tags</Link>}
+        </div>
       </form>
 
       {/* Results */}
