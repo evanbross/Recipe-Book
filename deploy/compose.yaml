@@ -21,6 +21,8 @@ x-shared-env: &shared-env
 
 services:
   postgres:
+    # Only for a database kept here: COMPOSE_PROFILES=local-db in .env (README.md).
+    profiles: ["local-db"]
     image: postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
     restart: unless-stopped
     environment:
@@ -95,6 +97,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     environment: *shared-env
     restart: "no"
 
