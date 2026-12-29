@@ -328,6 +328,30 @@ impl GmailClient {
         self.list_ids(&[("q", &query)], LABEL_PAGE_SIZE).await
     }
 
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    /// Every message received in the last `days`, newest first.
+    pub async fn list_recent_ids(&self, days: u32) -> Result<Vec<String>, GmailError> {
+        let query = format!("newer_than:{days}d -in:sent -in:drafts -in:chats");
+        self.list_ids(&[("q", &query)], LABEL_PAGE_SIZE).await
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    /// A message's `From` header, without fetching its body. Waits and asks again when Gmail
+    /// says it is being asked too fast.
+    pub async fn sender_of(&self, message_id: &str) -> Result<String, GmailError> {
+        let path = format!("messages/{message_id}");
+        let query = [("format", "metadata"), ("metadataHeaders", "From")];
+        let mut wait = Duration::from_millis(500);
+        for _ in 0..3 {
+            match self.get::<Value>(&path, &query).await {
+                Err(GmailError::Api { status: 403 | 429, .. }) => tokio::time::sleep(wait).await,
+                answer => return answer.map(|message| extract_text(&message).1),
+            }
+            wait *= 2;
+        }
+        self.get::<Value>(&path, &query).await.map(|message| extract_text(&message).1)
+    }
+
     /// The full message: headers and every part's body.
     pub async fn get_message(&self, message_id: &str) -> Result<Value, GmailError> {
         self.get(&format!("messages/{message_id}"), &[("format", "full")]).await

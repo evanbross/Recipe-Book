@@ -11,6 +11,7 @@ import RecipeDetail from './pages/RecipeDetail'
 import AddRecipe from './pages/AddRecipe'
 import Search from './pages/Search'
 import Settings from './pages/Settings'
+import SenderReview from './pages/SenderReview'
 
 export default function App() {
   return (
@@ -28,6 +29,7 @@ export default function App() {
           <Route path="add" element={<AddRecipe />} />
           <Route path="search" element={<Search />} />
           <Route path="settings" element={<Settings />} />
+          <Route path="senders" element={<SenderReview />} />
         </Route>
       </Routes>
     </BrowserRouter>

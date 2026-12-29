@@ -1,0 +1,39 @@
+/* ai: claude-sonnet-5-6 | 2026-12-29 */
+.back { font-size: 0.85rem; color: var(--color-text-muted); }
+.intro { max-width: 46rem; margin-bottom: 1rem; font-size: 0.9rem; color: var(--color-text-muted); }
+.filter { display: inline-flex; gap: 0.4rem; align-items: center; margin-bottom: 0.75rem; font-size: 0.9rem; }
+.note { font-size: 0.85rem; color: var(--color-text-muted); }
+.list {
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 0.25rem 1rem;
+}
+.row {
+  display: grid;
+  grid-template-columns: auto auto minmax(10rem, 1fr) 3.5rem minmax(0, 1.5fr);
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.row:last-child { border-bottom: none; }
+.box {
+  display: flex;
+  padding: 0.2rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-muted);
+}
+.box:disabled { opacity: 0.45; cursor: not-allowed; }
+.always { background: #16a34a; border-color: #16a34a; color: #fff; }
+.never { background: #dc2626; border-color: #dc2626; color: #fff; }
+.domain { font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
+.count { text-align: right; font-size: 0.85rem; color: var(--color-text-muted); }
+.names { font-size: 0.8rem; color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 700px) {
+  .row { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .names { grid-column: 3 / -1; white-space: normal; }
+}
