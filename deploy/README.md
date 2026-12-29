@@ -39,7 +39,7 @@ Google. **Not tested**: Cloudflare Tunnel.
    or key with `openssl rand -hex 24` (hex keeps them safe inside the database URL).
 4. `docker compose up -d --build`. The first build compiles the Rust API in release mode, which takes
    a while on a small machine; later builds reuse the cached dependencies.
-5. `docker compose ps` should show `postgres`, `minio`, `api` (healthy) and `web` running. `migrate`,
+5. `docker compose ps` should show `postgres` (with `COMPOSE_PROFILES=local-db`), `minio`, `api` (healthy) and `web` running. `migrate`,
    `minio-init` and `minio-perms` run once and exit with status 0.
 
 The app is then at `http://localhost:8080` on that machine. It is bound to the machine itself on
@@ -97,7 +97,9 @@ Keep the Desktop file in `backend/credentials/` for local development.
 
 ## Using a database elsewhere, shared with another machine
 
-Set `DATABASE_URL` in `deploy/.env` to use a hosted Postgres such as Neon; the bundled one then sits unused.
+Set `DATABASE_URL` in `deploy/.env` to use a hosted Postgres such as Neon, and remove `COMPOSE_PROFILES=local-db`
+so the bundled one isn't started (`docker compose --profile local-db rm -sf postgres` removes a running one and
+keeps its data).
 `backup.sh` dumps whichever is in use. To restore, run `pg_restore --no-owner -d "$DATABASE_URL"` with a
 client at least as new as the server.
 
@@ -107,6 +109,8 @@ machine's `backend/.env` `MINIO_ENDPOINT=http://<this machine>.<tailnet>.ts.net:
 `MINIO_SECRET_KEY` and `SECRET_KEY` from `deploy/.env`.
 
 ## Updating
+
+If `.env` has no `DATABASE_URL` and was made before the `local-db` profile, add `COMPOSE_PROFILES=local-db` to it.
 
 ```
 git pull

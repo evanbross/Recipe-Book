@@ -488,7 +488,8 @@ the same `{"detail": [{loc, msg, type}]}` shape; not signed in is 401
 untrusted `Origin` are refused with 403. Sessions are the `recipe_session` cookie. It connects to the database `main.py` resolves from
 `backend/.env`; run standalone, export `DATABASE_URL`, `APP_PUBLIC_URL`, `CORS_ORIGINS` and
 `API_PUBLIC_PREFIX`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`,
-`ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `SECRET_KEY`, the `SMTP_*` settings and the sign-in settings (`SESSION_LIFETIME_DAYS`,
+`ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `CLAUDE_SCAN_MODEL` (optional: the
+cheaper model for the email scan, Haiku by default), `SECRET_KEY`, the `SMTP_*` settings and the sign-in settings (`SESSION_LIFETIME_DAYS`,
 `REAUTH_WINDOW_MINUTES`, `AUTH_ALLOWED_EMAILS`, `AUTH_ADMIN_EMAILS`, `DEFAULT_TENANT_SLUG`, `GOOGLE_CREDENTIALS_FILE`) yourself
 (`main.py` passes them all, resolved by `backend/app/config.py`; Google redirects to the port it actually bound, so it
 needs no setting). Neither the database nor a framework enforces

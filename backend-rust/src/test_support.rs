@@ -380,8 +380,13 @@ fn unreachable_claude() -> ClaudeClient {
 
 /// A Claude client pointed at `base_url`, with a made-up key and model.
 pub fn claude_at(base_url: &str) -> ClaudeClient {
-    ClaudeClient::new(&ClaudeConfig { api_key: "sk-test".to_owned(), model: "claude-test-model".to_owned(), base_url: base_url.to_owned() })
-        .expect("build claude client")
+    ClaudeClient::new(&ClaudeConfig {
+        api_key: "sk-test".to_owned(),
+        model: "claude-test-model".to_owned(),
+        scan_model: "claude-test-model".to_owned(),
+        base_url: base_url.to_owned(),
+    })
+    .expect("build claude client")
 }
 
 /// Every request a `fake_api` received: its headers and JSON body.

@@ -92,6 +92,7 @@ pub struct ClaudeClient {
     http: reqwest::Client,
     api_key: String,
     model: String,
+    scan_model: String,
     base_url: String,
 }
 
@@ -102,6 +103,7 @@ impl ClaudeClient {
             http,
             api_key: config.api_key.clone(),
             model: config.model.clone(),
+            scan_model: config.scan_model.clone(),
             base_url: config.base_url.trim_end_matches('/').to_owned(),
         })
     }
@@ -116,12 +118,26 @@ impl ClaudeClient {
     /// `request_text` with an `effort` ("low" ... "max") that trades thinking depth for speed
     /// and cost; `None` keeps the model's default. Bulk callers such as the email scan pass "low".
     pub async fn request_text_with_effort(&self, content: Value, effort: Option<&str>) -> Result<String, ClaudeError> {
+        self.request(&self.model, content, effort).await
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    /// For the email scan, which reads many messages and only has to pick a recipe out of
+    /// each: the cheaper scan model, at its quickest setting.
+    pub async fn request_scan_text(&self, content: Value) -> Result<String, ClaudeError> {
+        self.request(&self.scan_model, content, Some("low")).await
+    }
+
+    async fn request(&self, model: &str, content: Value, effort: Option<&str>) -> Result<String, ClaudeError> {
         let mut body = json!({
-            "model": self.model,
+            "model": model,
             "max_tokens": MAX_TOKENS,
-            "fallbacks": "default",
             "messages": [{"role": "user", "content": content}],
         });
+        // Haiku models aren't among those the API offers server-side fallback for.
+        if !model.starts_with("claude-haiku") {
+            body["fallbacks"] = json!("default");
+        }
         if let Some(effort) = effort {
             body["output_config"] = json!({"effort": effort});
         }
@@ -206,6 +222,7 @@ mod tests {
         ClaudeClient::new(&ClaudeConfig {
             api_key: "sk-test".to_owned(),
             model: "claude-test-model".to_owned(),
+            scan_model: "claude-haiku-test".to_owned(),
             base_url: base_url.to_owned(),
         })
         .unwrap()
@@ -244,6 +261,19 @@ mod tests {
                 "messages": [{"role": "user", "content": "Say hi"}]
             })
         );
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[tokio::test]
+    async fn a_scan_request_uses_the_scan_model_at_low_effort_without_fallbacks_for_haiku() {
+        let (url, seen) = fake_api(vec![ok("a")]).await;
+
+        client(&url).request_scan_text(json!("hi")).await.unwrap();
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].1["model"], "claude-haiku-test");
+        assert_eq!(seen[0].1["output_config"], json!({"effort": "low"}));
+        assert!(seen[0].1.get("fallbacks").is_none());
     }
 
     // ai: claude-sonnet-5-5 | 2026-12-19
@@ -327,6 +357,7 @@ mod tests {
         let real = ClaudeClient::new(&ClaudeConfig {
             api_key: "sk-ant-not-a-real-key".to_owned(),
             model: "claude-sonnet-5-5".to_owned(),
+            scan_model: crate::config::DEFAULT_SCAN_MODEL.to_owned(),
             base_url: "https://api.anthropic.com".to_owned(),
         })
         .unwrap();
@@ -345,6 +376,7 @@ mod tests {
         let real = ClaudeClient::new(&ClaudeConfig {
             api_key: std::env::var("TEST_ANTHROPIC_API_KEY").expect("set TEST_ANTHROPIC_API_KEY"),
             model: std::env::var("CLAUDE_MODEL").expect("set CLAUDE_MODEL"),
+            scan_model: crate::config::DEFAULT_SCAN_MODEL.to_owned(),
             base_url: "https://api.anthropic.com".to_owned(),
         })
         .unwrap();
@@ -352,5 +384,9 @@ mod tests {
         let text = real.request_text(json!("Reply with the single word: pong")).await.unwrap();
 
         assert!(text.to_lowercase().contains("pong"), "{text:?}");
+
+        // ai: claude-sonnet-5-6 | 2026-12-29
+        let scanned = real.request_scan_text(json!("Reply with the single word: pong")).await.unwrap();
+        assert!(scanned.to_lowercase().contains("pong"), "{scanned:?}");
     }
 }

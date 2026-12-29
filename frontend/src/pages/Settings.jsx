@@ -27,7 +27,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { Mail, LogOut, Check, Save, Trash2, Globe, Plus, Pencil, X } from 'lucide-react'
 import {
   getEmailAuthStatus,
@@ -42,6 +42,9 @@ import {
   deleteWatchedSite,
   purgeAllRecipes,
 } from '../api/client'
+import { useMe } from '../api/useMe'
+import SettingsTree from '../components/SettingsTree'  // ai: claude-sonnet-5-6 | 2026-12-29
+import { activePanel, settingsSections } from '../utils/settingsSections'
 import TagManager from '../components/TagManager'  // ai: claude-sonnet-5-6 | 2026-12-29
 import SourceAliases from '../components/SourceAliases'  // ai: claude-sonnet-5-6 | 2026-12-28
 import EmailFolderRules from '../components/EmailFolderRules'  // ai: claude-sonnet-5-5 | 2026-12-19
@@ -105,10 +108,15 @@ export default function Settings() {
   }
 
   // ai: claude-sonnet-5-6 | 2026-12-29
+  // The tree picks which section shows; the others stay mounted so unsaved edits survive.
   const { hash } = useLocation()
+  const [params] = useSearchParams()
+  const { data: me } = useMe()
+  const sections = settingsSections({ isAdmin: me?.is_admin === true, gmailConnected: !!auth?.authenticated })
+  const active = activePanel(sections, hash, params)
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView?.()
-  }, [hash])
+  }, [hash, active])
 
   // Cancel the "Saved" flash timer on unmount
   useEffect(() => () => clearTimeout(savedTimerRef.current), [])
@@ -282,14 +290,18 @@ export default function Settings() {
     <div className="page-container">
       <h1 className="section-title">Settings</h1>
 
-      <HouseholdSection />
-      <SignInMethodsSection />{/* ai: claude-opus-5-5 | 2026-11-19 */}
-      <SmtpSettingsSection />
-      <SourceAliases />
-      <TagManager />{/* ai: claude-sonnet-5-6 | 2026-12-29 */}
+      <div className={styles.layout}>
+      <SettingsTree sections={sections} active={active} current={hash.slice(1)} />
+      <div className={styles.panels}>
+
+      <div hidden={active !== 'household'}><HouseholdSection /></div>
+      <div hidden={active !== 'sign-in'}><SignInMethodsSection /></div>{/* ai: claude-opus-5-5 | 2026-11-19 */}
+      <div hidden={active !== 'outgoing-mail'}><SmtpSettingsSection /></div>
+      <div hidden={active !== 'source-aliases'}><SourceAliases /></div>
+      <div hidden={active !== 'tags'}><TagManager /></div>{/* ai: claude-sonnet-5-6 | 2026-12-29 */}
 
       {/* ── Gmail Integration ──────────────────────────────────────────────── */}
-      <section className={styles.section}>
+      <section className={styles.section} hidden={active !== 'gmail'}>
         <h2 className={styles.sectionTitle}><Mail size={17} /> Gmail Integration</h2>
         <div className={styles.card}>
 
@@ -386,7 +398,7 @@ export default function Settings() {
       </section>
 
       {/* ── Watch List ────────────────────────────────────────────────────── */}
-      <section className={styles.section}>
+      <section className={styles.section} hidden={active !== 'watch-list'}>
         <h2 className={styles.sectionTitle}><Globe size={17} /> Watch List</h2>
         <div className={styles.card}>
           {watchedSites.length === 0 && editingId === null ? (
@@ -480,7 +492,7 @@ export default function Settings() {
       </section>
 
       {/* ── Admin ─────────────────────────────────────────────────────────── */}
-      <section className={styles.section}>
+      <section className={styles.section} hidden={active !== 'admin'}>
         <h2 className={styles.sectionTitle}>Admin</h2>
         <div className={styles.card}>
           <div className={styles.adminRow}>
@@ -520,6 +532,8 @@ export default function Settings() {
           </div>
         </div>
       </section>
+      </div>
+      </div>
     </div>
   )
 }
