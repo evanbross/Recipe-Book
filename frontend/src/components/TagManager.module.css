@@ -1,0 +1,23 @@
+/* ai: claude-sonnet-5-6 | 2026-12-29 */
+.manager { display: flex; flex-direction: column; gap: 1rem; margin-bottom: 2rem; }
+.heading { display: flex; align-items: center; gap: 0.5rem; font-size: 1.2rem; }
+.group {
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.9rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.legend { display: flex; align-items: center; gap: 0.4rem; padding: 0 0.4rem; font-weight: 700; }
+.tags { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; padding: 0; margin: 0; }
+.tag {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: var(--color-surface-alt);
+  font-size: 0.85rem;
+}
+.addForm { display: flex; gap: 0.5rem; max-width: 24rem; }
