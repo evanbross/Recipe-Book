@@ -95,6 +95,17 @@ Do this once `APP_PUBLIC_URL` is your HTTPS address.
 
 Keep the Desktop file in `backend/credentials/` for local development.
 
+## Using a database elsewhere, shared with another machine
+
+Set `DATABASE_URL` in `deploy/.env` to use a hosted Postgres such as Neon; the bundled one then sits unused.
+`backup.sh` dumps whichever is in use. To restore, run `pg_restore --no-owner -d "$DATABASE_URL"` with a
+client at least as new as the server.
+
+The database only records where each image is, so another machine sharing it must share this image store too.
+Publish it to your tailnet with `tailscale serve --bg --tcp=9100 tcp://127.0.0.1:9100`, then give the other
+machine's `backend/.env` `MINIO_ENDPOINT=http://<this machine>.<tailnet>.ts.net:9100` and the `MINIO_ACCESS_KEY`,
+`MINIO_SECRET_KEY` and `SECRET_KEY` from `deploy/.env`.
+
 ## Updating
 
 ```

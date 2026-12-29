@@ -6,7 +6,8 @@ name: recipe-box
 # Settings both the API and the Python tools read (the tools' Settings insist on all of them
 # to start, even when a job like the migrations uses few). Defaults match backend/app/config.py.
 x-shared-env: &shared-env
-  DATABASE_URL: postgresql://recipe_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/recipe_db
+  # The bundled Postgres, unless DATABASE_URL in deploy/.env names another (see README.md).
+  DATABASE_URL: ${DATABASE_URL:-postgresql://recipe_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/recipe_db}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in deploy/.env}
   CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
   MINIO_ENDPOINT: http://minio:9000
@@ -52,6 +53,10 @@ services:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}
     command: server /data --console-address ":9001"
+    ports:
+      # Loopback only. It lets another of your machines share these images through
+      # `tailscale serve --tcp` (see README.md).
+      - "127.0.0.1:${MINIO_PORT:-9100}:9000"
     depends_on:
       minio-perms:
         condition: service_completed_successfully
