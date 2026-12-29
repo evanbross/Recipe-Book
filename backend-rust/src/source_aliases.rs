@@ -253,7 +253,8 @@ mod tests {
         for (typed, name) in [
             ("SeriousEats.com", "Serious Eats"),
             ("https://www.seriouseats.com/", "Serious Eats"),
-            ("Smoking-meat.com", "Smoking Meat"),
+            ("Smoking-meat.com", "Smoking-Meat.com"),
+            ("Smoking-Meat.com", "Smoking-Meat.com"),
             ("Serious Eats", "Serious Eats"),
             ("J. Kenji Lopez-Alt", "J. Kenji Lopez-Alt"),
         ] {
