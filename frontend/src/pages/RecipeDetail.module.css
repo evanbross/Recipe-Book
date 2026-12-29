@@ -107,3 +107,7 @@
   box-shadow: var(--shadow-md);
   object-fit: cover;
 }
+
+/* ai: claude-sonnet-5-6 | 2026-12-29 */
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.75rem; }
+.stepPhotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }

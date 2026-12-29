@@ -7,16 +7,50 @@
  * Licensing inquiries: license@zombietech.biz
  */
 // ai: claude-opus-5-5 | 2026-11-14
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
-import { getRecipe } from '../api/client'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  getImageCandidates, getRecipe, getRecipePhotos, updateRecipePhoto,
+} from '../api/client'
 import { renderWithProviders } from '../test/render'
 import RecipeDetail from './RecipeDetail'
 
 vi.mock('../api/client')
 
 describe('RecipeDetail', () => {
+  beforeEach(() => {
+    getRecipePhotos.mockResolvedValue([])
+    getImageCandidates.mockResolvedValue([])
+  })
+
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  it('shows step photos under their step, the rest in the gallery, and reassigns one', async () => {
+    getRecipe.mockResolvedValue({
+      id: 5, title: 'Meatloaf', source_type: 'email', ingredients: null, tags: [], image_url: '/main.jpg',
+      instructions: 'Mix:\n1. Combine.\nSmoke:\n1. Smoke it.',
+    })
+    const photo = (id, step, is_main = false) => ({
+      id, step, is_main, url: `/p${id}.jpg`, thumbnail_url: `/t${id}.jpg`,
+    })
+    getRecipePhotos.mockResolvedValue([photo(1, null, true), photo(2, 2), photo(3, null), photo(4, 9)])
+    updateRecipePhoto.mockResolvedValue([])
+    renderWithProviders(
+      <Routes><Route path="/recipes/:id" element={<RecipeDetail />} /></Routes>,
+      { route: '/recipes/5' },
+    )
+
+    const step = await screen.findByRole('img', { name: 'Step 2' })
+    expect(step.closest('li')).toHaveTextContent('Smoke it.')
+    expect(screen.getByRole('img', { name: 'Meatloaf 2' })).toHaveAttribute('src', '/t3.jpg')
+    expect(screen.getByRole('img', { name: 'Meatloaf 3' })).toHaveAttribute('src', '/t4.jpg')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit photos' }))
+    await userEvent.selectOptions(screen.getByLabelText('Step shown in photo 3'), 'Step 1')
+
+    await waitFor(() => expect(updateRecipePhoto).toHaveBeenCalledWith('5', 3, { step: 1 }))
+  })
   // ai: claude-sonnet-5-6 | 2026-12-28
   it('shows each instruction section under its heading, numbered by the list alone', async () => {
     getRecipe.mockResolvedValue({

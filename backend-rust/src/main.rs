@@ -15,6 +15,7 @@ mod email_links;
 mod email_parser;
 mod email_rules;
 mod email_scan;
+mod enrich;
 mod error;
 mod exclusions;
 mod extract;
@@ -33,6 +34,7 @@ mod page_parser;
 mod passkey_routes;
 mod password_routes;
 mod passwords;
+mod recipe_photos;
 mod recipes;
 mod repair;
 mod search;
@@ -120,6 +122,29 @@ async fn shutdown_signal() {
 /// moving to another port the proxy doesn't know about.
 const STANDALONE_VAR: &str = "RECIPE_STANDALONE";
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// Everything the routes (and the `enrich` command) work with.
+fn app_state(
+    pool: sqlx::PgPool,
+    settings: config::Settings,
+    storage: storage::Storage,
+    claude: claude::ClaudeClient,
+    port: u16,
+) -> Result<AppState, Box<dyn std::error::Error>> {
+    Ok(AppState {
+        pool,
+        config: std::sync::Arc::new(settings.runtime),
+        storage,
+        claude,
+        fetcher: page_fetcher::PageFetcher::new(),
+        google: google_oauth::GoogleOAuth::new()?,
+        api_port: port,
+        passkey_flows: std::sync::Arc::new(google_oauth::PendingStore::new(passkey_routes::FLOW_TTL)),
+        email_scan: std::sync::Arc::new(email_scan::EmailScanState::new()),
+        crawl: std::sync::Arc::new(crawl::CrawlState::new()),
+    })
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-16
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -155,23 +180,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         repair::run(&pool, arguments.get(1).map(String::as_str)).await?;
         return Ok(());
     }
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "enrich"
+    {
+        let state = app_state(pool, settings, storage, claude, preferred_port)?;
+        return enrich::run(&state, rest).await;
+    }
     let listener = if standalone { listener::bind_exact(preferred_port).await? } else { listener::bind_first_free(preferred_port).await? };
     let port = listener.local_addr()?.port();
     if port != preferred_port {
         tracing::info!("port {preferred_port} is unavailable; using {port}");
     }
-    let state = AppState {
-        pool,
-        config: std::sync::Arc::new(settings.runtime),
-        storage,
-        claude,
-        fetcher: page_fetcher::PageFetcher::new(),
-        google: google_oauth::GoogleOAuth::new()?,
-        api_port: port,
-        passkey_flows: std::sync::Arc::new(google_oauth::PendingStore::new(passkey_routes::FLOW_TTL)),
-        email_scan: std::sync::Arc::new(email_scan::EmailScanState::new()),
-        crawl: std::sync::Arc::new(crawl::CrawlState::new()),
-    };
+    let state = app_state(pool, settings, storage, claude, port)?;
 
     let Some(caddy) = caddy else {
         tracing::info!("[READY] standalone: listening on port {port}");

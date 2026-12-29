@@ -11,6 +11,7 @@ use crate::auto_tag;
 use crate::error::{ApiError, FieldIssue};
 use crate::extract::{ValidJson, ValidPath, ValidQuery, present};
 use crate::images::storage_unavailable;
+use crate::recipe_photos;
 use crate::source_aliases;
 use crate::storage::StoredImages;
 use crate::tags::{TagOut, tags_by_recipe};
@@ -266,6 +267,11 @@ impl<'a> RecipeRepository<'a> {
         .bind(&new.image_url)
         .fetch_one(&mut **transaction)
         .await?;
+        // ai: claude-sonnet-5-6 | 2026-12-29
+        if let (Some(image_key), Some(thumbnail_key)) = (&new.image_key, &new.thumbnail_key) {
+            let stored = StoredImages { image_key: image_key.clone(), thumbnail_key: thumbnail_key.clone() };
+            recipe_photos::insert(transaction, tenant, recipe_id, &stored, None, None).await?;
+        }
         link_tags(transaction, tenant, recipe_id, tag_ids).await?;
         Ok(recipe_id)
     }
@@ -333,14 +339,22 @@ impl<'a> RecipeRepository<'a> {
             .await
     }
 
-    /// The storage keys of the recipe's images (original, thumbnail); `None` if the household
-    /// has no such recipe.
-    pub async fn image_keys(&self, tenant: TenantId, recipe_id: i32) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
-        sqlx::query_as("SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2")
-            .bind(recipe_id)
-            .bind(tenant.0)
-            .fetch_optional(self.pool)
-            .await
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    /// Every storage key of the recipe's pictures; `None` if the household has no such recipe.
+    pub async fn image_keys(&self, tenant: TenantId, recipe_id: i32) -> Result<Option<Vec<String>>, sqlx::Error> {
+        if !self.exists(tenant, recipe_id).await? {
+            return Ok(None);
+        }
+        sqlx::query_scalar(
+            "SELECT k FROM (SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2 \
+             UNION SELECT pho_image_key, pho_thumbnail_key FROM recipe_photos WHERE pho_recipe_id = $1 AND tenant_id = $2) \
+             AS pictures, unnest(ARRAY[image_key, thumbnail_key]) AS k WHERE k IS NOT NULL",
+        )
+        .bind(recipe_id)
+        .bind(tenant.0)
+        .fetch_all(self.pool)
+        .await
+        .map(Some)
     }
 
     /// The recipe's title; `None` if the household has no such recipe.
@@ -352,31 +366,21 @@ impl<'a> RecipeRepository<'a> {
             .await
     }
 
-    // ai: claude-sonnet-5-5 | 2026-12-18
-    /// Makes `stored` the recipe's image: marks which candidate was picked, clears the "pick
-    /// an image" flag, and records the choice as the sender's preference. One transaction,
-    /// so the recipe and the preference can't disagree (Python committed them separately).
-    ///
-    /// Returns the storage keys the recipe had before (so the caller can delete them once
-    /// this has committed), or `None` if the household has no such recipe.
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    /// Adds `stored` to the recipe's photos and makes it the main one: marks which candidate
+    /// was picked, clears the "pick an image" flag, and records the choice as the sender's
+    /// preference, in one transaction. False if the household has no such recipe.
     pub async fn select_image(
         &self,
         tenant: TenantId,
         recipe_id: i32,
         picked_url: &str,
         stored: &StoredImages,
-    ) -> Result<Option<(Option<String>, Option<String>)>, sqlx::Error> {
+    ) -> Result<bool, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
-        // Locked first: the keys read here are the ones this update replaces.
-        let previous: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT image_key, thumbnail_key FROM recipes WHERE id = $1 AND tenant_id = $2 FOR UPDATE")
-                .bind(recipe_id)
-                .bind(tenant.0)
-                .fetch_optional(&mut *transaction)
-                .await?;
-        let Some(previous) = previous else {
-            return Ok(None);
-        };
+        if !recipe_photos::insert(&mut transaction, tenant, recipe_id, stored, Some(picked_url), None).await? {
+            return Ok(false);
+        }
 
         // The URL columns are cleared: a stored image is served through the API from its key.
         sqlx::query(
@@ -429,16 +433,19 @@ impl<'a> RecipeRepository<'a> {
             .await?;
         }
         transaction.commit().await?;
-        Ok(Some(previous))
+        Ok(true)
     }
 
     /// Whether one of the household's recipes uses this storage key (as image or thumbnail).
     pub async fn references_image(&self, tenant: TenantId, key: &str) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM recipes WHERE tenant_id = $1 AND (image_key = $2 OR thumbnail_key = $2))")
-            .bind(tenant.0)
-            .bind(key)
-            .fetch_one(self.pool)
-            .await
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM recipes WHERE tenant_id = $1 AND (image_key = $2 OR thumbnail_key = $2)) \
+             OR EXISTS (SELECT 1 FROM recipe_photos WHERE tenant_id = $1 AND (pho_image_key = $2 OR pho_thumbnail_key = $2))",
+        )
+        .bind(tenant.0)
+        .bind(key)
+        .fetch_one(self.pool)
+        .await
     }
 
     /// Clears the "pick an image" flag. `updated_at` moves only if the flag was set, as
@@ -672,8 +679,8 @@ pub async fn delete_recipe(
     ValidPath(recipe_id): ValidPath<i32>,
 ) -> Result<StatusCode, ApiError> {
     let recipes = RecipeRepository::new(&state.pool);
-    let (image_key, thumbnail_key) = recipes.image_keys(auth.tenant_id, recipe_id).await?.ok_or_else(recipe_not_found)?;
-    let keys: Vec<&str> = [image_key.as_deref(), thumbnail_key.as_deref()].into_iter().flatten().collect();
+    let stored = recipes.image_keys(auth.tenant_id, recipe_id).await?.ok_or_else(recipe_not_found)?;
+    let keys: Vec<&str> = stored.iter().map(String::as_str).collect();
     if let Err(error) = state.storage.delete(&keys).await {
         tracing::error!("recipe {recipe_id} not deleted: could not remove its images {keys:?}: {error}");
         return Err(storage_unavailable());

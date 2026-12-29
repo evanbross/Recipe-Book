@@ -6,11 +6,11 @@ use serde_json::Value;
 
 use crate::claude::{ClaudeClient, ClaudeError};
 use crate::claude_json::parse_json_reply;
-use crate::extraction::CaptureResult;
+use crate::extraction::{CaptureResult, PhotoRef};
 use crate::page_parser::title_case;
 
 /// How much of an email or page is sent (characters), as in Python.
-const MAX_BODY_CHARS: usize = 15_000;
+const MAX_BODY_CHARS: usize = 40_000;
 
 /// The scan runs over many emails, so it asks for the model's quickest setting.
 const SCAN_EFFORT: &str = "low";
@@ -31,8 +31,14 @@ If the email contains a recipe:
   "instructions": "Step-by-step instructions, one step per line, or null",
   "servings": "e.g. 4 servings, or null",
   "prep_time": "e.g. 15 minutes, or null",
-  "cook_time": "e.g. 30 minutes, or null"
+  "cook_time": "e.g. 30 minutes, or null",
+  "notes": "The author's notes, comments and tips about this recipe (often at the end), word for word, one per line, or null",
+  "main_photo": "Number of the [photo N] that best shows the finished dish, or null",
+  "photos": [{"photo": 1, "step": "Number of the instruction line it shows (the first line is 1), or null"}]
 }
+
+The text marks pictures as [photo N]. List every picture of this recipe, its ingredients or
+its steps. Leave out logos, buttons, portraits, advertising and pictures of other recipes.
 
 If the email does NOT contain a recipe (it's a newsletter without recipe content,
 a promotional email, a reminder, etc.):
@@ -91,6 +97,8 @@ fn to_capture_result(reply: &str, fallback_title: &str, source: &str) -> Option<
             servings: optional_text(&data, "servings")?,
             prep_time: optional_text(&data, "prep_time")?,
             cook_time: optional_text(&data, "cook_time")?,
+            notes: optional_text(&data, "notes")?,
+            photos: Vec::new(),
         })
     })();
     if result.is_none() {
@@ -122,20 +130,77 @@ pub async fn parse_recipe_from_page(claude: &ClaudeClient, url: &str, page_text:
     Ok(to_capture_result(&reply, fallback_title, &format!("page {url:?}")))
 }
 
+/// A JSON number, or a string holding one.
+fn number(value: Option<&Value>) -> Option<i64> {
+    let value = value?;
+    value.as_i64().or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// The pictures the reply names, by their `[photo N]` numbers, the main one first. Numbers
+/// the email doesn't have are ignored.
+fn chosen_photos(reply: &str, urls: &[String]) -> Vec<PhotoRef> {
+    let Ok(data) = parse_json_reply(reply) else { return Vec::new() };
+    let url_of = |value: Option<&Value>| urls.get(usize::try_from(number(value)?).ok()?.checked_sub(1)?);
+    let mut photos: Vec<PhotoRef> = Vec::new();
+    if let Some(url) = url_of(data.get("main_photo")) {
+        photos.push(PhotoRef { url: url.clone(), step: None });
+    }
+    for entry in data.get("photos").and_then(Value::as_array).into_iter().flatten() {
+        let Some(url) = url_of(entry.get("photo")) else { continue };
+        let step = number(entry.get("step")).and_then(|step| i32::try_from(step).ok()).filter(|step| *step > 0);
+        match photos.iter_mut().find(|photo| photo.url == *url) {
+            Some(known) => known.step = known.step.or(step),
+            None => photos.push(PhotoRef { url: url.clone(), step }),
+        }
+    }
+    photos
+}
+
+/// What to ask about a recipe that is already saved.
+const ANNOTATE_PROMPT: &str = r#"A recipe was saved from the email below. Find what was left out. Respond with a single JSON
+object, no markdown:
+{
+  "notes": "The author's notes, comments and tips about this recipe (often at the end), word for word, one per line, or null",
+  "main_photo": "Number of the [photo N] that best shows the finished dish, or null",
+  "photos": [{"photo": 1, "step": "Number of the saved step it shows, or null"}]
+}
+The text marks pictures as [photo N]. List every picture of this recipe, its ingredients or
+its steps. Leave out logos, buttons, portraits, advertising and pictures of other recipes."#;
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// The notes and pictures an email has for a saved recipe. `steps` are its numbered steps,
+/// `marked_body` the email text with `[photo N]` markers for `urls`.
+pub async fn annotate_recipe(
+    claude: &ClaudeClient,
+    title: &str,
+    steps: &str,
+    marked_body: &str,
+    urls: &[String],
+) -> Result<(Option<String>, Vec<PhotoRef>), ClaudeError> {
+    let content = format!("{ANNOTATE_PROMPT}\n\nSaved recipe: {title}\nSaved steps:\n{steps}\n\nEmail:\n{}", clip(marked_body));
+    let reply = claude.request_text_with_effort(Value::String(content), Some(SCAN_EFFORT)).await?;
+    let notes = parse_json_reply(&reply).ok().and_then(|data| data.get("notes")?.as_str().map(str::to_owned));
+    Ok((notes.filter(|notes| !notes.trim().is_empty()), chosen_photos(&reply, urls)))
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-19
-/// A recipe from an email's text, or `None` if the email has none.
+/// A recipe from an email's text, or `None` if the email has none. `photo_urls` are the
+/// pictures `body` marks as `[photo N]`.
 pub async fn parse_recipe_from_email(
     claude: &ClaudeClient,
     subject: &str,
     sender: &str,
     body: &str,
+    photo_urls: &[String],
 ) -> Result<Option<CaptureResult>, ClaudeError> {
     let email_text = format!("From: {sender}\nSubject: {subject}\n\n{}", clip(body));
     let reply = request_extraction(claude, &format!("Email:\n{email_text}")).await.inspect_err(|error| {
         tracing::warn!("Claude API error parsing email {subject:?}: {error}");
     })?;
     let fallback_title = if subject.is_empty() { "Recipe from Email" } else { subject };
-    Ok(to_capture_result(&reply, fallback_title, &format!("email {subject:?}")))
+    Ok(to_capture_result(&reply, fallback_title, &format!("email {subject:?}"))
+        .map(|result| CaptureResult { photos: chosen_photos(&reply, photo_urls), ..result }))
 }
 
 /// What a message with this reply would look like to Claude, for tests of what is sent.
@@ -185,7 +250,7 @@ mod tests {
     async fn an_email_with_a_recipe_gives_it_and_asks_at_low_effort() {
         let (claude, seen) = claude_replying(&recipe_reply(json!({})).to_string()).await;
 
-        let result = parse_recipe_from_email(&claude, "Weekend brunch", "a@b.com", "body").await.unwrap().unwrap();
+        let result = parse_recipe_from_email(&claude, "Weekend brunch", "a@b.com", "body", &[]).await.unwrap().unwrap();
 
         assert_eq!(result.title, "Pancakes");
         assert_eq!(result.ingredients.as_deref(), Some("flour\neggs"));
@@ -199,7 +264,7 @@ mod tests {
     async fn an_email_without_a_recipe_gives_none() {
         let (claude, _) = claude_replying(r#"{"has_recipe": false}"#).await;
 
-        assert!(parse_recipe_from_email(&claude, "Sale!", "a@b.com", "body").await.unwrap().is_none());
+        assert!(parse_recipe_from_email(&claude, "Sale!", "a@b.com", "body", &[]).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -210,7 +275,7 @@ mod tests {
         ] {
             let (claude, _) = claude_replying(&reply.to_string()).await;
 
-            let result = parse_recipe_from_email(&claude, subject, "a@b.com", "body").await.unwrap().unwrap();
+            let result = parse_recipe_from_email(&claude, subject, "a@b.com", "body", &[]).await.unwrap().unwrap();
 
             assert_eq!(result.title, expected);
         }
@@ -221,7 +286,7 @@ mod tests {
         for reply in ["not json at all", "[1, 2, 3]", "\"just a string\"", ""] {
             let (claude, _) = claude_replying(reply).await;
 
-            assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body").await.unwrap().is_none(), "{reply:?}");
+            assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body", &[]).await.unwrap().is_none(), "{reply:?}");
         }
     }
 
@@ -230,17 +295,17 @@ mod tests {
         for overrides in [json!({"servings": {"n": 4}}), json!({"ingredients": ["flour"]}), json!({"title": 7}), json!({"prep_time": 10})] {
             let (claude, _) = claude_replying(&recipe_reply(overrides.clone()).to_string()).await;
 
-            assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body").await.unwrap().is_none(), "{overrides}");
+            assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body", &[]).await.unwrap().is_none(), "{overrides}");
         }
     }
 
     #[tokio::test]
-    async fn only_the_first_fifteen_thousand_characters_of_the_body_are_sent() {
+    async fn only_the_first_forty_thousand_characters_of_the_body_are_sent() {
         let (claude, seen) = claude_replying(r#"{"has_recipe": false}"#).await;
 
-        parse_recipe_from_email(&claude, "s", "a@b.com", &"~".repeat(50_000)).await.unwrap();
+        parse_recipe_from_email(&claude, "s", "a@b.com", &"~".repeat(50_000), &[]).await.unwrap();
 
-        assert_eq!(sent(&seen).0.matches('~').count(), 15_000);
+        assert_eq!(sent(&seen).0.matches('~').count(), 40_000);
     }
 
     #[tokio::test]
@@ -248,7 +313,7 @@ mod tests {
         let (url, _) = fake_api(vec![(401, json!({"type": "error", "error": {"message": "bad key"}}))]).await;
         let claude = ClaudeClient::new(&ClaudeConfig { api_key: "x".to_owned(), model: "m".to_owned(), base_url: url }).unwrap();
 
-        assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body").await.is_err());
+        assert!(parse_recipe_from_email(&claude, "s", "a@b.com", "body", &[]).await.is_err());
         assert!(parse_recipe_from_page(&claude, "https://a.com/x", "text").await.is_err());
     }
 
@@ -278,5 +343,26 @@ mod tests {
         let result = parse_recipe_from_page(&claude, "", "t").await.unwrap().unwrap();
 
         assert_eq!(result.title, "Recipe");
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[test]
+    fn pictures_are_taken_by_number_main_first_and_marked_where_they_appear() {
+        let urls: Vec<String> = ["https://x.test/a.jpg", "https://x.test/b.jpg"].map(str::to_owned).to_vec();
+        let reply = r#"{"main_photo": "2", "photos": [{"photo": 1, "step": 3}, {"photo": 2, "step": null}, {"photo": 9}]}"#;
+
+        assert_eq!(
+            chosen_photos(reply, &urls),
+            [PhotoRef { url: urls[1].clone(), step: None }, PhotoRef { url: urls[0].clone(), step: Some(3) },]
+        );
+        let html = r#"<p>Mix.</p><img src="https://x.test/b.jpg"><p>Notes</p><img src="https://x.test/logo.png">"#;
+        let text = crate::gmail::html_to_marked_text(html, &urls);
+        assert!(text.find("Mix.") < text.find("[photo 2]") && text.find("[photo 2]") < text.find("Notes"), "{text}");
+        assert!(!text.contains("logo"), "{text}");
     }
 }

@@ -31,6 +31,7 @@ import toast from 'react-hot-toast'
 import { ArrowLeft, Clock, Users, Globe, Trash2, Tag } from 'lucide-react'
 import { getRecipe, deleteRecipe, updateRecipe } from '../api/client'
 import RecipeNotes from '../components/RecipeNotes'  // ai: claude-sonnet-5-5 | 2026-12-19
+import PhotoManager, { Photo, usePhotos } from '../components/RecipePhotos'  // ai: claude-sonnet-5-6 | 2026-12-29
 import TagCategorizeDialog from '../components/TagCategorizeDialog'
 import styles from './RecipeDetail.module.css'
 
@@ -55,6 +56,8 @@ export default function RecipeDetail() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [categorizingOpen, setCategorizingOpen] = useState(false)
+  const [editingPhotos, setEditingPhotos] = useState(false)  // ai: claude-sonnet-5-6 | 2026-12-29
+  const photos = usePhotos(id)
 
   const { data: recipe, isLoading } = useQuery({
     queryKey: ['recipe', id],
@@ -90,6 +93,12 @@ export default function RecipeDetail() {
 
   const ingredients = recipe.ingredients?.split('\n').filter(Boolean) ?? []
   const instructions = instructionSections(recipe.instructions)
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  // Steps are numbered across sections; a photo of a step the text no longer has joins the gallery.
+  const stepCount = instructions.reduce((total, section) => total + section.steps.length, 0)
+  const stepsBefore = (index) => instructions.slice(0, index).reduce((total, section) => total + section.steps.length, 0)
+  const photosOfStep = (step) => photos.filter(photo => photo.step === step)
+  const gallery = photos.filter(photo => !photo.is_main && !(photo.step >= 1 && photo.step <= stepCount))
 
   return (
     <div className="page-container">
@@ -150,7 +159,23 @@ export default function RecipeDetail() {
                   <div key={i} className={styles.instructionSection}>
                     {section.heading && <h3 className={styles.subHead}>{section.heading}</h3>}
                     <ol className={styles.instructionList}>
-                      {section.steps.map((step, j) => <li key={j}>{step}</li>)}
+                      {section.steps.map((step, j) => {
+                        const shown = photosOfStep(stepsBefore(i) + j + 1)
+                        return (
+                          <li key={j}>
+                            <div>
+                              {step}
+                              {shown.length > 0 && (
+                                <div className={styles.stepPhotos}>
+                                  {shown.map(photo => (
+                                    <Photo key={photo.id} photo={photo} alt={`Step ${photo.step}`} />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        )
+                      })}
                     </ol>
                   </div>
                 ))}
@@ -158,12 +183,26 @@ export default function RecipeDetail() {
             )}
 
             <RecipeNotes recipe={recipe} />
+
+            {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
+            <section>
+              <h2 className={styles.sectionHead}>Photos</h2>
+              <button type="button" className="btn btn-secondary" onClick={() => setEditingPhotos(open => !open)}>
+                {editingPhotos ? 'Done' : 'Edit photos'}
+              </button>
+              {editingPhotos && <PhotoManager recipeId={id} photos={photos} stepCount={stepCount} />}
+            </section>
           </div>
         </div>
 
-        {recipe.image_url && (
+        {(recipe.image_url || gallery.length > 0) && (
           <aside className={styles.imagePanel}>
-            <img src={recipe.image_url} alt={recipe.title} className={styles.image} />
+            {recipe.image_url && <img src={recipe.image_url} alt={recipe.title} className={styles.image} />}
+            {gallery.length > 0 && (
+              <div className={styles.gallery}>
+                {gallery.map((photo, i) => <Photo key={photo.id} photo={photo} alt={`${recipe.title} ${i + 2}`} />)}
+              </div>
+            )}
           </aside>
         )}
       </div>

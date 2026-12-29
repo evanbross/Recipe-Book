@@ -37,6 +37,17 @@ pub struct ParsedPage {
     pub og_image_url: Option<String>,
     pub final_url: String,
     pub jsonld_recipe: Option<Value>,
+    /// The recipe's notes block, as the common recipe plugins mark it up.
+    pub notes: Option<String>,
+}
+
+/// Where WP Recipe Maker, Tasty Recipes, Create and similar plugins put the author's notes.
+const NOTES_SELECTOR: &str = ".wprm-recipe-notes, .tasty-recipes-notes-body, .mv-create-notes-content, .recipe-notes";
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+fn extract_notes(document: &Html) -> Option<String> {
+    let block = document.select(&selector(NOTES_SELECTOR)).next()?;
+    Some(crate::gmail::html_to_text(&block.html())).filter(|text| !text.is_empty())
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -222,6 +233,7 @@ pub fn parse_page_html(html: &str, final_url: &str) -> ParsedPage {
         .filter(|content| !content.is_empty())
         .map(|content| join_url(final_url, content));
     let jsonld_recipe = extract_jsonld_recipe(&document);
+    let notes = extract_notes(&document);
 
     let noise: Vec<_> = document
         .tree
@@ -242,7 +254,7 @@ pub fn parse_page_html(html: &str, final_url: &str) -> ParsedPage {
     let joined = text_pieces(main).collect::<Vec<_>>().join("\n");
     let text = joined.split(is_line_break).filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n");
 
-    ParsedPage { text, og_image_url, final_url: final_url.to_owned(), jsonld_recipe }
+    ParsedPage { text, og_image_url, final_url: final_url.to_owned(), jsonld_recipe, notes }
 }
 
 /// Python's `str.title()` on text made of ASCII-ish words: the first letter of each run of

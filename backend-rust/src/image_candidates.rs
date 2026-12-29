@@ -2,8 +2,7 @@
 //! `backend/app/services/image_candidates.py`.
 //!
 //! An email's pictures are scored (big, early, food-related alt text, from the linked recipe
-//! page's own `og:image` best of all) and the top three are stored as candidates for the user
-//! to choose from. Each choice is remembered per sender; once a sender's choices agree three
+//! page's own `og:image` best of all) and stored as candidates for the user to choose from. Each choice is remembered per sender; once a sender's choices agree three
 //! times and the best candidate scores 80 or more, the picture is applied without asking.
 //!
 //! Fetching is separate from storing, so no database connection is held while a page or
@@ -20,7 +19,7 @@ use crate::page_parser::parse_page_html;
 use crate::recipes::{RecipeRepository, url_domain};
 use regex::Regex;
 
-const MAX_CANDIDATES: usize = 3;
+const MAX_CANDIDATES: usize = crate::recipe_photos::MAX_PHOTOS;
 /// Confirmed picks a sender needs before its best candidate is applied unasked.
 const AUTO_SELECT_MIN_PICKS: i32 = 3;
 const AUTO_SELECT_MIN_SCORE: i32 = 80;
@@ -162,6 +161,18 @@ fn extract_email_images(html: &str) -> Vec<(String, i32)> {
     found
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// The email's pictures (without logos, pixels and the like), each once, in document order.
+pub fn email_photo_urls(html: &str) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for (url, _) in extract_email_images(html) {
+        if url.chars().count() <= MAX_URL_CHARS && !urls.contains(&url) {
+            urls.push(url);
+        }
+    }
+    urls
+}
+
 /// The most likely "view recipe" link in the email: the first whose path says recipe, or
 /// whose text reads like a recipe button.
 fn extract_source_url(html: &str) -> Option<String> {
@@ -227,7 +238,7 @@ pub async fn gather_candidates(state: &AppState, html_body: &str) -> Vec<(String
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-19
-/// Stores the best three of `scored` as the recipe's candidates, nudged by what this sender's
+/// Stores the best of `scored` as the recipe's candidates, nudged by what this sender's
 /// earlier choices say. Returns whether any were stored (then the recipe is "image pending").
 /// The caller owns the transaction.
 pub async fn store_candidates(

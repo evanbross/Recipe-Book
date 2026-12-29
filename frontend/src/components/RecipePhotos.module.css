@@ -1,0 +1,14 @@
+/* ai: claude-sonnet-5-6 | 2026-12-29 */
+.photo { display: block; }
+.photo img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius);
+}
+.manager { display: flex; flex-direction: column; gap: 1rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 1rem; }
+.card { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; }
+.buttons { display: flex; justify-content: space-between; gap: 0.25rem; }
+.upload { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.875rem; }
+.subHead { font-size: 1.05rem; }

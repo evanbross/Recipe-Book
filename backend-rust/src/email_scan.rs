@@ -34,16 +34,19 @@ use crate::email_parser::{parse_recipe_from_email, parse_recipe_from_page};
 use crate::email_rules::{self, FolderState, RuleMode, SenderRule};
 use crate::error::ApiError;
 use crate::extract::{ValidJson, ValidPath, ValidQuery};
+use crate::extraction::PhotoRef;
 use crate::extraction::{CaptureResult, extract_from_jsonld};
 use crate::gmail::{self, GmailClient, GmailError};
 use crate::google_oauth::{ClientSecrets, GoogleError, PendingStore};
-use crate::image_candidates::{gather_candidates, maybe_auto_apply, store_candidates};
+use crate::image_candidates::{email_photo_urls, gather_candidates, maybe_auto_apply, store_candidates};
 use crate::images::{METADATA_TITLE_CHARS, SUPPORTED_IMAGE_MEDIA_TYPES, clipped, store_image};
 use crate::page_parser::parse_page_html;
+use crate::recipe_photos;
 use crate::recipes::{NewRecipe, RecipeOut, RecipeRepository, recipe_out};
 use crate::sources;
 use crate::storage::StoredImages;
 use crate::wire::naive_timestamp;
+use sqlx::types::Json as DbJson;
 
 /// What Gmail is asked for: read-only access, nothing that could change or send mail.
 pub const GMAIL_SCOPES: [&str; 1] = ["https://www.googleapis.com/auth/gmail.readonly"];
@@ -641,6 +644,8 @@ struct CandidateRow {
     web_source_url: Option<String>,
     web_image_url: Option<String>,
     web_site_name: Option<String>,
+    erc_notes: Option<String>,
+    erc_photos: DbJson<Vec<PhotoRef>>,
     status: String,
 }
 
@@ -648,7 +653,7 @@ struct CandidateRow {
 macro_rules! candidate_select {
     () => {
         "SELECT scanned_email_id, title, description, ingredients, instructions, servings, prep_time, cook_time, \
-         source_sender, web_source_url, web_image_url, web_site_name, status FROM email_recipe_candidates WHERE id = $1 AND tenant_id = $2"
+         source_sender, web_source_url, web_image_url, web_site_name, erc_notes, erc_photos, status FROM email_recipe_candidates WHERE id = $1 AND tenant_id = $2"
     };
 }
 
@@ -765,7 +770,8 @@ pub async fn import_candidate(
         state.storage.tag_with_recipe_id(&[&stored.image_key, &stored.thumbnail_key], recipe_id).await;
     }
 
-    if has_candidates {
+    let added = recipe_photos::save_from_source(&state, tenant, recipe_id, &candidate.erc_photos.0).await;
+    if has_candidates && added == 0 {
         maybe_auto_apply(&state, tenant, recipe_id).await;
     }
     Ok((StatusCode::CREATED, Json(recipe_out(&state, tenant, recipe_id).await?)))
@@ -785,7 +791,7 @@ fn candidate_recipe(candidate: &CandidateRow) -> NewRecipe {
         source_url: None,
         source_type: String::new(),
         source_originator: None,
-        notes: None,
+        notes: candidate.erc_notes.clone(),
         image_key: None,
         thumbnail_key: None,
         image_url: None,
@@ -1111,8 +1117,8 @@ async fn insert_candidate(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO email_recipe_candidates (tenant_id, scanned_email_id, title, description, ingredients, instructions, \
-         servings, prep_time, cook_time, source_sender, source_subject, status, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', now() AT TIME ZONE 'UTC')",
+         servings, prep_time, cook_time, source_sender, source_subject, erc_notes, erc_photos, status, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending', now() AT TIME ZONE 'UTC')",
     )
     .bind(tenant.0)
     .bind(scanned_email_id)
@@ -1125,6 +1131,8 @@ async fn insert_candidate(
     .bind(&extracted.cook_time)
     .bind(clipped(sender, SENDER_CHARS))
     .bind(clipped(subject, SUBJECT_CHARS))
+    .bind(&extracted.notes)
+    .bind(DbJson(&extracted.photos))
     .execute(connection)
     .await?;
     Ok(())
@@ -1222,8 +1230,8 @@ pub(crate) async fn queue_page_candidate(
     }
     sqlx::query(
         "INSERT INTO email_recipe_candidates (tenant_id, title, description, ingredients, instructions, servings, prep_time, cook_time, \
-         web_source_url, web_image_url, web_site_name, status, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', now() AT TIME ZONE 'UTC')",
+         web_source_url, web_image_url, web_site_name, erc_notes, erc_photos, status, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'pending', now() AT TIME ZONE 'UTC')",
     )
     .bind(tenant.0)
     .bind(&extracted.title)
@@ -1236,6 +1244,8 @@ pub(crate) async fn queue_page_candidate(
     .bind(source_url)
     .bind(page.image_url)
     .bind(page.site_name)
+    .bind(&extracted.notes)
+    .bind(DbJson(&extracted.photos))
     .execute(pool)
     .await?;
     Ok(QueuedPage::Queued)
@@ -1243,6 +1253,14 @@ pub(crate) async fn queue_page_candidate(
 
 fn disposition(auto_import: bool) -> &'static str {
     if auto_import { "imported" } else { "candidate" }
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// The text Claude reads for an email: from its HTML with `[photo N]` markers when it has
+/// pictures, otherwise the plain body.
+pub(crate) fn text_with_photos(html_body: &str, body: String) -> (String, Vec<String>) {
+    let urls = email_photo_urls(html_body);
+    if urls.is_empty() { (body, urls) } else { (gmail::html_to_marked_text(html_body, &urls), urls) }
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-19
@@ -1265,7 +1283,8 @@ async fn process_one_message(
     entry.subject = subject.clone();
 
     // Phase 1: a recipe in the body.
-    let extracted = parse_recipe_from_email(&state.claude, &subject, &sender, &body).await?.filter(|extracted| {
+    let (text, photo_urls) = text_with_photos(&html_body, body);
+    let extracted = parse_recipe_from_email(&state.claude, &subject, &sender, &text, &photo_urls).await?.filter(|extracted| {
         if !has_body(extracted) {
             tracing::debug!("Email scan: {subject:?} has recipe signal but no ingredients or instructions — skipping");
         }
@@ -1289,6 +1308,7 @@ async fn process_one_message(
         // Pictures are looked up before the transaction: that needs the network.
         let scored = if auto_import { gather_candidates(state, &html_body).await } else { Vec::new() };
 
+        let photos = extracted.photos.clone();
         let mut transaction = state.pool.begin().await?;
         let scanned_id = insert_scanned_email(&mut transaction, tenant, message_id, &subject, &sender, disposition(auto_import)).await?;
         let mut saved_recipe = None;
@@ -1310,9 +1330,16 @@ async fn process_one_message(
             insert_candidate(&mut transaction, tenant, scanned_id, &subject, &sender, &extracted).await?;
         }
         transaction.commit().await?;
+        let mut added = 0;
+        for recipe_id in &created {
+            added += recipe_photos::save_from_source(state, tenant, *recipe_id, &photos).await;
+        }
         auto_tag::spawn(state, tenant, created);
 
-        if let Some(recipe_id) = saved_recipe {
+        // A learned pick only matters when the email's own pictures gave the recipe none.
+        if let Some(recipe_id) = saved_recipe
+            && added == 0
+        {
             maybe_auto_apply(state, tenant, recipe_id).await;
         }
         state.email_scan.update(|status| status.imported += 1);
@@ -1419,10 +1446,10 @@ async fn read_linked_recipes(state: &AppState, tenant: TenantId, urls: &[String]
         };
         let from_jsonld = page.jsonld_recipe.as_ref().map(extract_from_jsonld).filter(complete);
         let extracted = match from_jsonld {
-            Some(extracted) => Some(extracted),
+            Some(extracted) => Some(capture::from_page(extracted, &page)),
             // JSON-LD absent or incomplete: Claude reads the page text.
             None => match parse_recipe_from_page(&state.claude, &final_url, &page.text).await {
-                Ok(extracted) => extracted,
+                Ok(extracted) => extracted.map(|extracted| capture::from_page(extracted, &page)),
                 Err(error) => {
                     tracing::warn!("Email scan: Claude error on linked page {url}: {error}");
                     continue;
@@ -1533,6 +1560,7 @@ async fn save_linked_recipes(
                 if let Some(stored) = &recipe.stored {
                     state.storage.tag_with_recipe_id(&[&stored.image_key, &stored.thumbnail_key], recipe_id).await;
                 }
+                recipe_photos::save_from_source(state, tenant, recipe_id, &recipe.extracted.photos).await;
             }
             Ok(())
         }
