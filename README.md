@@ -324,6 +324,8 @@ signed-in session cookie; without one the API answers 401.
 | GET | /tags/categories | List tag categories |
 | POST | /tags/categories | Create tag category |
 | GET | /search | Search + filter by tags |
+| GET, POST | /sources/aliases | List or add source aliases |
+| DELETE | /sources/aliases/{id} | Remove a source alias |
 
 The password, passkey, email-scanning and watch-list routes are listed in `backend-rust/src/app.rs`.
 
@@ -341,6 +343,16 @@ GET /search?tag_ids=3,7
 GET /search?tag_ids=3,7&tag_mode=or
 GET /search?q=bread&tag_ids=2
 ```
+
+---
+
+## Source aliases
+
+**Settings → Source aliases** counts another name as a recipe source: an author ("J. Kenji Lopez-Alt" is
+Serious Eats) or another spelling. A web address typed as the source becomes the site's usual name. Matching
+ignores case, accents and punctuation. New recipes take the real name, and adding an alias renames the
+household's existing recipes and merges the alias's "Source" tag into the real one. Removing an alias doesn't
+rename anything back.
 
 ---
 

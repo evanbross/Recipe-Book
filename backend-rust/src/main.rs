@@ -38,6 +38,7 @@ mod repair;
 mod search;
 mod sign_in;
 mod slug;
+mod source_aliases;
 mod sources;
 mod storage;
 mod system_settings;
