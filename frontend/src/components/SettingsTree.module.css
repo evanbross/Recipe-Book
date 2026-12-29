@@ -1,0 +1,27 @@
+/* ai: claude-sonnet-5-6 | 2026-12-29 */
+.tree {
+  position: sticky;
+  top: 5rem;
+  font-size: 0.9rem;
+}
+.tree ul { list-style: none; }
+
+.branch {
+  margin-left: 0.7rem;
+  padding-left: 0.5rem;
+  border-left: 1px solid var(--color-border);
+  font-size: 0.85rem;
+}
+
+.item {
+  display: block;
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+}
+.item:hover { background: var(--color-surface-alt); color: var(--color-text); }
+.selected { background: var(--color-accent-light); color: var(--color-accent); font-weight: 600; }
+
+@media (max-width: 700px) {
+  .tree { position: static; }
+}

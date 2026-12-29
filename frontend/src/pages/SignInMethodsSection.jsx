@@ -139,7 +139,7 @@ export default function SignInMethodsSection() {
           <>
             {/* ── Password ── */}
             <div className={styles.group}>
-              <h3 className={styles.groupTitle}>Password</h3>
+              <h3 id="password" className={styles.groupTitle}>Password</h3>
               <div className={styles.row}>
                 <span className={styles.what}>{methods.has_password ? 'A password is set.' : 'No password.'}</span>
                 <button
@@ -171,7 +171,7 @@ export default function SignInMethodsSection() {
 
             {/* ── Passkeys ── */}
             <div className={styles.group}>
-              <h3 className={styles.groupTitle}>Passkeys</h3>
+              <h3 id="passkeys" className={styles.groupTitle}>Passkeys</h3>
               {methods.passkeys.length === 0 && <p className={styles.muted}>No passkeys yet.</p>}
               <ul className={styles.list} aria-label="Passkeys">
                 {methods.passkeys.map((p) => (
@@ -226,7 +226,7 @@ export default function SignInMethodsSection() {
 
             {/* ── Google ── */}
             <div className={styles.group}>
-              <h3 className={styles.groupTitle}>Google accounts</h3>
+              <h3 id="google-accounts" className={styles.groupTitle}>Google accounts</h3>
               {methods.google.length === 0 && <p className={styles.muted}>No Google account linked.</p>}
               <ul className={styles.list} aria-label="Google accounts">
                 {methods.google.map((g) => (
