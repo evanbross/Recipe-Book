@@ -493,6 +493,13 @@ enum Step<'a> {
 /// start a new line; scripts, styles and the head are dropped. (Python walked the tokens of
 /// its lenient HTML parser; this walks the parsed tree, which can differ on badly broken markup.)
 pub fn html_to_text(html: &str) -> String {
+    html_to_marked_text(html, &[])
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// `html_to_text`, with `[photo N]` where the picture at `photos[N - 1]` appears, so that
+/// Claude can say which pictures belong to the recipe and to which step.
+pub fn html_to_marked_text(html: &str, photos: &[String]) -> String {
     let document = Html::parse_document(html);
     let mut text = String::new();
     // The open links' hrefs and the text seen inside them so far.
@@ -514,6 +521,12 @@ pub fn html_to_text(html: &str) -> String {
                 }
                 if BLOCK_TAGS.contains(&name) {
                     text.push('\n');
+                }
+                if name == "img"
+                    && let Some(source) = element.value().attr("src")
+                    && let Some(position) = photos.iter().position(|photo| photo == source)
+                {
+                    text.push_str(&format!("\n[photo {}]\n", position + 1));
                 }
                 if name == "a" {
                     links.push((element.value().attr("href").map(str::to_owned), String::new()));

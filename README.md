@@ -416,6 +416,17 @@ recipe-box/
 └── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
 ```
 
+## Source notes and photos
+
+A recipe keeps its source's notes and comments in its Notes box, and several photos: a main one, others in a
+gallery, and step photos shown under their step. **Edit photos** on the recipe page adds, removes and arranges
+them. Email pictures are matched to the recipe and its steps by Claude; web pages give their recipe notes block
+and the step pictures in their structured data.
+
+For recipes saved before this, run `recipe-api enrich --dry-run` to see how many web pages and emails would be
+read, then `recipe-api enrich` (`--limit N` to try a few). Each email is one paid Claude call. Notes you already
+have are never overwritten. On the self-hosted deployment: `docker compose exec api recipe-api enrich --dry-run`.
+
 ## Rust API
 
 The API is an Axum app in `backend-rust`. It serves `/health`, tags (list/create categories,

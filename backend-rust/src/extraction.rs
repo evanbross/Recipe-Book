@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::claude::{ClaudeClient, ClaudeError};
 use crate::claude_json::parse_json_reply;
+use crate::page_parser;
 
 /// What Claude is asked to do with a page or a photo.
 const EXTRACTION_PROMPT: &str = r#"You are a recipe extraction assistant. Extract the recipe from the provided content and return
@@ -23,7 +24,8 @@ a JSON object with exactly these fields (use null for any field you cannot find)
   "instructions": "Step-by-step instructions, one step per line",
   "servings": "e.g. 4 servings",
   "prep_time": "e.g. 15 minutes",
-  "cook_time": "e.g. 30 minutes"
+  "cook_time": "e.g. 30 minutes",
+  "notes": "The author's notes, comments and tips about the recipe, word for word, one per line"
 }
 
 Return ONLY the JSON object. No markdown, no explanation, no extra text."#;
@@ -34,7 +36,7 @@ const UNTITLED: &str = "Untitled Recipe";
 
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// A recipe as read from a page or photo (`CaptureResult` in schemas.py).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaptureResult {
     pub title: String,
     pub description: Option<String>,
@@ -43,6 +45,18 @@ pub struct CaptureResult {
     pub servings: Option<String>,
     pub prep_time: Option<String>,
     pub cook_time: Option<String>,
+    /// The source's own notes and tips.
+    pub notes: Option<String>,
+    /// Pictures of the recipe at the source, the main one first.
+    pub photos: Vec<PhotoRef>,
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// A picture at the source, and the instruction step (from 1) it shows, if any.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PhotoRef {
+    pub url: String,
+    pub step: Option<i32>,
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-18
@@ -168,6 +182,29 @@ pub fn flat_instructions(recipe: &Value) -> Option<String> {
     jsonld_instructions(Some(&steps))
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// The pictures JSON-LD steps carry. Steps are counted as the recipe page lists them: every
+/// line `instruction_lines` gives except the section headings.
+fn step_photos(value: Option<&Value>) -> Vec<PhotoRef> {
+    fn walk(items: &[Value], step: &mut i32, found: &mut Vec<PhotoRef>) {
+        for item in items {
+            if let Some(children) = item.get("itemListElement").and_then(Value::as_array).filter(|children| !children.is_empty()) {
+                walk(children, step, found);
+            } else if item.is_string() || item.is_object() {
+                *step += 1;
+                if let Some(url) = page_parser::extract_jsonld_image_url(item) {
+                    found.push(PhotoRef { url, step: Some(*step) });
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Some(Value::Array(items)) = value {
+        walk(items, &mut 0, &mut found);
+    }
+    found
+}
+
 fn jsonld_servings(value: Option<&Value>) -> Option<String> {
     let value = value.filter(|value| is_truthy(value))?;
     match value {
@@ -194,6 +231,8 @@ pub fn extract_from_jsonld(recipe: &Value) -> CaptureResult {
         servings: jsonld_servings(recipe.get("recipeYield")),
         prep_time: parse_iso_duration(recipe.get("prepTime")),
         cook_time: parse_iso_duration(recipe.get("cookTime")),
+        notes: None,
+        photos: step_photos(recipe.get("recipeInstructions")),
     }
 }
 
@@ -226,6 +265,8 @@ fn parse_claude_response(reply: &str) -> Result<CaptureResult, ExtractionError> 
         servings: optional_text(&data, "servings")?,
         prep_time: optional_text(&data, "prep_time")?,
         cook_time: optional_text(&data, "cook_time")?,
+        notes: optional_text(&data, "notes")?,
+        photos: Vec::new(),
     })
 }
 
@@ -344,7 +385,8 @@ mod tests {
                 instructions: None,
                 servings: None,
                 prep_time: None,
-                cook_time: None
+                cook_time: None,
+                ..CaptureResult::default()
             }
         );
 
@@ -418,5 +460,31 @@ mod tests {
         let error = extract_from_text(&claude_at(&base_url), "text").await.unwrap_err();
 
         assert!(matches!(error, ExtractionError::Claude(ClaudeError::Api { status: 401, .. })), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[test]
+    fn step_pictures_are_numbered_like_the_listed_steps() {
+        let recipe = json!({"recipeInstructions": [
+            {"@type": "HowToSection", "name": "Mix", "itemListElement": [{"text": "Combine."}, {"text": "Rest.", "image": "/rest.jpg"}]},
+            {"@type": "HowToStep", "text": "Smoke.", "image": {"url": "https://x.test/smoke.jpg"}},
+        ]});
+
+        let photos = extract_from_jsonld(&recipe).photos;
+
+        assert_eq!(
+            photos,
+            [
+                PhotoRef { url: "/rest.jpg".to_owned(), step: Some(2) },
+                PhotoRef { url: "https://x.test/smoke.jpg".to_owned(), step: Some(3) },
+            ]
+        );
     }
 }

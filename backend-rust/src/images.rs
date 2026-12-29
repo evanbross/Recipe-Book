@@ -170,9 +170,8 @@ pub struct SelectImageRequest {
 ///
 /// Order matters because the steps can't be undone together: everything that can be refused
 /// (404, fetch, type, unreadable image) happens before anything is written; the objects are
-/// stored next; the row changes in one transaction last. If that transaction fails the
-/// stored objects are removed again, and the replaced image's objects are removed only after
-/// it commits, so no failure leaves a recipe pointing at a missing image.
+/// stored next; the rows change in one transaction last. If that transaction fails the
+/// stored objects are removed again, so no failure leaves a recipe pointing at a missing image.
 pub async fn select_image(
     State(state): State<AppState>,
     auth: AuthContext,
@@ -202,22 +201,15 @@ pub async fn select_image(
     .await
     .map_err(|error| error.into_api_error(&format!("recipe {recipe_id}")))?;
 
-    let previous = match recipes.select_image(auth.tenant_id, recipe_id, &payload.image_url, &stored).await {
-        Ok(Some(previous)) => previous,
-        outcome => {
-            remove_objects(&state, &[&stored.image_key, &stored.thumbnail_key]).await;
-            return match outcome {
-                Err(error) => Err(error.into()),
-                _ => Err(ApiError::not_found("Recipe not found")), // deleted while we were fetching
-            };
-        }
-    };
+    let outcome = recipes.select_image(auth.tenant_id, recipe_id, &payload.image_url, &stored).await;
+    if !matches!(outcome, Ok(true)) {
+        remove_objects(&state, &[&stored.image_key, &stored.thumbnail_key]).await;
+        outcome?;
+        return Err(ApiError::not_found("Recipe not found")); // deleted while we were fetching
+    }
 
-    // Committed: the new image is the recipe's. Replaced objects are garbage now, and
-    // tagging is bookkeeping; neither can fail the request.
-    let (old_image, old_thumbnail) = previous;
-    let old: Vec<&str> = [old_image.as_deref(), old_thumbnail.as_deref()].into_iter().flatten().collect();
-    remove_objects(&state, &old).await;
+    // Committed: the new image is the recipe's (the one it had stays among its photos), and
+    // tagging is bookkeeping, which can't fail the request.
     state.storage.tag_with_recipe_id(&[&stored.image_key, &stored.thumbnail_key], recipe_id).await;
     tracing::info!("[images] recipe {recipe_id} now uses {}", stored.image_key);
 
@@ -539,14 +531,14 @@ mod tests {
         };
         assert_eq!(preference(&database).await, [("news.example".to_owned(), Some(format!("127.0.0.1:{port}")), Some(0), 1)]);
 
-        // Choosing again replaces the image: the previous objects are removed, the
+        // Choosing again changes the main picture: the previous one stays among the photos, the
         // preference is updated in place, and the flag stays cleared.
         let (status, again) =
             send(&app, Method::POST, &format!("/recipes/{recipe}/select-image"), token, None, Some(json!({"image_url": second}))).await;
         assert_eq!(status, StatusCode::OK, "{again}");
         assert!(again["image_url"].as_str().unwrap().ends_with(".jpg"));
-        assert!(!bucket.exists(image_key).await && !bucket.exists(thumbnail_key).await, "the replaced image is gone");
-        assert_eq!(bucket.keys().await.len(), 2, "only the new original and thumbnail remain");
+        assert!(bucket.exists(image_key).await && bucket.exists(thumbnail_key).await, "the earlier picture is kept");
+        assert_eq!(bucket.keys().await.len(), 4);
         assert_eq!(preference(&database).await, [("news.example".to_owned(), Some(format!("127.0.0.1:{port}")), Some(1), 2)]);
         bucket.cleanup().await;
     }

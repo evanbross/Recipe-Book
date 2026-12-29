@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Table, Text,
-    UniqueConstraint, false, func,
+    UniqueConstraint, false, func, text,
 )
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, TenantScoped
@@ -165,6 +165,10 @@ class EmailRecipeCandidate(TenantScoped, Base):
     web_source_url: Mapped[str | None] = mapped_column(Text)
     web_image_url: Mapped[str | None] = mapped_column(Text)
     web_site_name: Mapped[str | None] = mapped_column(Text)
+    # ai: claude-sonnet-5-6 | 2026-12-29
+    # The source's own notes, and the pictures ([{url, step}]) to download if it is kept.
+    erc_notes: Mapped[str | None] = mapped_column(Text)
+    erc_photos: Mapped[list[dict[str, object]]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"))
     # "pending" | "imported" | "discarded"
     status: Mapped[str] = mapped_column(String(50), default="pending")
@@ -195,8 +199,23 @@ class SystemSetting(Base):
     value: Mapped[str] = mapped_column(Text)
 
 
+# ai: claude-sonnet-5-6 | 2026-12-29
+class RecipePhoto(TenantScoped, Base):
+    """A stored picture of a recipe. recipes.image_key names the one that is the main picture."""
+    __tablename__ = "recipe_photos"
+
+    pho_id: Mapped[int] = mapped_column(primary_key=True)
+    pho_recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id", ondelete="CASCADE"))
+    pho_image_key: Mapped[str] = mapped_column(Text)
+    pho_thumbnail_key: Mapped[str | None] = mapped_column(Text)
+    pho_source_url: Mapped[str | None] = mapped_column(Text)
+    pho_step: Mapped[int | None] = mapped_column(Integer)  # instruction step it shows, from 1
+
+    __table_args__ = (Index("ix_recipe_photos_recipe", "tenant_id", "pho_recipe_id"),)
+
+
 class RecipeImageCandidate(TenantScoped, Base):
-    """Up to 3 candidate images for an email-sourced recipe, pending user selection."""
+    """Candidate images for an email-sourced recipe, pending user selection."""
     __tablename__ = "recipe_image_candidates"
 
     id: Mapped[int] = mapped_column(primary_key=True)

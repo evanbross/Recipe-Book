@@ -21,6 +21,7 @@ use crate::page_fetcher::PageFetcher;
 use crate::passkey_routes;
 use crate::passkey_routes::PasskeyFlow;
 use crate::password_routes;
+use crate::recipe_photos;
 use crate::recipes;
 use crate::search;
 use crate::source_aliases;
@@ -106,6 +107,9 @@ pub fn router(state: AppState) -> Router {
         .route("/recipes/{recipe_id}/image-candidates", get(images::list_image_candidates))
         .route("/recipes/{recipe_id}/select-image", post(images::select_image))
         .route("/recipes/{recipe_id}/image-pending", delete(images::skip_image_selection))
+        .route("/recipes/{recipe_id}/photos", get(recipe_photos::list_photos).post(recipe_photos::add_photo))
+        .route("/recipes/{recipe_id}/photos/upload", recipe_photos::upload_route())
+        .route("/recipes/{recipe_id}/photos/{photo_id}", recipe_photos::photo_route())
         .route("/images/{*key}", get(images::get_image))
         .route("/search", get(search::search_recipes))
         .route("/search/sources", get(search::list_sources))

@@ -25,6 +25,7 @@ use crate::extraction::{self, CaptureResult};
 use crate::images::{METADATA_TITLE_CHARS, SUPPORTED_IMAGE_MEDIA_TYPES, StoreImageError, clipped, store_image};
 use crate::page_fetcher::{FetchError, Fetched};
 use crate::page_parser::{self, ParsedPage};
+use crate::recipe_photos;
 use crate::recipes::{NewRecipe, RecipeOut, RecipeRepository, recipe_out};
 use crate::sources;
 use crate::storage::StoredImages;
@@ -118,6 +119,24 @@ async fn parse_page(html: String, final_url: String) -> Result<ParsedPage, Captu
     })
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// What only the page itself has: its notes block, and step pictures (from JSON-LD, with
+/// their addresses made absolute) even when Claude read the text.
+pub(crate) fn from_page(mut extracted: CaptureResult, page: &ParsedPage) -> CaptureResult {
+    if page.notes.is_some() {
+        extracted.notes = page.notes.clone();
+    }
+    if extracted.photos.is_empty()
+        && let Some(jsonld) = &page.jsonld_recipe
+    {
+        extracted.photos = extraction::extract_from_jsonld(jsonld).photos;
+    }
+    for photo in &mut extracted.photos {
+        photo.url = page_parser::join_url(&page.final_url, &photo.url);
+    }
+    extracted
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-18
 /// JSON-LD when it has both ingredients and instructions, otherwise Claude reads the page text.
 async fn extract(state: &AppState, source_url: &str, page: &ParsedPage) -> Result<CaptureResult, CaptureError> {
@@ -126,11 +145,11 @@ async fn extract(state: &AppState, source_url: &str, page: &ParsedPage) -> Resul
         if extracted.ingredients.as_deref().is_some_and(|text| !text.is_empty())
             && extracted.instructions.as_deref().is_some_and(|text| !text.is_empty())
         {
-            return Ok(extracted);
+            return Ok(from_page(extracted, page));
         }
         // JSON-LD was present but incomplete; Claude fills the gaps.
     }
-    extraction::extract_from_text(&state.claude, &page.text).await.map_err(|error| {
+    extraction::extract_from_text(&state.claude, &page.text).await.map(|extracted| from_page(extracted, page)).map_err(|error| {
         tracing::warn!("[capture] Extraction failed for {source_url}: {error}");
         CaptureError::Extraction
     })
@@ -210,7 +229,7 @@ pub(crate) fn new_recipe(
         source_url,
         source_type: source_type.to_owned(),
         source_originator,
-        notes: None,
+        notes: extracted.notes,
         image_key: None,
         thumbnail_key: None,
         image_url: None,
@@ -286,11 +305,13 @@ async fn capture_page(
         None => None,
     };
 
+    let photos = extracted.photos.clone();
     let mut recipe = new_recipe(extracted, Some(source_url.to_owned()), "web", source_name.clone().filter(|name| !name.is_empty()));
     if stored.is_none() {
         recipe.image_url = image_url;
     }
     let recipe_id = save(state, tenant, recipe, source_name.as_deref(), tag_ids, stored.as_ref()).await?;
+    recipe_photos::save_from_source(state, tenant, recipe_id, &photos).await;
     finish(state, tenant, recipe_id, stored.as_ref()).await
 }
 

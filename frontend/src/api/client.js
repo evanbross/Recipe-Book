@@ -151,6 +151,23 @@ export const importEmailCandidate = (id) => api.post(`/email/candidates/${id}/im
 export const discardEmailCandidate = (id) => api.delete(`/email/candidates/${id}`)
 export const resetScanHistory = () => api.delete('/email/admin/reset-scan-history').then(r => r.data)
 
+// ── Photos ─────────────────────────────────────────────────────────────────
+// ai: claude-sonnet-5-6 | 2026-12-29
+export const getRecipePhotos = (id) => api.get(`/recipes/${id}/photos`).then(r => r.data)
+export const addRecipePhoto = (id, imageUrl) =>
+  api.post(`/recipes/${id}/photos`, { image_url: imageUrl }).then(r => r.data)
+export const uploadRecipePhoto = (id, file) => {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post(`/recipes/${id}/photos/upload`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }).then(r => r.data)
+}
+export const updateRecipePhoto = (id, photoId, changes) =>
+  api.patch(`/recipes/${id}/photos/${photoId}`, changes).then(r => r.data)
+export const deleteRecipePhoto = (id, photoId) =>
+  api.delete(`/recipes/${id}/photos/${photoId}`).then(r => r.data)
+
 // ── Image candidates ───────────────────────────────────────────────────────
 export const getImageCandidates = (id) => api.get(`/recipes/${id}/image-candidates`).then(r => r.data)
 export const selectRecipeImage = (id, imageUrl) =>

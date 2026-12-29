@@ -134,11 +134,13 @@ pub struct PurgeOut {
 /// preserved. Intended for development resets; use with care. An image that can't be removed
 /// is logged and skipped, like the Python version, so a flaky store can't block the reset.
 pub async fn purge_recipes(State(state): State<AppState>, OwnerContext(auth): OwnerContext) -> Result<Json<PurgeOut>, ApiError> {
-    let with_images: Vec<(i32, String, Option<String>)> =
-        sqlx::query_as("SELECT id, image_key, thumbnail_key FROM recipes WHERE tenant_id = $1 AND image_key IS NOT NULL")
-            .bind(auth.tenant_id.0)
-            .fetch_all(&state.pool)
-            .await?;
+    let with_images: Vec<(i32, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, image_key, thumbnail_key FROM recipes WHERE tenant_id = $1 AND image_key IS NOT NULL \
+             UNION SELECT pho_recipe_id, pho_image_key, pho_thumbnail_key FROM recipe_photos WHERE tenant_id = $1",
+    )
+    .bind(auth.tenant_id.0)
+    .fetch_all(&state.pool)
+    .await?;
     let mut deleted_image_sets = 0;
     for (recipe_id, image_key, thumbnail_key) in &with_images {
         let keys: Vec<&str> = [Some(image_key.as_str()), thumbnail_key.as_deref()].into_iter().flatten().collect();
