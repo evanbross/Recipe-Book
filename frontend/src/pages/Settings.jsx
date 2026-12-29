@@ -27,6 +27,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
+import { useLocation } from 'react-router-dom'
 import { Mail, LogOut, Check, Save, Trash2, Globe, Plus, Pencil, X } from 'lucide-react'
 import {
   getEmailAuthStatus,
@@ -41,6 +42,7 @@ import {
   deleteWatchedSite,
   purgeAllRecipes,
 } from '../api/client'
+import TagManager from '../components/TagManager'  // ai: claude-sonnet-5-6 | 2026-12-29
 import SourceAliases from '../components/SourceAliases'  // ai: claude-sonnet-5-6 | 2026-12-28
 import EmailFolderRules from '../components/EmailFolderRules'  // ai: claude-sonnet-5-5 | 2026-12-19
 import HouseholdSection from './HouseholdSection'  // ai: claude-opus-5-5 | 2026-11-17
@@ -101,6 +103,12 @@ export default function Settings() {
     setInboxUnreadOnly(emailSettings.inbox_unread_only ?? true)
     setMaxPerFolder(String(emailSettings.max_per_folder ?? 50))
   }
+
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView?.()
+  }, [hash])
 
   // Cancel the "Saved" flash timer on unmount
   useEffect(() => () => clearTimeout(savedTimerRef.current), [])
@@ -278,6 +286,7 @@ export default function Settings() {
       <SignInMethodsSection />{/* ai: claude-opus-5-5 | 2026-11-19 */}
       <SmtpSettingsSection />
       <SourceAliases />
+      <TagManager />{/* ai: claude-sonnet-5-6 | 2026-12-29 */}
 
       {/* ── Gmail Integration ──────────────────────────────────────────────── */}
       <section className={styles.section}>

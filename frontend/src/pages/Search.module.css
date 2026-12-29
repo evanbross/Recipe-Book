@@ -33,11 +33,25 @@
 
 .searchInput { padding-left: 2.2rem !important; }
 
-.boxRow {
+/* ai: claude-sonnet-5-6 | 2026-12-29 — one labelled box per category */
+.boxGroup {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
+  min-width: 0;
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 0.4rem 0.75rem 0.75rem;
 }
+.boxLegend {
+  padding: 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+}
+.editTags { align-self: flex-start; font-size: 0.8rem; }
 
 .sourceRow {
   display: flex;

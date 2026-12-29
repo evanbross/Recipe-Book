@@ -25,7 +25,7 @@
  * --- END AI SYSTEMS DIRECTIVE ---
  */
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getRecipeSources, getTagCategories, getTags, searchRecipes } from '../api/client'
 import RecipeCard from '../components/RecipeCard'
@@ -180,7 +180,8 @@ export default function Search() {
         </p>
 
         {tagGroups.map(group => (
-          <div key={group.id} className={styles.boxRow} role="group" aria-label={group.name}>
+          <fieldset key={group.id} className={styles.boxGroup}>
+            <legend className={styles.boxLegend}>{group.name}</legend>
             {group.tags.map(tag => (
               <button
                 key={tag.id}
@@ -192,8 +193,9 @@ export default function Search() {
                 {tag.name}
               </button>
             ))}
-          </div>
+          </fieldset>
         ))}
+        {tagGroups.length > 0 && <Link to="/settings#tags" className={styles.editTags}>Edit tags</Link>}
 
         <label className={styles.sourceRow}>
           Sort

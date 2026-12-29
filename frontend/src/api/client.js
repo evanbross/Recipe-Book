@@ -88,6 +88,7 @@ export const createTagCategory = (data) => api.post('/tags/categories', data).th
 // Rust API only: the Python backend has no tag or category editing.
 export const updateTag = (id, data) => api.patch(`/tags/${id}`, data).then(r => r.data)
 export const updateTagCategory = (id, data) => api.patch(`/tags/categories/${id}`, data).then(r => r.data)
+export const deleteTag = (id) => api.delete(`/tags/${id}`)  // ai: claude-sonnet-5-6 | 2026-12-29
 export const suggestTags = (data) => api.post('/tags/suggest', data).then(r => r.data)
 
 // ── Capture ────────────────────────────────────────────────────────────────
