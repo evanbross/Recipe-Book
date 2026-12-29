@@ -1,4 +1,6 @@
+use std::iter::Peekable;
 use std::sync::LazyLock;
+use std::vec::IntoIter;
 
 use axum::Json;
 use axum::extract::State;
@@ -15,21 +17,17 @@ use crate::recipes::{RECIPE_COLUMNS, RecipeListOut, RecipeRow, list_outs};
 /// `Query(default=24, ge=1, le=100)` on `page_size`.
 const DEFAULT_PAGE_SIZE: i64 = 24;
 const MAX_PAGE_SIZE: i64 = 100;
-/// The ILIKE fallback only looks at this many content words.
-const MAX_CONTENT_WORDS: usize = 8;
+/// Only this much of a query is read, which also bounds how deeply its parentheses can nest.
+const MAX_TOKENS: usize = 64;
 
-static AND_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bAND\b").expect("valid regex"));
-static OR_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bOR\b").expect("valid regex"));
-static NOT_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bNOT\b").expect("valid regex"));
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[()&|!]|\w+\*?").expect("valid regex"));
-static CONTENT_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\w{2,}\b").expect("valid regex"));
 
 fn is_word(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-/// `re.sub(r'(?<!\w)-(\w)', r'!\1', q)`, which the regex crate can't express (no lookbehind):
-/// a hyphen not preceded by a word character and followed by one becomes `!`.
+/// A hyphen not preceded by a word character and followed by one means NOT (`-nuts`, but not
+/// `well-known`); the regex crate has no lookbehind to express that.
 fn dash_to_not(query: &str) -> String {
     let characters: Vec<char> = query.chars().collect();
     let mut out = String::with_capacity(query.len());
@@ -41,70 +39,101 @@ fn dash_to_not(query: &str) -> String {
     out
 }
 
-// ai: claude-sonnet-5-5 | 2026-12-17
-/// Port of `_parse_tsquery` in backend/app/routes/search.py: a natural-language boolean query
-/// (AND, OR, NOT, `-word`, `word*`, parentheses) to a PostgreSQL `to_tsquery` string.
-fn parse_tsquery(raw: &str) -> String {
-    let query = AND_WORD.replace_all(raw, "&");
-    let query = OR_WORD.replace_all(&query, "|");
-    let query = NOT_WORD.replace_all(&query, "!");
-    let query = dash_to_not(&query);
-
-    let mut parts: Vec<String> = Vec::new();
-    // True when the previous token was a term or ')', so the next term needs an implicit '&'.
-    let mut need_operator = false;
-    for token in TOKEN.find_iter(&query).map(|found| found.as_str()) {
-        match token {
-            "&" | "|" => {
-                parts.push(token.to_owned());
-                need_operator = false;
-            }
-            "!" => {
-                if need_operator {
-                    parts.push("&".to_owned());
-                }
-                parts.push("!".to_owned());
-                need_operator = false;
-            }
-            "(" => {
-                if need_operator {
-                    parts.push("&".to_owned());
-                }
-                parts.push("(".to_owned());
-                need_operator = false;
-            }
-            ")" => {
-                parts.push(")".to_owned());
-                need_operator = true;
-            }
-            _ => {
-                if need_operator {
-                    parts.push("&".to_owned());
-                }
-                if let Some(word) = token.strip_suffix('*') {
-                    if !word.is_empty() {
-                        parts.push(format!("{}:*", word.to_lowercase()));
-                        need_operator = true;
-                    }
-                } else {
-                    parts.push(token.to_lowercase());
-                    need_operator = true;
-                }
-            }
-        }
-    }
-    parts.join(" ")
+// ai: claude-sonnet-5-6 | 2026-12-29
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    Open,
+    Close,
+    And,
+    Or,
+    Not,
+    /// Lowercased, with whether it was written `word*`.
+    Word(String, bool),
 }
 
-/// The words the ILIKE fallback requires (two or more word characters, boolean keywords
-/// skipped, at most eight).
-fn content_words(text: &str) -> Vec<&str> {
-    CONTENT_WORD
-        .find_iter(text)
-        .map(|found| found.as_str())
-        .filter(|word| !["and", "or", "not"].contains(&word.to_lowercase().as_str()))
-        .take(MAX_CONTENT_WORDS)
+// ai: claude-sonnet-5-6 | 2026-12-29
+fn tokenize(raw: &str) -> Vec<Token> {
+    TOKEN
+        .find_iter(&dash_to_not(raw))
+        .take(MAX_TOKENS)
+        .map(|found| match found.as_str().to_lowercase().as_str() {
+            "(" => Token::Open,
+            ")" => Token::Close,
+            "&" | "and" => Token::And,
+            "|" | "or" => Token::Or,
+            "!" | "not" => Token::Not,
+            word => Token::Word(word.trim_end_matches('*').to_owned(), word.ends_with('*')),
+        })
         .collect()
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// A boolean search: what a recipe's title, ingredients or instructions must contain.
+#[derive(Debug, PartialEq, Eq)]
+enum Expr {
+    Term(String),
+    Not(Box<Expr>),
+    All(Vec<Expr>),
+    Any(Vec<Expr>),
+}
+
+/// `None` for no operands, the operand itself for one.
+fn combine(mut parts: Vec<Expr>, join: fn(Vec<Expr>) -> Expr) -> Option<Expr> {
+    if parts.len() > 1 { Some(join(parts)) } else { parts.pop() }
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// NOT binds tightest, then AND (also implied between neighbours), then OR. Half-typed input
+/// (an unclosed or stray parenthesis, a dangling operator) is read as far as it makes sense.
+struct Parser {
+    tokens: Peekable<IntoIter<Token>>,
+    depth: usize,
+}
+
+impl Parser {
+    fn any(&mut self) -> Option<Expr> {
+        let mut parts: Vec<Expr> = self.all().into_iter().collect();
+        while self.tokens.next_if_eq(&Token::Or).is_some() {
+            parts.extend(self.all());
+        }
+        combine(parts, Expr::Any)
+    }
+
+    fn all(&mut self) -> Option<Expr> {
+        let mut parts = Vec::new();
+        loop {
+            match self.tokens.peek() {
+                None | Some(Token::Or) => break,
+                Some(Token::Close) if self.depth > 0 => break,
+                Some(Token::Close | Token::And) => {
+                    self.tokens.next();
+                }
+                Some(Token::Open | Token::Not | Token::Word(..)) => parts.extend(self.unary()),
+            }
+        }
+        combine(parts, Expr::All)
+    }
+
+    fn unary(&mut self) -> Option<Expr> {
+        match self.tokens.next_if(|token| matches!(token, Token::Open | Token::Not | Token::Word(..)))? {
+            Token::Not => self.unary().map(|inner| Expr::Not(Box::new(inner))),
+            Token::Open => {
+                self.depth += 1;
+                let inner = self.any();
+                self.tokens.next_if_eq(&Token::Close);
+                self.depth -= 1;
+                inner
+            }
+            // A lone letter would match nearly everything, unless asked for as `x*`.
+            Token::Word(word, starred) => (starred || word.chars().nth(1).is_some()).then_some(Expr::Term(word)),
+            Token::Close | Token::And | Token::Or => None,
+        }
+    }
+}
+
+/// The search a query text asks for, or `None` if it holds no usable word.
+fn parse_query(raw: &str) -> Option<Expr> {
+    Parser { tokens: tokenize(raw).into_iter().peekable(), depth: 0 }.any()
 }
 
 /// Tag ids from `tag_ids=1,2,x,3`: the entries that are plain digits, as Python's
@@ -140,73 +169,50 @@ enum Sort {
     Oldest,
 }
 
-/// What the text part of a search asks for.
-enum TextFilter {
-    None,
-    /// The full-text query (`to_tsquery`) or the ILIKE words; a recipe matching either counts.
-    Words {
-        tsquery: String,
-        words: Vec<String>,
-    },
-    /// What the Python route falls back to when Postgres rejects the tsquery: the whole text
-    /// as a title substring.
-    TitleOnly(String),
-}
-
-fn text_filter(text: &str) -> TextFilter {
-    let text = text.trim();
-    if text.is_empty() {
-        return TextFilter::None;
-    }
-    let tsquery = parse_tsquery(text);
-    let words: Vec<String> = content_words(text).into_iter().map(str::to_owned).collect();
-    if tsquery.is_empty() && words.is_empty() {
-        return TextFilter::None;
-    }
-    TextFilter::Words { tsquery, words }
-}
-
+/// A substring pattern; `_` is a word character but also a LIKE wildcard, so it is escaped.
 fn like_pattern(word: &str) -> String {
-    format!("%{word}%")
+    format!("%{}%", word.replace('_', "\\_"))
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+fn push_expr(query: &mut QueryBuilder<Postgres>, expr: &Expr) {
+    let (parts, joiner) = match expr {
+        Expr::Term(word) => {
+            let pattern = like_pattern(word);
+            // coalesce: a missing column must read as "doesn't contain", or NOT would drop the row.
+            query.push("(title ILIKE ").push_bind(pattern.clone());
+            query.push(" OR coalesce(ingredients, '') ILIKE ").push_bind(pattern.clone());
+            query.push(" OR coalesce(instructions, '') ILIKE ").push_bind(pattern).push(")");
+            return;
+        }
+        Expr::Not(inner) => {
+            query.push("NOT ");
+            push_expr(query, inner);
+            return;
+        }
+        Expr::All(parts) => (parts, " AND "),
+        Expr::Any(parts) => (parts, " OR "),
+    };
+    query.push("(");
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            query.push(joiner);
+        }
+        push_expr(query, part);
+    }
+    query.push(")");
 }
 
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// `SELECT <what> FROM recipes WHERE <household, text, tags>`; the caller adds ordering and paging.
-fn search_query(what: &str, tenant: TenantId, text: &TextFilter, narrow: Narrowing<'_>) -> QueryBuilder<Postgres> {
+fn search_query(what: &str, tenant: TenantId, text: Option<&Expr>, narrow: Narrowing<'_>) -> QueryBuilder<Postgres> {
     let Narrowing { tag_ids, mode, source } = narrow;
     let mut query = QueryBuilder::<Postgres>::new("SELECT ");
     query.push(what).push(" FROM recipes WHERE tenant_id = ").push_bind(tenant.0);
 
-    match text {
-        TextFilter::None => {}
-        TextFilter::TitleOnly(whole) => {
-            query.push(" AND title ILIKE ").push_bind(like_pattern(whole));
-        }
-        TextFilter::Words { tsquery, words } => {
-            query.push(" AND (");
-            let mut any = false;
-            if !tsquery.is_empty() {
-                query.push("search_vector @@ to_tsquery('english', ").push_bind(tsquery.clone()).push(")");
-                any = true;
-            }
-            if !words.is_empty() {
-                if any {
-                    query.push(" OR ");
-                }
-                query.push("(");
-                for (index, word) in words.iter().enumerate() {
-                    if index > 0 {
-                        query.push(" AND ");
-                    }
-                    let pattern = like_pattern(word);
-                    query.push("(title ILIKE ").push_bind(pattern.clone());
-                    query.push(" OR ingredients ILIKE ").push_bind(pattern.clone());
-                    query.push(" OR instructions ILIKE ").push_bind(pattern).push(")");
-                }
-                query.push(")");
-            }
-            query.push(")");
-        }
+    if let Some(expr) = text {
+        query.push(" AND ");
+        push_expr(&mut query, expr);
     }
 
     // ai: claude-sonnet-5-6 | 2026-12-27
@@ -234,7 +240,7 @@ fn search_query(what: &str, tenant: TenantId, text: &TextFilter, narrow: Narrowi
 async fn run_search(
     pool: &PgPool,
     tenant: TenantId,
-    text: &TextFilter,
+    text: Option<&Expr>,
     narrow: Narrowing<'_>,
     sort: Sort,
     page: i64,
@@ -317,24 +323,13 @@ pub async fn search_recipes(
     if !(1..=MAX_PAGE_SIZE).contains(&page_size) {
         return Err(query_issue("Input should be between 1 and 100"));
     }
-    let text = params.q.as_deref().unwrap_or_default();
     let tag_ids = parse_tag_ids(params.tag_ids.as_deref().unwrap_or_default());
     let tenant = auth.tenant_id;
     let source = params.source.as_deref().map(str::trim).filter(|name| !name.is_empty());
 
-    let filter = text_filter(text);
+    let filter = parse_query(params.q.as_deref().unwrap_or_default());
     let narrow = Narrowing { tag_ids: &tag_ids, mode, source };
-    let (total, rows) = match run_search(&state.pool, tenant, &filter, narrow, sort, page, page_size).await {
-        Ok(found) => found,
-        // Postgres refused the generated tsquery (a malformed one is possible from free
-        // text): the Python route falls back to a title substring match, keeping the tags.
-        Err(sqlx::Error::Database(error)) => {
-            tracing::warn!("search query failed (malformed tsquery?): {error}");
-            let fallback = TextFilter::TitleOnly(text.trim().to_owned());
-            run_search(&state.pool, tenant, &fallback, narrow, sort, page, page_size).await?
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let (total, rows) = run_search(&state.pool, tenant, filter.as_ref(), narrow, sort, page, page_size).await?;
     let results = list_outs(&state.pool, tenant, &state.config.api_public_prefix, rows).await?;
     Ok(Json(SearchResult { total, page, page_size, results }))
 }
@@ -343,42 +338,42 @@ pub async fn search_recipes(
 mod tests {
     use super::*;
 
-    // Expected values are the output of the Python `_parse_tsquery` for the same input.
+    fn term(word: &str) -> Expr {
+        Expr::Term(word.to_owned())
+    }
+
+    fn not(inner: Expr) -> Expr {
+        Expr::Not(Box::new(inner))
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
     #[test]
-    fn parses_queries_like_the_python_route() {
+    fn parses_boolean_queries_with_parentheses() {
+        use Expr::{All, Any};
         for (input, expected) in [
-            ("pasta", "pasta"),
-            ("chicken AND rice", "chicken & rice"),
-            ("chicken or beef", "chicken | beef"),
-            ("NOT nuts", "! nuts"),
-            ("-nuts pasta", "! nuts & pasta"),
-            ("pasta -nuts", "pasta & ! nuts"),
-            ("(a OR b) c", "( a | b ) & c"),
-            ("choc* cake", "choc:* & cake"),
-            ("a-b", "a & b"),
-            ("well-known -x", "well & known & ! x"),
-            ("and", "&"),
-            ("()", "( )"),
-            ("a (b)(c)", "a & ( b ) & ( c )"),
-            ("!x", "! x"),
-            ("x  ,  y", "x & y"),
-            ("Crème brûlée", "crème & brûlée"),
-            ("a AND NOT b", "a & ! b"),
-            ("-", ""),
-            ("x -", "x"),
-            ("- x", "x"),
-            ("foo*bar", "foo:* & bar"),
-            ("*", ""),
-            ("ab-cd -ef-gh", "ab & cd & ! ef & gh"),
+            ("pasta", term("pasta")),
+            ("(Chicken or Duck) and Noodle*", All(vec![Any(vec![term("chicken"), term("duck")]), term("noodle")])),
+            ("aa or bb cc", Any(vec![term("aa"), All(vec![term("bb"), term("cc")])])),
+            ("((aa OR bb) cc) OR dd", Any(vec![All(vec![Any(vec![term("aa"), term("bb")]), term("cc")]), term("dd")])),
+            ("NOT (aa or bb)", not(Any(vec![term("aa"), term("bb")]))),
+            ("-nuts pasta", All(vec![not(term("nuts")), term("pasta")])),
+            ("well-known", All(vec![term("well"), term("known")])),
+            ("(aa or bb", Any(vec![term("aa"), term("bb")])),
+            ("aa) bb", All(vec![term("aa"), term("bb")])),
+            ("aa and () or", term("aa")),
+            ("a x* rice", All(vec![term("x"), term("rice")])),
         ] {
-            assert_eq!(parse_tsquery(input), expected, "parse_tsquery({input:?})");
+            assert_eq!(parse_query(input), Some(expected), "parse_query({input:?})");
+        }
+        for empty in ["", "and", "()", ")))", "NOT", "-", "???", "a"] {
+            assert_eq!(parse_query(empty), None, "parse_query({empty:?})");
         }
     }
 
     #[test]
-    fn takes_up_to_eight_content_words_skipping_keywords_and_single_letters() {
-        assert_eq!(content_words("Chicken AND a rice or NOT x"), ["Chicken", "rice"]);
-        assert_eq!(content_words("a b c d e f g h i j kk ll mm nn oo pp qq rr").len(), 8);
+    fn reads_only_the_first_tokens_of_a_very_long_query() {
+        assert_eq!(parse_query(&"(".repeat(100_000)), None);
+        assert_eq!(tokenize(&"not ".repeat(100_000)).len(), MAX_TOKENS);
     }
 
     #[test]
@@ -525,32 +520,35 @@ mod database_tests {
         assert_eq!(junk["total"], 4, "no valid ids means no tag filter");
     }
 
+    // ai: claude-sonnet-5-6 | 2026-12-29
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
-    async fn uses_the_full_text_vector_when_it_is_populated_and_survives_a_bad_tsquery() {
+    async fn groups_boolean_text_with_parentheses() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
-        let by_vector = database.recipe(me.tenant_id, "Mystery", None, &[]).await;
-        database.recipe(me.tenant_id, "Soup (hot)", None, &[]).await;
-        sqlx::query("UPDATE recipes SET search_vector = to_tsvector('english', 'simmered casserole') WHERE id = $1")
-            .bind(by_vector)
-            .execute(&database.pool)
-            .await
-            .unwrap();
+        database.recipe(me.tenant_id, "Chicken Noodles", None, &[]).await;
+        database.recipe(me.tenant_id, "Duck Noodles", Some("duck, peanuts"), &[]).await;
+        database.recipe(me.tenant_id, "Chicken Rice", Some("rice"), &[]).await;
+        database.recipe(me.tenant_id, "Beef Noodles", Some("beef"), &[]).await;
         let app = database.app();
         let token = Some(me.token.as_str());
 
-        // "casserole" appears in no text column; only the vector can match it. Stemming too.
-        let (_, found) = get(&app, "/search?q=casseroles", token).await;
-        assert_eq!(titles(&found), ["Mystery"]);
-        let (_, prefix) = get(&app, "/search?q=casser*", token).await;
-        assert_eq!(titles(&prefix), ["Mystery"]);
-
-        // "a:*b" style garbage can make to_tsquery fail: the route still answers.
-        let (status, bad) = get(&app, "/search?q=%3F%3F%3F%20%26%20%7C", token).await;
-        assert_eq!(status, StatusCode::OK, "{bad}");
-        let (status, parens) = get(&app, "/search?q=Soup%20(hot", token).await;
-        assert_eq!(status, StatusCode::OK, "{parens}");
+        for (query, expected) in [
+            // (chicken or duck) and noodle*
+            ("%28chicken%20or%20duck%29%20and%20noodle%2A", vec!["Duck Noodles", "Chicken Noodles"]),
+            // chicken or duck and noodle*: AND binds first
+            ("chicken%20or%20duck%20and%20noodle%2A", vec!["Chicken Rice", "Duck Noodles", "Chicken Noodles"]),
+            // noodle -peanuts, where one recipe has no ingredients at all
+            ("noodle%20-peanuts", vec!["Beef Noodles", "Chicken Noodles"]),
+            // not (chicken or duck)
+            ("not%20%28chicken%20or%20duck%29", vec!["Beef Noodles"]),
+            // half-typed
+            ("%28duck%20or", vec!["Duck Noodles"]),
+        ] {
+            let (status, found) = get(&app, &format!("/search?q={query}"), token).await;
+            assert_eq!(status, StatusCode::OK, "{query}");
+            assert_eq!(titles(&found), expected, "{query}");
+        }
     }
 
     #[tokio::test]
