@@ -69,6 +69,18 @@ describe('SenderReview', () => {
     expect(rules).toEqual([{ pattern: 'jobs.example.com', mode: 'never' }, { pattern: 'news.example.com', mode: 'never' }])
   })
 
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  it('counts the approved, blocked and undecided domains, and keeps counting as they change', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SenderReview />)
+    const counts = await screen.findByTestId('sender-counts')
+    expect(counts).toHaveTextContent('0 approved · 1 blocked · 2 undecided')
+
+    await user.click(screen.getByRole('button', { name: 'Always scan wurstcircle.com' }))
+
+    await waitFor(() => expect(counts).toHaveTextContent('1 approved · 1 blocked · 1 undecided'))
+  })
+
   it('can show only the undecided domains', async () => {
     const user = userEvent.setup()
     renderWithProviders(<SenderReview />)

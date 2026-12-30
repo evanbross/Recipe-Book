@@ -32,7 +32,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
 import { getEmailSenders, getEmailSettings, updateEmailSettings } from '../api/client'
 import { MODE_LABELS, withRule, withoutRule } from '../utils/senderRules'
-import { FREE_MAIL_DOMAINS, domainState } from '../utils/senderDomains'
+import { FREE_MAIL_DOMAINS, domainState, verdict } from '../utils/senderDomains'
 import styles from './SenderReview.module.css'
 
 export default function SenderReview() {
@@ -64,9 +64,11 @@ export default function SenderReview() {
   }
 
   const failure = senders.error ?? settings.error
-  const rows = (senders.data?.domains ?? [])
-    .map(entry => ({ ...entry, ...domainState(rules, entry.domain) }))
-    .filter(row => !undecidedOnly || (!row.mode && !row.parent))
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  const listed = (senders.data?.domains ?? []).map(entry => ({ ...entry, ...domainState(rules, entry.domain) }))
+  const counts = { approved: 0, blocked: 0, undecided: 0 }
+  listed.forEach(row => { counts[verdict(row)] += 1 })
+  const rows = listed.filter(row => !undecidedOnly || verdict(row) === 'undecided')
 
   return (
     <div className="page-container">
@@ -79,12 +81,21 @@ export default function SenderReview() {
       </p>
 
       {failure && <p role="alert">{failure.response?.data?.detail ?? 'The senders could not be loaded.'}</p>}
+      {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
       {!failure && (senders.isLoading || settings.isLoading) && (
-        <p role="status">Reading the last 30 days of mail. This can take a minute.</p>
+        <div className={styles.loading} role="status">
+          <div className="spinner" aria-hidden="true" />
+          <p>Reading the last 30 days of mail. This can take a minute.</p>
+        </div>
       )}
 
       {senders.data && settings.data && (
         <>
+          {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
+          <p className={styles.counts} data-testid="sender-counts">
+            <strong>{counts.approved}</strong> approved · <strong>{counts.blocked}</strong> blocked ·{' '}
+            <strong>{counts.undecided}</strong> undecided
+          </p>
           <label className={styles.filter}>
             <input type="checkbox" checked={undecidedOnly} onChange={event => setUndecidedOnly(event.target.checked)} />
             Show only undecided
