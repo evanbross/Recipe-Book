@@ -394,7 +394,7 @@ mod database_tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn finds_recipes_by_text_in_title_ingredients_or_instructions_within_the_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -430,7 +430,7 @@ mod database_tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn sorts_oldest_first_on_request() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -448,7 +448,7 @@ mod database_tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn filters_by_source_ignoring_case_within_the_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -485,7 +485,7 @@ mod database_tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn filters_by_tags_requiring_all_or_any_and_ignores_other_households_tags() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -522,7 +522,7 @@ mod database_tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-29
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn groups_boolean_text_with_parentheses() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -552,7 +552,7 @@ mod database_tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn refuses_out_of_range_paging_and_an_unknown_tag_mode() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;

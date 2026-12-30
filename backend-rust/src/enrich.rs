@@ -223,7 +223,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-29
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn adds_a_pages_notes_without_overwriting_and_finds_an_imported_emails_message() {
         let database = TestDatabase::fresh().await;
         let tenant = database.household("ours").await;

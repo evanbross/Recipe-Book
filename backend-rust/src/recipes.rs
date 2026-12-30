@@ -700,7 +700,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn creates_a_recipe_with_only_the_households_tags_and_reads_it_back() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -744,7 +744,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn lists_newest_first_pages_and_serves_stored_images_through_the_api() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -787,7 +787,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn patch_changes_only_what_is_sent_replaces_tags_and_bumps_updated_at_only_on_a_real_change() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -838,7 +838,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn a_household_keeps_its_own_notes_on_a_recipe_and_they_do_not_reach_the_list_or_another_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -875,7 +875,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn another_households_recipe_cannot_be_read_changed_or_deleted() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -894,7 +894,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn deleting_removes_the_recipe_and_its_tag_links_but_not_the_tag() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -917,7 +917,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn every_recipe_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();

@@ -76,7 +76,8 @@ then uses the embedded migrator instead of `uv run alembic`.
 - Keep `.env.example` as the list of keys. Drop the write-a-template-and-exit behaviour and
   `SETTINGS_FROM_ENV`.
 - On the PC, move `backend/.env` to `.env` and `backend/credentials/` to `credentials/`. Update
-  `.gitignore` **before** moving them: both hold secrets.
+  `.gitignore` and `.dockerignore` **before** moving them: both hold secrets, and neither should
+  reach git or an image.
 
 **Tests:** each default, both ways of naming the database, and a password with `@` and `/` in it.
 

@@ -131,7 +131,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn restores_saved_and_waiting_recipes_but_not_edited_ones() {
         let database = TestDatabase::fresh().await;
         let tenant = database.household("ours").await;

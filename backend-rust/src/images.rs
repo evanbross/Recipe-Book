@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn serves_an_image_only_to_a_household_whose_recipe_references_its_key() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn a_storage_outage_is_a_502_without_detail_and_fails_fast() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn deleting_a_recipe_removes_its_stored_images_and_only_its_own() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -332,7 +332,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn if_storage_is_down_the_recipe_is_not_deleted() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn lists_image_candidates_by_rank_within_the_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -390,7 +390,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn skipping_image_selection_clears_the_flag_and_touches_updated_at_only_if_it_was_set() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -468,7 +468,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn selecting_an_image_stores_it_with_a_thumbnail_and_records_the_choice() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -544,7 +544,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_url_that_is_not_a_candidate_is_accepted_but_records_no_preference() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_refused_selection_stores_nothing_and_changes_nothing() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -628,7 +628,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn if_storage_is_down_the_selection_fails_and_the_picker_stays_open() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -655,7 +655,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_recipe_deleted_while_its_image_downloads_leaves_no_stored_objects() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -695,7 +695,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn every_image_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();

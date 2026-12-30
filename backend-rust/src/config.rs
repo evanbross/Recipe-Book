@@ -216,17 +216,23 @@ fn number(name: &'static str) -> Result<i64, ConfigError> {
     required(name)?.trim().parse().map_err(|_| ConfigError::NotANumber(name))
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-30
+/// `DATABASE_URL`, which `migrate` needs on its own.
+pub fn database_url() -> Result<String, ConfigError> {
+    let url = required("DATABASE_URL")?;
+    if url.trim().is_empty() {
+        return Err(ConfigError::Missing("DATABASE_URL"));
+    }
+    Ok(url)
+}
+
 impl Settings {
     /// The values main.py resolves from backend/app/config.py and passes down, so
     /// the rules for resolving them (`DATABASE_URL` or the `POSTGRES_*` parts, the public URL
     /// default) live in one place instead of being re-implemented here.
     pub fn from_env() -> Result<Self, ConfigError> {
-        let database_url = required("DATABASE_URL")?;
-        if database_url.trim().is_empty() {
-            return Err(ConfigError::Missing("DATABASE_URL"));
-        }
         Ok(Self {
-            database_url,
+            database_url: database_url()?,
             storage: StorageConfig {
                 endpoint: required("MINIO_ENDPOINT")?,
                 access_key: required("MINIO_ACCESS_KEY")?,

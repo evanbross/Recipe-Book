@@ -29,6 +29,7 @@ mod images;
 mod imaging;
 mod listener;
 mod mail;
+mod migrate;
 mod origin;
 mod page_fetcher;
 mod page_parser;
@@ -156,6 +157,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app_name = env_or("CADDY_APP_NAME", DEFAULT_APP_NAME.to_owned())?;
     let standalone = env_or(STANDALONE_VAR, false)?;
     let caddy = if standalone { None } else { Some(CaddyClient::new(&app_name)?) };
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    // Handled before the settings are read: migrating needs only the database.
+    if std::env::args().nth(1).is_some_and(|command| command == "migrate") {
+        let pool =
+            PgPoolOptions::new().max_connections(1).acquire_timeout(Duration::from_secs(10)).connect(&config::database_url()?).await?;
+        migrate::run(&pool).await?;
+        return Ok(());
+    }
 
     // Connected before binding: a bad URL or an unreachable database should stop startup, not
     // leave a server that registers with Caddy and then fails every request.
