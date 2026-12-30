@@ -108,6 +108,22 @@ Publish it to your tailnet with `tailscale serve --bg --tcp=9100 tcp://127.0.0.1
 machine's `backend/.env` `MINIO_ENDPOINT=http://<this machine>.<tailnet>.ts.net:9100` and the `MINIO_ACCESS_KEY`,
 `MINIO_SECRET_KEY` and `SECRET_KEY` from `deploy/.env`.
 
+## Keeping images in Neon Object Storage
+
+Create a private bucket called `recipe-images` and a credential with both storage scopes:
+
+```
+neon buckets create recipe-images --project-id <project> --branch <branch>
+neon credentials create --project-id <project> --branch <branch> --scope storage:read --scope storage:write
+```
+
+Copy the existing images across (`backup_minio.py backup`, then `restore` with the new store's details),
+then set `IMAGE_STORE_ENDPOINT`, `IMAGE_STORE_ACCESS_KEY` (the credential's `token_id`) and
+`IMAGE_STORE_SECRET_KEY` (its `s3_secret_access_key`) in `deploy/.env` and run `docker compose up -d`.
+A machine sharing the database puts the same three values in the `MINIO_*` settings of its `backend/.env`.
+`backup.sh` backs up whichever store is in use. The bundled MinIO still runs, holding whatever it had
+before the switch; images added afterwards are only in Neon.
+
 ## Updating
 
 If `.env` has no `DATABASE_URL` and was made before the `local-db` profile, add `COMPOSE_PROFILES=local-db` to it.
@@ -200,7 +216,7 @@ In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first, so `/in` isn't re
 | Thing | Where |
 | --- | --- |
 | Database | volume `pgdata` |
-| Recipe images | volume `miniodata` (not reachable from outside; the API serves them to signed-in households only) |
+| Recipe images | volume `miniodata`, or the store `IMAGE_STORE_*` names (private either way; the API serves them to signed-in households only) |
 | Gmail token, Google OAuth file | volume `appdata`, at `/data/credentials` |
 | Secrets | `deploy/.env`, which git ignores |
 

@@ -11,9 +11,10 @@ x-shared-env: &shared-env
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in deploy/.env}
   CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
   CLAUDE_SCAN_MODEL: ${CLAUDE_SCAN_MODEL:-claude-haiku-5-5}
-  MINIO_ENDPOINT: http://minio:9000
-  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}
-  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}
+  # The bundled MinIO, unless IMAGE_STORE_* in deploy/.env name another S3 store (see README.md).
+  MINIO_ENDPOINT: ${IMAGE_STORE_ENDPOINT:-http://minio:9000}
+  MINIO_ACCESS_KEY: ${IMAGE_STORE_ACCESS_KEY:-${MINIO_ACCESS_KEY:?set MINIO_ACCESS_KEY in deploy/.env}}
+  MINIO_SECRET_KEY: ${IMAGE_STORE_SECRET_KEY:-${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}}
   MINIO_BUCKET_NAME: recipe-images
   SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in deploy/.env}
   # There is no backend/.env here on purpose; don't write a template (backend/app/config.py).
