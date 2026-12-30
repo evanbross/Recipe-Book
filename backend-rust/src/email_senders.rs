@@ -18,9 +18,8 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
-use crate::auth::AuthContext;
 use crate::email_rules::normalize_pattern;
-use crate::email_scan::gmail_unavailable;
+use crate::email_scan::{GmailContext, gmail_unavailable};
 use crate::error::ApiError;
 use crate::extract::ValidJson;
 use crate::gmail::{GmailClient, GmailError};
@@ -96,7 +95,7 @@ fn group(senders: &[String]) -> Vec<DomainOut> {
 
 // ai: claude-sonnet-5-6 | 2026-12-29
 /// `GET /email/senders`: the messages received in the last 30 days, to be read in batches.
-pub async fn list_recent(State(state): State<AppState>, _auth: AuthContext) -> Result<Json<RecentOut>, ApiError> {
+pub async fn list_recent(State(state): State<AppState>, _auth: GmailContext) -> Result<Json<RecentOut>, ApiError> {
     let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
     let mut ids = gmail.list_recent_ids(LOOKBACK_DAYS).await.map_err(gmail_unavailable)?;
     let truncated = ids.len() > MAX_MESSAGES;
@@ -108,7 +107,7 @@ pub async fn list_recent(State(state): State<AppState>, _auth: AuthContext) -> R
 /// `POST /email/senders`: who sent these messages, by domain.
 pub async fn read_senders(
     State(state): State<AppState>,
-    _auth: AuthContext,
+    _auth: GmailContext,
     ValidJson(payload): ValidJson<SendersIn>,
 ) -> Result<Json<SendersOut>, ApiError> {
     if payload.ids.len() > MAX_BATCH || !payload.ids.iter().all(|id| is_message_id(id)) {

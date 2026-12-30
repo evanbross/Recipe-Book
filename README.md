@@ -456,6 +456,7 @@ The email scan (`/email/*`) is in `email_scan.rs`: connecting Gmail (`gmail.rs`,
 settings. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
 `image_candidates.rs`. `main.py` passes it
 `GOOGLE_TOKEN_FILE` and the `EMAIL_SCAN_*` defaults.
+The one Gmail connection belongs to the default household (`DEFAULT_TENANT_SLUG`); other households can't use it.
 Which mail is scanned is chosen in Settings, under the Gmail connection: `GET /email/folders` lists the
 account's own labels with their email counts, shown as a tree of checkboxes: ticking a folder scans it and everything
 below it, and unticking a subfolder inside it leaves that subfolder out (the nearest choice on a folder's path decides,

@@ -306,8 +306,11 @@ export default function Settings() {
         <div className={styles.card}>
 
           {/* Auth status row */}
+          {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
           <div className={styles.authRow}>
-            {auth?.authenticated ? (
+            {auth?.available === false ? (
+              <span className={styles.muted}>Gmail on this server belongs to another household.</span>
+            ) : auth?.authenticated ? (
               <>
                 <span className={styles.connectedBadge}><Mail size={12} /> Connected</span>
                 <button
@@ -332,7 +335,7 @@ export default function Settings() {
             )}
           </div>
 
-          {!auth?.authenticated && (
+          {!auth?.authenticated && auth?.available !== false && (
             <p className={styles.prereq}>
               Requires <code>google_credentials.json</code> in <code>backend/credentials/</code>.
             </p>

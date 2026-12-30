@@ -53,6 +53,15 @@ describe('EmailScanTab', () => {
     expect(await screen.findByRole('link', { name: 'Allow or block senders' })).toHaveAttribute('href', '/senders')
   })
 
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  it('offers no Gmail connection to a household it does not belong to', async () => {
+    getEmailAuthStatus.mockResolvedValue({ authenticated: false, available: false })
+    renderWithProviders(<EmailScanTab />)
+
+    expect(await screen.findByText('Gmail on this server belongs to another household.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Connect Gmail' })).not.toBeInTheDocument()
+  })
+
   it('stays closed when idle, and opens when a scan is started', async () => {
     getEmailScanStatus.mockResolvedValue(IDLE)
     startEmailScan.mockImplementation(() => {

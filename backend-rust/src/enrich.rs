@@ -19,6 +19,7 @@ use crate::app::AppState;
 use crate::auth::TenantId;
 use crate::capture;
 use crate::email_parser::annotate_recipe;
+use crate::email_scan::owns_gmail;
 use crate::email_scan::text_with_photos;
 use crate::extraction::{CaptureResult, PhotoRef};
 use crate::gmail::{self, GmailClient};
@@ -152,6 +153,12 @@ pub async fn enrich(state: &AppState, options: Options, delay: Duration) -> Resu
         let found = match (url, &recipe.gmail_message_id) {
             (Some(url), _) => from_page(state, url, recipe.has_image).await,
             (None, Some(message_id)) => {
+                // ai: claude-sonnet-5-6 | 2026-12-29
+                // Only the household Gmail belongs to has its emails read again.
+                if !owns_gmail(state, TenantId(recipe.tenant_id)).await? {
+                    done.no_source += 1;
+                    continue;
+                }
                 if gmail.is_none() {
                     gmail = Some(GmailClient::open(&state.config.email_scan).await?);
                 }

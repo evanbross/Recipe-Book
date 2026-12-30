@@ -113,6 +113,15 @@ export default function EmailScanTab({ onRecipeImported }) {
   })
 
 
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  if (auth?.available === false) {
+    return (
+      <div className={styles.panel}>
+        <p className={styles.hint}>Gmail on this server belongs to another household.</p>
+      </div>
+    )
+  }
+
   // ── Not authenticated ─────────────────────────────────────────────────────
   if (!auth?.authenticated) {
     return (
