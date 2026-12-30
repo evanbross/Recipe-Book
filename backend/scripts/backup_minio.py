@@ -66,6 +66,13 @@ MANIFEST_FILENAME = "manifest.json"
 OBJECTS_DIRNAME = "objects"
 
 
+# ai: claude-sonnet-5-6 | 2026-12-30
+def signable_metadata(metadata: dict[str, str]) -> dict[str, str]:
+    """Collapse runs of spaces and trim each value: Neon Object Storage rejects the
+    request's signature otherwise (SignatureDoesNotMatch)."""
+    return {name: " ".join(value.split()) for name, value in metadata.items()}
+
+
 # ai: claude-sonnet-5 | 2026-09-30
 def _s3_client(endpoint: str, access_key: str, secret_key: str) -> Any:
     return boto3.client(
@@ -163,7 +170,7 @@ def restore(manifest_dir: Path, endpoint: str, access_key: str, secret_key: str,
             Key=entry["key"],
             Body=body,
             ContentType=entry["content_type"],
-            Metadata=entry["metadata"],
+            Metadata=signable_metadata(entry["metadata"]),  # ai: claude-sonnet-5-6 | 2026-12-30
         )
         if entry["tags"]:
             client.put_object_tagging(

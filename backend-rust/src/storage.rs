@@ -207,9 +207,14 @@ impl Storage {
 /// S3 metadata travels in HTTP headers, so anything outside printable ASCII is dropped from
 /// names and values (Python's `_sanitize_metadata`; it also lets a recipe title with an
 /// accent or an emoji through without failing the upload). An entry whose name empties out
-/// is dropped.
+/// is dropped. Runs of spaces become one and the ends are trimmed: Neon Object Storage rejects
+/// the request's signature otherwise (SignatureDoesNotMatch).
+// ai: claude-sonnet-5-6 | 2026-12-30
 fn sanitize_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let keep = |text: &str| -> String { text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect() };
+    let keep = |text: &str| -> String {
+        let printable: String = text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
+        printable.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+    };
     metadata.iter().map(|(name, value)| (keep(name), keep(value))).filter(|(name, _)| !name.is_empty()).collect()
 }
 
@@ -241,8 +246,16 @@ mod tests {
 
         let cleaned = sanitize_metadata(&metadata);
 
-        assert_eq!(cleaned["recipe-title"], "Crme brle ");
+        assert_eq!(cleaned["recipe-title"], "Crme brle");
         assert_eq!(cleaned["caf"], "x");
         assert_eq!(cleaned.len(), 2, "an entry with no name left is dropped");
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    #[test]
+    fn metadata_has_no_leading_trailing_or_repeated_spaces() {
+        let metadata = BTreeMap::from([("recipe-title".to_owned(), "  Ham  \u{1F356}   Smoky ".to_owned())]);
+
+        assert_eq!(sanitize_metadata(&metadata)["recipe-title"], "Ham Smoky");
     }
 }
