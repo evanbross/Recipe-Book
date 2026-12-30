@@ -28,24 +28,22 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getEmailSenders, getEmailSettings, updateEmailSettings } from '../api/client'
+import { getEmailSenders, getEmailSettings, getRecentEmailIds, updateEmailSettings } from '../api/client'
 import { renderWithProviders } from '../test/render'
 import SenderReview from './SenderReview'
 
 vi.mock('../api/client')
 
 const domain = (name, messages) => ({ domain: name, messages, names: [`Sender at ${name}`] })
-const SENDERS = {
-  days: 30, truncated: false, unread: 0,
-  domains: [domain('wurstcircle.com', 5), domain('jobs.example.com', 4), domain('news.example.com', 2)],
-}
+const SENDERS = [domain('wurstcircle.com', 5), domain('jobs.example.com', 4), domain('news.example.com', 2)]
 
 describe('SenderReview', () => {
   let rules
 
   beforeEach(() => {
     rules = [{ pattern: 'jobs.example.com', mode: 'never' }]
-    getEmailSenders.mockResolvedValue(SENDERS)
+    getRecentEmailIds.mockResolvedValue({ days: 30, truncated: false, ids: ['a1'] })
+    getEmailSenders.mockResolvedValue({ unread: 0, domains: SENDERS })
     getEmailSettings.mockImplementation(() => Promise.resolve({ sender_rules: rules }))
     updateEmailSettings.mockImplementation(({ sender_rules }) => {
       rules = sender_rules
@@ -79,6 +77,24 @@ describe('SenderReview', () => {
     await user.click(screen.getByRole('button', { name: 'Always scan wurstcircle.com' }))
 
     await waitFor(() => expect(counts).toHaveTextContent('1 approved · 1 blocked · 1 undecided'))
+  })
+
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  it('shows how far through the mail it is, and adds the batches together', async () => {
+    const ids = Array.from({ length: 250 }, (_, index) => `m${index}`)
+    getRecentEmailIds.mockResolvedValue({ days: 30, truncated: false, ids })
+    let finish
+    getEmailSenders
+      .mockResolvedValueOnce({ unread: 0, domains: [domain('wurstcircle.com', 2)] })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+
+    renderWithProviders(<SenderReview />)
+    expect(await screen.findByText('200 of 250 emails read')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '200')
+    finish({ unread: 0, domains: [domain('wurstcircle.com', 3)] })
+
+    expect(await screen.findByText('5')).toBeInTheDocument()
+    expect(getEmailSenders.mock.calls.map(call => call[0].length)).toEqual([200, 50])
   })
 
   it('can show only the undecided domains', async () => {

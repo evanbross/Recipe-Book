@@ -15,13 +15,14 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::State;
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
 use crate::auth::AuthContext;
 use crate::email_rules::normalize_pattern;
 use crate::email_scan::gmail_unavailable;
 use crate::error::ApiError;
+use crate::extract::ValidJson;
 use crate::gmail::{GmailClient, GmailError};
 
 const LOOKBACK_DAYS: u32 = 30;
@@ -29,6 +30,8 @@ const LOOKBACK_DAYS: u32 = 30;
 const MAX_MESSAGES: usize = 3000;
 /// Headers asked for at a time, to stay within Gmail's per-user rate.
 const CONCURRENT: usize = 8;
+/// Messages read in one request: small enough for the page to show progress between them.
+const MAX_BATCH: usize = 200;
 /// Sender names shown for a domain.
 const MAX_NAMES: usize = 3;
 
@@ -39,13 +42,29 @@ pub struct DomainOut {
     names: Vec<String>,
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-29
 #[derive(Serialize)]
-pub struct SendersOut {
+pub struct RecentOut {
     days: u32,
     truncated: bool,
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SendersIn {
+    ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct SendersOut {
     /// Messages whose sender couldn't be read, so the list may be missing some.
     unread: usize,
     domains: Vec<DomainOut>,
+}
+
+/// An id goes into the address asked of Gmail, so it may only be letters and digits.
+fn is_message_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|character| character.is_ascii_alphanumeric())
 }
 
 /// `(display name, domain)` of a `From` header, or `None` if it has no usable domain.
@@ -75,17 +94,35 @@ fn group(senders: &[String]) -> Vec<DomainOut> {
     list
 }
 
-/// `GET /email/senders`: the domains that sent mail in the last 30 days.
-pub async fn list_senders(State(state): State<AppState>, _auth: AuthContext) -> Result<Json<SendersOut>, ApiError> {
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// `GET /email/senders`: the messages received in the last 30 days, to be read in batches.
+pub async fn list_recent(State(state): State<AppState>, _auth: AuthContext) -> Result<Json<RecentOut>, ApiError> {
     let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
     let mut ids = gmail.list_recent_ids(LOOKBACK_DAYS).await.map_err(gmail_unavailable)?;
     let truncated = ids.len() > MAX_MESSAGES;
     ids.truncate(MAX_MESSAGES);
+    Ok(Json(RecentOut { days: LOOKBACK_DAYS, truncated, ids }))
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// `POST /email/senders`: who sent these messages, by domain.
+pub async fn read_senders(
+    State(state): State<AppState>,
+    _auth: AuthContext,
+    ValidJson(payload): ValidJson<SendersIn>,
+) -> Result<Json<SendersOut>, ApiError> {
+    if payload.ids.len() > MAX_BATCH || !payload.ids.iter().all(|id| is_message_id(id)) {
+        return Err(ApiError::invalid_field("ids", "Send at most 200 message ids, as listed."));
+    }
+    let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
 
     // Owned ids: a future borrowing from the list doesn't satisfy the route's `Send` bound.
     let gmail = &gmail;
-    let answers: Vec<Result<String, GmailError>> =
-        futures_util::stream::iter(ids).map(|id: String| async move { gmail.sender_of(&id).await }).buffered(CONCURRENT).collect().await;
+    let answers: Vec<Result<String, GmailError>> = futures_util::stream::iter(payload.ids)
+        .map(|id: String| async move { gmail.sender_of(&id).await })
+        .buffered(CONCURRENT)
+        .collect()
+        .await;
     let mut senders = Vec::with_capacity(answers.len());
     let mut failure = None;
     let mut unread = 0;
@@ -105,12 +142,21 @@ pub async fn list_senders(State(state): State<AppState>, _auth: AuthContext) -> 
         }
         tracing::warn!("Sender list: {unread} message(s) could not be read; last error: {error}");
     }
-    Ok(Json(SendersOut { days: LOOKBACK_DAYS, truncated, unread, domains: group(&senders) }))
+    Ok(Json(SendersOut { unread, domains: group(&senders) }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[test]
+    fn only_a_gmail_id_is_asked_for() {
+        assert!(is_message_id("18c2f0a9b7d1e3f4"));
+        for bad in ["", "../labels", "a?format=raw", "a/b", &"a".repeat(65)] {
+            assert!(!is_message_id(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn groups_senders_by_domain_busiest_first() {
