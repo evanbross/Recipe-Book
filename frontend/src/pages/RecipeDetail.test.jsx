@@ -65,6 +65,28 @@ describe('RecipeDetail', () => {
 
     await waitFor(() => expect(updateRecipePhoto).toHaveBeenCalledWith('5', 3, { step: 1 }))
   })
+  // ai: claude-sonnet-5-6 | 2026-12-30
+  it('chooses the main photo from under the main picture', async () => {
+    getRecipe.mockResolvedValue({
+      id: 5, title: 'Bacon Candy', source_type: 'email', ingredients: null, instructions: null, tags: [],
+      image_url: '/p1.jpg',
+    })
+    const photo = (id, is_main) => ({ id, is_main, step: null, url: `/p${id}.jpg`, thumbnail_url: `/t${id}.jpg` })
+    getRecipePhotos.mockResolvedValue([photo(1, true), photo(2, false)])
+    updateRecipePhoto.mockResolvedValue([photo(1, false), photo(2, true)])
+    renderWithProviders(
+      <Routes><Route path="/recipes/:id" element={<RecipeDetail />} /></Routes>,
+      { route: '/recipes/5' },
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Select Main Photo' }))
+    expect(screen.getByRole('button', { name: 'Use photo 1 as the main photo' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Use photo 2 as the main photo' }))
+
+    expect(updateRecipePhoto).toHaveBeenCalledWith('5', 2, { main: true })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /as the main photo/ })).not.toBeInTheDocument())
+  })
+
   // ai: claude-sonnet-5-6 | 2026-12-28
   it('shows each instruction section under its heading, numbered by the list alone', async () => {
     getRecipe.mockResolvedValue({

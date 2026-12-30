@@ -32,7 +32,7 @@ import { ArrowLeft, Clock, Users, Globe, Trash2, Tag, FileText } from 'lucide-re
 import { SOURCE_ICON, sourceDescription } from '../utils/recipeSource'  // ai: claude-sonnet-5-6 | 2026-12-29
 import { getRecipe, deleteRecipe, updateRecipe } from '../api/client'
 import RecipeNotes from '../components/RecipeNotes'  // ai: claude-sonnet-5-5 | 2026-12-19
-import PhotoManager, { Photo, usePhotos } from '../components/RecipePhotos'  // ai: claude-sonnet-5-6 | 2026-12-29
+import PhotoManager, { MainPhotoPicker, Photo, usePhotos } from '../components/RecipePhotos'  // ai: claude-sonnet-5-6 | 2026-12-29
 import TagCategorizeDialog from '../components/TagCategorizeDialog'
 import styles from './RecipeDetail.module.css'
 
@@ -101,6 +101,7 @@ export default function RecipeDetail() {
   const stepsBefore = (index) => instructions.slice(0, index).reduce((total, section) => total + section.steps.length, 0)
   const photosOfStep = (step) => photos.filter(photo => photo.step === step)
   const gallery = photos.filter(photo => !photo.is_main && !(photo.step >= 1 && photo.step <= stepCount))
+  const canSelectMain = photos.some(photo => !photo.is_main)  // ai: claude-sonnet-5-6 | 2026-12-30
 
   return (
     <div className="page-container">
@@ -199,9 +200,10 @@ export default function RecipeDetail() {
           </div>
         </div>
 
-        {(recipe.image_url || gallery.length > 0) && (
+        {(recipe.image_url || gallery.length > 0 || canSelectMain) && (
           <aside className={styles.imagePanel}>
             {recipe.image_url && <img src={recipe.image_url} alt={recipe.title} className={styles.image} />}
+            {canSelectMain && <MainPhotoPicker recipeId={id} photos={photos} />}
             {gallery.length > 0 && (
               <div className={styles.gallery}>
                 {gallery.map((photo, i) => <Photo key={photo.id} photo={photo} alt={`${recipe.title} ${i + 2}`} />)}
