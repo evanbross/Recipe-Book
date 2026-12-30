@@ -13,6 +13,10 @@
 .upload { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.875rem; }
 .subHead { font-size: 1.05rem; }
 /* ai: claude-sonnet-5-6 | 2026-12-30 */
+.urlRow { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.urlRow input { flex: 1; min-width: 12rem; }
+.paste { align-self: flex-start; }
+/* ai: claude-sonnet-5-6 | 2026-12-30 */
 .picker { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; }
 .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; max-height: 50vh; overflow-y: auto; }
 .choice { padding: 0; border: 3px solid transparent; border-radius: var(--radius); background: none; cursor: pointer; }
