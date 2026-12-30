@@ -1599,7 +1599,7 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/email/scan/status", get(scan_status))
         .route("/email/scan/report", get(scan_report))
         .route("/email/folders", get(folder_list))
-        .route("/email/senders", get(crate::email_senders::list_senders))
+        .route("/email/senders", get(crate::email_senders::list_recent).post(crate::email_senders::read_senders))
         .route("/email/settings", get(get_settings).patch(update_settings))
         .route("/email/admin/reset-scan-history", delete(reset_scan_history))
         .route("/email/candidates", get(list_candidates))
@@ -1663,6 +1663,29 @@ mod tests {
         .execute(&db.pool)
         .await
         .unwrap();
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
+    async fn recent_mail_is_listed_and_then_its_senders_are_read_in_batches() {
+        let world = world("senders", vec![]).await;
+        world.mail("a1", "One", "<p>Hello</p>");
+        world.mail("a2", "Two", "<p>Hello</p>");
+        world.mail("a3", "Three", "<p>Hello</p>");
+        world.gmail.mailbox.lock().unwrap().inbox = ["a1", "a2", "a3"].map(str::to_owned).to_vec();
+        let read = |ids: Value| send(&world.app, Method::POST, "/email/senders", Some(&world.me.token), None, Some(json!({"ids": ids})));
+
+        let (status, listed) = world.call(Method::GET, "/email/senders").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(listed, json!({"days": 30, "truncated": false, "ids": ["a1", "a2", "a3"]}));
+
+        let (status, senders) = read(listed["ids"].clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(senders, json!({"unread": 0, "domains": [{"domain": "news.example.com", "messages": 3, "names": ["Chef"]}]}));
+
+        assert_eq!(read(json!(["../labels"])).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(read(json!(vec!["a1"; 201])).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     // ai: claude-sonnet-5-6 | 2026-12-29

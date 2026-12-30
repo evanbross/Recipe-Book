@@ -30,9 +30,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Link, useLocation } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
-import { getEmailSenders, getEmailSettings, updateEmailSettings } from '../api/client'
+import { getEmailSettings, updateEmailSettings } from '../api/client'
 import { MODE_LABELS, withRule, withoutRule } from '../utils/senderRules'
 import { FREE_MAIL_DOMAINS, domainState, verdict } from '../utils/senderDomains'
+import { loadSenders } from '../utils/loadSenders'
 import styles from './SenderReview.module.css'
 
 export default function SenderReview() {
@@ -40,8 +41,15 @@ export default function SenderReview() {
   // Where the button that led here was; Settings when the address was opened directly.
   const { back = '/settings#gmail', backLabel = 'Gmail settings' } = useLocation().state ?? {}
   const [undecidedOnly, setUndecidedOnly] = useState(false)
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  const [progress, setProgress] = useState(null)
   // Reading the headers takes a while, so the list is kept while the app is open.
-  const senders = useQuery({ queryKey: ['emailSenders'], queryFn: getEmailSenders, retry: false, staleTime: Infinity })
+  const senders = useQuery({
+    queryKey: ['emailSenders'],
+    queryFn: ({ signal }) => loadSenders(setProgress, signal),
+    retry: false,
+    staleTime: Infinity,
+  })
   const settings = useQuery({ queryKey: ['emailSettings'], queryFn: getEmailSettings })
   const rules = settings.data?.sender_rules ?? []
 
@@ -84,8 +92,17 @@ export default function SenderReview() {
       {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
       {!failure && (senders.isLoading || settings.isLoading) && (
         <div className={styles.loading} role="status">
-          <div className="spinner" aria-hidden="true" />
-          <p>Reading the last 30 days of mail. This can take a minute.</p>
+          {senders.isLoading && progress?.total > 0 ? (
+            <>
+              <progress className={styles.bar} max={progress.total} value={progress.done} aria-label="Emails read" />
+              <p>{progress.done.toLocaleString()} of {progress.total.toLocaleString()} emails read</p>
+            </>
+          ) : (
+            <>
+              <div className="spinner" aria-hidden="true" />
+              <p>Counting the last 30 days of mail.</p>
+            </>
+          )}
         </div>
       )}
 
