@@ -32,6 +32,8 @@
 .status { display: flex; align-items: center; gap: 0.3rem; min-width: 0; overflow: hidden; }
 .status a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .error { color: #b91c1c; }
+/* ai: claude-sonnet-5-6 | 2026-12-30 */
+.status .spinner { width: 14px; height: 14px; border-width: 2px; flex-shrink: 0; }
 
 .remove { background: none; border: none; cursor: pointer; color: var(--color-text-muted); padding: 0.1rem; }
 .remove:hover:not(:disabled) { color: #dc2626; }
