@@ -43,3 +43,11 @@ export function domainState(rules, domain) {
     addresses: rules.filter(rule => rule.pattern.endsWith(`@${domain}`)).length,
   }
 }
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+// What the scan does with a `domainState`: "never" wins over "always".
+export function verdict({ mode, parent }) {
+  const modes = [mode, parent?.mode]
+  if (modes.includes('never')) return 'blocked'
+  return modes.includes('always') ? 'approved' : 'undecided'
+}
