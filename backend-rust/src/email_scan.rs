@@ -2,9 +2,10 @@
 //! recipes in them, and either save them or queue them as candidates to review. Port of
 //! `backend/app/routes/email_scan.py`.
 //!
-//! One Gmail account is connected for the whole server, so one scan runs at a time. Its
-//! progress and per-email log (subjects, senders) belong to the household that started it
-//! and are shown only to that household.
+//! One Gmail account is connected for the whole server, and it belongs to the default
+//! household (`DEFAULT_TENANT_SLUG`): only its members may connect it or read mail through
+//! it. One scan runs at a time, and its progress and per-email log (subjects, senders) are
+//! shown only to the household that ran it.
 //!
 //! Nothing here holds a database connection while it waits for Gmail, Claude or a website:
 //! each message is read and understood first, then written in one short transaction.
@@ -14,8 +15,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
 use axum::http::header::SET_COOKIE;
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
@@ -239,14 +241,46 @@ impl Drop for ScanFinished<'_> {
 
 // ── Gmail connection ──────────────────────────────────────────────────────────────────────
 
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// Whether the server's Gmail connection is `tenant`'s to use.
+pub(crate) async fn owns_gmail(state: &AppState, tenant: TenantId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1 AND slug = $2)")
+        .bind(tenant.0)
+        .bind(&state.config.auth.default_tenant_slug)
+        .fetch_one(&state.pool)
+        .await
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// A signed-in member of the household the Gmail connection belongs to. Taking it instead
+/// of `AuthContext` is what keeps every other household out of the mailbox.
+pub struct GmailContext(pub AuthContext);
+
+impl FromRequestParts<AppState> for GmailContext {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let auth = AuthContext::from_request_parts(parts, state).await?;
+        if owns_gmail(state, auth.tenant_id).await? {
+            Ok(Self(auth))
+        } else {
+            Err(ApiError::forbidden("Gmail on this server belongs to another household."))
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct AuthStatus {
     authenticated: bool,
+    /// False for a household the server's Gmail doesn't belong to.
+    available: bool,
 }
 
-/// `GET /email/auth/status`: whether a Gmail token is saved.
-pub async fn auth_status(State(state): State<AppState>, _auth: AuthContext) -> Json<AuthStatus> {
-    Json(AuthStatus { authenticated: state.config.email_scan.token_file.exists() })
+// ai: claude-sonnet-5-6 | 2026-12-29
+/// `GET /email/auth/status`: whether this household has Gmail, and a token is saved.
+pub async fn auth_status(State(state): State<AppState>, auth: AuthContext) -> Result<Json<AuthStatus>, ApiError> {
+    let available = owns_gmail(&state, auth.tenant_id).await?;
+    Ok(Json(AuthStatus { authenticated: available && state.config.email_scan.token_file.exists(), available }))
 }
 
 // ai: claude-sonnet-5-6 | 2026-12-27
@@ -263,7 +297,7 @@ pub struct ConnectResponse {
 /// `GET /email/auth/connect`: the Google consent page to send the browser to. Asks for
 /// offline access and shows the consent screen every time, so Google always returns a
 /// refresh token.
-pub async fn auth_connect(State(state): State<AppState>, _auth: AuthContext) -> Result<Response, ApiError> {
+pub async fn auth_connect(State(state): State<AppState>, _auth: GmailContext) -> Result<Response, ApiError> {
     let client = ClientSecrets::load(&state.config.auth.google_credentials_file).map_err(not_configured)?;
     let (auth_url, oauth_state, code_verifier) = state
         .google
@@ -361,7 +395,7 @@ pub async fn auth_callback(State(state): State<AppState>, headers: HeaderMap, Va
 }
 
 /// `DELETE /email/auth`: forgets the saved Gmail token.
-pub async fn auth_disconnect(State(state): State<AppState>, _auth: AuthContext) -> Json<Value> {
+pub async fn auth_disconnect(State(state): State<AppState>, _auth: GmailContext) -> Json<Value> {
     if let Err(error) = std::fs::remove_file(&state.config.email_scan.token_file)
         && error.kind() != std::io::ErrorKind::NotFound
     {
@@ -537,7 +571,7 @@ pub(crate) fn gmail_unavailable(error: GmailError) -> ApiError {
 
 /// `GET /email/folders`: the Gmail folders (labels) the account made, for choosing which to
 /// scan and which to ignore. Names are slash-separated, so `Cooking/Italian` is under `Cooking`.
-pub async fn folder_list(State(state): State<AppState>, _auth: AuthContext) -> Result<Json<Vec<FolderOut>>, ApiError> {
+pub async fn folder_list(State(state): State<AppState>, _auth: GmailContext) -> Result<Json<Vec<FolderOut>>, ApiError> {
     if !state.config.email_scan.token_file.exists() {
         return Err(ApiError::Detail(StatusCode::UNAUTHORIZED, "Not authenticated with Gmail.".to_owned()));
     }
@@ -549,7 +583,7 @@ pub async fn folder_list(State(state): State<AppState>, _auth: AuthContext) -> R
 }
 
 /// `POST /email/scan`: starts a scan in the background (202); progress is polled.
-pub async fn start_scan(State(state): State<AppState>, auth: AuthContext) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn start_scan(State(state): State<AppState>, GmailContext(auth): GmailContext) -> Result<(StatusCode, Json<Value>), ApiError> {
     if !state.config.email_scan.token_file.exists() {
         return Err(ApiError::Detail(StatusCode::UNAUTHORIZED, "Not authenticated with Gmail.".to_owned()));
     }
@@ -812,6 +846,10 @@ async fn email_html(state: &AppState, tenant: TenantId, scanned_email_id: i32) -
         .ok()
         .flatten();
     let message_id = message_id?;
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    if !owns_gmail(state, tenant).await.unwrap_or(false) {
+        return None;
+    }
     let outcome = async {
         let gmail = GmailClient::open(&state.config.email_scan).await?;
         gmail.get_message(&message_id).await
@@ -1668,6 +1706,30 @@ mod tests {
     // ai: claude-sonnet-5-6 | 2026-12-29
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (see the README)"]
+    async fn another_household_cannot_use_the_gmail_connection() {
+        let world = world("other-household", vec![]).await;
+        let joneses = world.db.signed_in("joneses", true).await;
+        let as_joneses =
+            |method: Method, path: &'static str, body: Option<Value>| send(&world.app, method, path, Some(&joneses.token), None, body);
+
+        for (method, path, body) in [
+            (Method::GET, "/email/auth/connect", None),
+            (Method::DELETE, "/email/auth", None),
+            (Method::GET, "/email/folders", None),
+            (Method::GET, "/email/senders", None),
+            (Method::POST, "/email/senders", Some(json!({"ids": []}))),
+            (Method::POST, "/email/scan", None),
+        ] {
+            assert_eq!(as_joneses(method, path, body).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+        assert_eq!(as_joneses(Method::GET, "/email/auth/status", None).await.1, json!({"authenticated": false, "available": false}));
+        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": true, "available": true}));
+        assert!(world.token_path.exists(), "the refused disconnect left the token alone");
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-29
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn recent_mail_is_listed_and_then_its_senders_are_read_in_batches() {
         let world = world("senders", vec![]).await;
         world.mail("a1", "One", "<p>Hello</p>");
@@ -1808,6 +1870,7 @@ mod tests {
         let mut config = (*state.config).clone();
         config.email_scan = gmail.config(&token_path);
         config.auth.google_credentials_file = google.credentials_file(&format!("{name}.json"));
+        config.auth.default_tenant_slug = "smiths".to_owned();
         state.config = Arc::new(config);
         state.google = google.oauth();
         let me = db.signed_in("smiths", true).await;
@@ -1882,12 +1945,12 @@ mod tests {
     #[ignore = "needs TEST_DATABASE_URL (see the README)"]
     async fn the_connection_status_follows_the_saved_token_and_disconnecting_forgets_it() {
         let world = world("status", vec![]).await;
-        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": true}));
+        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": true, "available": true}));
 
         assert_eq!(world.call(Method::DELETE, "/email/auth").await, (StatusCode::OK, json!({"status": "disconnected"})));
         assert_eq!(world.call(Method::DELETE, "/email/auth").await.0, StatusCode::OK, "forgetting twice is fine");
 
-        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": false}));
+        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": false, "available": true}));
         assert_eq!(get(&world.app, "/email/auth/status", None).await.0, StatusCode::UNAUTHORIZED);
     }
 
@@ -1989,7 +2052,7 @@ mod tests {
         assert_eq!(form["code"], "the-code");
         assert_eq!(form["redirect_uri"], "http://localhost:8001/email/auth/callback");
         assert!(form["code_verifier"].len() >= 43, "the PKCE verifier went with the code");
-        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": true}));
+        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": true, "available": true}));
         // The saved file is one the Gmail client opens.
         GmailClient::open(&world.state.config.email_scan).await.expect("the saved token opens");
 
@@ -2782,7 +2845,7 @@ mod tests {
         assert_eq!(status["running"], false);
         assert!(status["last_completed"].is_null(), "it never got as far as scanning");
         assert!(!world.token_path.exists());
-        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": false}));
+        assert_eq!(world.call(Method::GET, "/email/auth/status").await.1, json!({"authenticated": false, "available": true}));
     }
 
     #[test]
