@@ -42,25 +42,64 @@ export function Photo({ photo, alt }) {
   )
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-30
+/** Runs a request that returns the recipe's photos, then shows the result everywhere. */
+function usePhotoChange(recipeId, { onSuccess, onSettled } = {}) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (request) => request(),
+    onSuccess: (updated) => {
+      qc.setQueryData(['photos', recipeId], updated)
+      qc.invalidateQueries({ queryKey: ['recipe', recipeId] })
+      qc.invalidateQueries({ queryKey: ['recipes'] })
+      onSuccess?.()
+    },
+    onError: () => toast.error('The photo could not be saved'),
+    onSettled,
+  })
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-30
+/** A button that opens the recipe's photos; clicking one makes it the main photo. */
+export function MainPhotoPicker({ recipeId, photos }) {
+  const [open, setOpen] = useState(false)
+  const change = usePhotoChange(recipeId, { onSuccess: () => setOpen(false) })
+
+  return (
+    <div className={styles.picker}>
+      <button type="button" className="btn btn-secondary" aria-expanded={open} onClick={() => setOpen(shown => !shown)}>
+        {open ? 'Cancel' : 'Select Main Photo'}
+      </button>
+      {open && (
+        <div className={styles.choices}>
+          {photos.map((photo, index) => (
+            <button
+              key={photo.id}
+              type="button"
+              className={styles.choice}
+              aria-label={`Use photo ${index + 1} as the main photo`}
+              aria-pressed={photo.is_main}
+              disabled={change.isPending || photo.is_main}
+              onClick={() => change.mutate(() => updateRecipePhoto(recipeId, photo.id, { main: true }))}
+            >
+              <img src={photo.thumbnail_url} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Add, remove and arrange a recipe's photos: which is the main one and which step each shows. */
 export default function PhotoManager({ recipeId, photos, stepCount }) {
-  const qc = useQueryClient()
   const [uploading, setUploading] = useState(false)
   const { data: candidates = [] } = useQuery({
     queryKey: ['image-candidates', recipeId],
     queryFn: () => getImageCandidates(recipeId),
   })
 
-  const change = useMutation({
-    mutationFn: (request) => request(),
-    onSuccess: (updated) => {
-      qc.setQueryData(['photos', recipeId], updated)
-      qc.invalidateQueries({ queryKey: ['recipe', recipeId] })
-      qc.invalidateQueries({ queryKey: ['recipes'] })
-    },
-    onError: () => toast.error('The photo could not be saved'),
-    onSettled: () => setUploading(false),
-  })
+  const change = usePhotoChange(recipeId, { onSettled: () => setUploading(false) })
   const busy = change.isPending
 
   const upload = (event) => {

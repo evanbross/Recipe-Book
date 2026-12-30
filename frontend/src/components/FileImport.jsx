@@ -144,7 +144,13 @@ export default function FileImport({ onSingleImported }) {
                 <span className={styles.name} title={file.name}>{file.name}</span>
                 <span className={styles.size}>{sizeText(file.size)}</span>
                 <span className={styles.status} role="status">
-                  {result?.state === 'working' && 'Reading…'}
+                  {/* ai: claude-sonnet-5-6 | 2026-12-30 */}
+                  {result?.state === 'working' && (
+                    <>
+                      <span className={`spinner ${styles.spinner}`} aria-hidden="true" />
+                      Reading…
+                    </>
+                  )}
                   {result?.state === 'done' && (
                     <>
                       <Check size={14} aria-hidden="true" />
