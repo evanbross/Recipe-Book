@@ -27,7 +27,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Mail, RefreshCw, LogOut, X, Clock, FileText, Download } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Mail, RefreshCw, LogOut, X, Clock, FileText, Download, ListChecks } from 'lucide-react'
 import {
   getEmailAuthStatus,
   getEmailConnectUrl,
@@ -167,6 +168,10 @@ export default function EmailScanTab({ onRecipeImported }) {
           <RefreshCw size={14} className={isScanning ? styles.spinning : ''} />
           {isScanning ? 'Scanning…' : 'Scan Now'}
         </button>
+        {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
+        <Link className="btn btn-secondary" to="/senders" state={{ back: '/add?tab=email', backLabel: 'From Email' }}>
+          <ListChecks size={14} /> Allow or block senders
+        </Link>
         <p className={styles.hint}>
           Scans your <strong>{emailSettings?.labels?.join(', ') ?? 'Cooking'}</strong> label{emailSettings?.labels?.length !== 1 ? 's' : ''} (all emails, including sublabels){emailSettings?.scan_inbox ? `, and ${emailSettings?.inbox_unread_only === false ? '' : 'unread '}inbox mail (last ${emailSettings?.inbox_lookback_days ?? 30} days)` : ''}.
         </p>
