@@ -161,8 +161,10 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
           Always scan a sender&apos;s mail wherever it is in your mailbox, or never scan it, even inside a scanned folder.
           Use an address (chef@example.com) or a whole domain (seriouseats.com).
         </p>
+        {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
         <p className={styles.hint}>
-          <Link to="/senders">Review who sent you mail in the last 30 days</Link> (save any changes here first).
+          <Link className="btn btn-secondary" to="/senders">Allow or block senders</Link>{' '}
+          Pick from who sent you mail in the last 30 days (save any changes here first).
         </p>
         {senderRules.length > 0 && (
           <ul className={styles.ruleList}>

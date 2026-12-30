@@ -28,7 +28,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
 import { getEmailSenders, getEmailSettings, updateEmailSettings } from '../api/client'
 import { MODE_LABELS, withRule, withoutRule } from '../utils/senderRules'
@@ -37,6 +37,8 @@ import styles from './SenderReview.module.css'
 
 export default function SenderReview() {
   const qc = useQueryClient()
+  // Where the button that led here was; Settings when the address was opened directly.
+  const { back = '/settings#gmail', backLabel = 'Gmail settings' } = useLocation().state ?? {}
   const [undecidedOnly, setUndecidedOnly] = useState(false)
   // Reading the headers takes a while, so the list is kept while the app is open.
   const senders = useQuery({ queryKey: ['emailSenders'], queryFn: getEmailSenders, retry: false, staleTime: Infinity })
@@ -68,7 +70,7 @@ export default function SenderReview() {
 
   return (
     <div className="page-container">
-      <Link to="/settings#gmail" className={styles.back}>&larr; Gmail settings</Link>
+      <Link to={back} className={styles.back}>&larr; {backLabel}</Link>
       <h1 className="section-title">Email senders</h1>
       <p className={styles.intro}>
         <strong>Check</strong>: {MODE_LABELS.always.toLowerCase()}, all of that domain&apos;s mail wherever it is, old

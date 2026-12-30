@@ -46,6 +46,13 @@ describe('EmailScanTab', () => {
     expect(await screen.findByRole('heading', { name: 'Scanning Gmail…' })).toBeInTheDocument()
   })
 
+  // ai: claude-sonnet-5-6 | 2026-12-29
+  it('leads to the screen for allowing or blocking senders', async () => {
+    renderWithProviders(<EmailScanTab />)
+
+    expect(await screen.findByRole('link', { name: 'Allow or block senders' })).toHaveAttribute('href', '/senders')
+  })
+
   it('stays closed when idle, and opens when a scan is started', async () => {
     getEmailScanStatus.mockResolvedValue(IDLE)
     startEmailScan.mockImplementation(() => {

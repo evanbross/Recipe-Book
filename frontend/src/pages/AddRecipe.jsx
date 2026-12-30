@@ -48,7 +48,7 @@ const TABS = [
 
 export default function AddRecipe() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [tab, setTab] = useState(() => searchParams.get('email_auth') ? 'email' : 'url')
+  const [tab, setTab] = useState(() => (searchParams.get('email_auth') || searchParams.get('tab') === 'email' ? 'email' : 'url'))  // ai: claude-sonnet-5-6 | 2026-12-29
   const [pendingRecipe, setPendingRecipe] = useState(null)
   const navigate = useNavigate()
   const qc = useQueryClient()
