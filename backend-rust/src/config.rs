@@ -1,9 +1,11 @@
 use std::collections::HashSet;
-use std::env::{self, VarError};
 use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+
+use crate::environment::Environment;
 use crate::mail::SmtpSettings;
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -12,18 +14,22 @@ pub enum ConfigError {
     Missing(&'static str),
     NotUnicode(&'static str),
     NotANumber(&'static str),
+    NotABoolean(&'static str),
+    NoDatabase,
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing(name) => write!(
-                formatter,
-                "{name} is not set. main.py passes it; \
-                 when running backend-rust directly, export it yourself"
-            ),
+            Self::Missing(name) => write!(formatter, "{name} is not set. Put it in .env (see .env.example) or the environment"),
             Self::NotUnicode(name) => write!(formatter, "{name} is not valid unicode"),
             Self::NotANumber(name) => write!(formatter, "{name} is not a whole number"),
+            Self::NotABoolean(name) => write!(formatter, "{name} is not true or false"),
+            Self::NoDatabase => write!(
+                formatter,
+                "the database is not configured. Set DATABASE_URL, or all of POSTGRES_HOST, POSTGRES_DB, \
+                 POSTGRES_USER and POSTGRES_PASSWORD"
+            ),
         }
     }
 }
@@ -31,7 +37,7 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {}
 
 // ai: claude-sonnet-5-5 | 2026-12-18
-/// Sign-in settings, as backend/app/config.py resolves them (main.py passes them down).
+/// Sign-in settings.
 #[derive(Clone, Debug)]
 pub struct AuthConfig {
     /// Where the browser reaches the app, no trailing slash (`settings.public_url`).
@@ -55,7 +61,7 @@ impl AuthConfig {
     }
 }
 
-/// `Settings.allowed_emails` / `.admin_emails`: comma-separated, trimmed, lower-cased, blanks dropped.
+/// `AUTH_ALLOWED_EMAILS` / `AUTH_ADMIN_EMAILS`: comma-separated, trimmed, lower-cased, blanks dropped.
 fn email_set(list: &str) -> HashSet<String> {
     list.split(',').map(|email| email.trim().to_lowercase()).filter(|email| !email.is_empty()).collect()
 }
@@ -204,79 +210,134 @@ impl fmt::Debug for Settings {
     }
 }
 
-fn required(name: &'static str) -> Result<String, ConfigError> {
-    match env::var(name) {
-        Ok(value) => Ok(value),
-        Err(VarError::NotPresent) => Err(ConfigError::Missing(name)),
-        Err(VarError::NotUnicode(_)) => Err(ConfigError::NotUnicode(name)),
+// ai: claude-sonnet-5-6 | 2026-12-30
+/// The hostname label under `.localhost` that the dev Caddy serves this app at.
+pub const DEFAULT_APP_NAME: &str = "recipe-box";
+
+/// Used when `CLAUDE_MODEL` is unset.
+const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+
+// ai: claude-sonnet-5-6 | 2026-12-30
+/// The variable's text, if it is set.
+fn optional<'a>(environment: &'a Environment, name: &'static str) -> Result<Option<&'a str>, ConfigError> {
+    environment.get(name).map(|value| value.to_str().ok_or(ConfigError::NotUnicode(name))).transpose()
+}
+
+fn required(environment: &Environment, name: &'static str) -> Result<String, ConfigError> {
+    optional(environment, name)?.map(str::to_owned).ok_or(ConfigError::Missing(name))
+}
+
+/// The variable, or `default` when it is unset. Set but empty stays empty.
+fn text(environment: &Environment, name: &'static str, default: &str) -> Result<String, ConfigError> {
+    Ok(optional(environment, name)?.unwrap_or(default).to_owned())
+}
+
+fn number<T: std::str::FromStr>(environment: &Environment, name: &'static str, default: T) -> Result<T, ConfigError> {
+    match optional(environment, name)? {
+        Some(value) => value.trim().parse().map_err(|_| ConfigError::NotANumber(name)),
+        None => Ok(default),
     }
 }
 
-fn number(name: &'static str) -> Result<i64, ConfigError> {
-    required(name)?.trim().parse().map_err(|_| ConfigError::NotANumber(name))
+fn boolean(environment: &Environment, name: &'static str, default: bool) -> Result<bool, ConfigError> {
+    let Some(value) = optional(environment, name)? else { return Ok(default) };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => Err(ConfigError::NotABoolean(name)),
+    }
+}
+
+/// A file named by the variable, or else `credentials/<file>` beside `.env`.
+fn credential_file(environment: &Environment, name: &str, file: &str) -> PathBuf {
+    environment.get(name).map_or_else(|| environment.root().join("credentials").join(file), PathBuf::from)
 }
 
 // ai: claude-sonnet-5-6 | 2026-12-30
-/// `DATABASE_URL`, which `migrate` needs on its own.
-pub fn database_url() -> Result<String, ConfigError> {
-    let url = required("DATABASE_URL")?;
-    if url.trim().is_empty() {
-        return Err(ConfigError::Missing("DATABASE_URL"));
+/// `DATABASE_URL`, or one built from the `POSTGRES_*` parts. `migrate` needs only this.
+///
+/// # Errors
+/// Neither form is complete.
+pub fn database_url(environment: &Environment) -> Result<String, ConfigError> {
+    let filled = |name: &'static str| Ok(optional(environment, name)?.filter(|value| !value.trim().is_empty()));
+    if let Some(url) = filled("DATABASE_URL")? {
+        return Ok(url.to_owned());
+    }
+    let (Some(host), Some(database), Some(user), Some(password)) =
+        (filled("POSTGRES_HOST")?, filled("POSTGRES_DB")?, filled("POSTGRES_USER")?, filled("POSTGRES_PASSWORD")?)
+    else {
+        return Err(ConfigError::NoDatabase);
+    };
+    let port: u16 = number(environment, "POSTGRES_PORT", 5432)?;
+    let encoded = |value: &str| utf8_percent_encode(value, NON_ALPHANUMERIC).to_string();
+    let mut url = format!("postgresql://{}:{}@{host}:{port}/{database}", encoded(user), encoded(password));
+    let ssl_mode = text(environment, "POSTGRES_SSLMODE", "prefer")?;
+    if !ssl_mode.is_empty() {
+        url.push_str("?sslmode=");
+        url.push_str(&ssl_mode);
     }
     Ok(url)
 }
 
 impl Settings {
-    /// The values main.py resolves from backend/app/config.py and passes down, so
-    /// the rules for resolving them (`DATABASE_URL` or the `POSTGRES_*` parts, the public URL
-    /// default) live in one place instead of being re-implemented here.
-    pub fn from_env() -> Result<Self, ConfigError> {
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    /// Everything the API is configured with, defaults filled in.
+    ///
+    /// # Errors
+    /// A required variable is missing, or one has a value of the wrong kind.
+    pub fn load(environment: &Environment) -> Result<Self, ConfigError> {
+        let app_name = text(environment, "CADDY_APP_NAME", DEFAULT_APP_NAME)?;
+        let public_url = optional(environment, "APP_PUBLIC_URL")?
+            .filter(|url| !url.is_empty())
+            .map_or_else(|| format!("http://{app_name}.localhost"), str::to_owned)
+            .trim_end_matches('/')
+            .to_owned();
         Ok(Self {
-            database_url: database_url()?,
+            database_url: database_url(environment)?,
             storage: StorageConfig {
-                endpoint: required("MINIO_ENDPOINT")?,
-                access_key: required("MINIO_ACCESS_KEY")?,
-                secret_key: required("MINIO_SECRET_KEY")?,
-                bucket: required("MINIO_BUCKET_NAME")?,
+                endpoint: required(environment, "MINIO_ENDPOINT")?,
+                access_key: required(environment, "MINIO_ACCESS_KEY")?,
+                secret_key: required(environment, "MINIO_SECRET_KEY")?,
+                bucket: required(environment, "MINIO_BUCKET_NAME")?,
             },
             claude: ClaudeConfig {
-                api_key: required("ANTHROPIC_API_KEY")?,
-                model: required("CLAUDE_MODEL")?,
-                scan_model: env::var("CLAUDE_SCAN_MODEL")
-                    .ok()
+                api_key: required(environment, "ANTHROPIC_API_KEY")?,
+                model: text(environment, "CLAUDE_MODEL", DEFAULT_MODEL)?,
+                scan_model: optional(environment, "CLAUDE_SCAN_MODEL")?
                     .filter(|model| !model.trim().is_empty())
-                    .unwrap_or_else(|| DEFAULT_SCAN_MODEL.to_owned()),
+                    .unwrap_or(DEFAULT_SCAN_MODEL)
+                    .to_owned(),
                 base_url: ANTHROPIC_API_URL.to_owned(),
             },
             runtime: RuntimeConfig::new(
-                &required("APP_PUBLIC_URL")?,
-                &required("CORS_ORIGINS")?,
-                required("API_PUBLIC_PREFIX")?,
+                &public_url,
+                &text(environment, "CORS_ORIGINS", "http://localhost:5174")?,
+                text(environment, "API_PUBLIC_PREFIX", "/api")?,
                 AuthConfig {
-                    public_url: required("APP_PUBLIC_URL")?.trim_end_matches('/').to_owned(),
-                    session_lifetime_days: number("SESSION_LIFETIME_DAYS")?,
-                    reauth_window_minutes: number("REAUTH_WINDOW_MINUTES")?,
-                    allowed_emails: email_set(&required("AUTH_ALLOWED_EMAILS")?),
-                    admin_emails: email_set(&required("AUTH_ADMIN_EMAILS")?),
-                    default_tenant_slug: required("DEFAULT_TENANT_SLUG")?,
-                    google_credentials_file: PathBuf::from(required("GOOGLE_CREDENTIALS_FILE")?),
+                    public_url: public_url.clone(),
+                    session_lifetime_days: number(environment, "SESSION_LIFETIME_DAYS", 30)?,
+                    reauth_window_minutes: number(environment, "REAUTH_WINDOW_MINUTES", 10)?,
+                    allowed_emails: email_set(&text(environment, "AUTH_ALLOWED_EMAILS", "")?),
+                    admin_emails: email_set(&text(environment, "AUTH_ADMIN_EMAILS", "")?),
+                    default_tenant_slug: text(environment, "DEFAULT_TENANT_SLUG", "default")?,
+                    google_credentials_file: credential_file(environment, "GOOGLE_CREDENTIALS_FILE", "google_credentials.json"),
                 },
                 MailConfig::new(
                     SmtpSettings {
-                        host: required("SMTP_HOST")?,
-                        port: u16::try_from(number("SMTP_PORT")?).map_err(|_| ConfigError::NotANumber("SMTP_PORT"))?,
-                        user: required("SMTP_USER")?,
-                        password: required("SMTP_PASSWORD")?,
-                        use_tls: required("SMTP_USE_TLS")?.trim().eq_ignore_ascii_case("true"),
-                        from_address: required("SMTP_FROM_ADDRESS")?,
+                        host: text(environment, "SMTP_HOST", "localhost")?,
+                        port: number(environment, "SMTP_PORT", 11025)?,
+                        user: text(environment, "SMTP_USER", "")?,
+                        password: text(environment, "SMTP_PASSWORD", "")?,
+                        use_tls: boolean(environment, "SMTP_USE_TLS", false)?,
+                        from_address: text(environment, "SMTP_FROM_ADDRESS", "noreply@recipe-box.local")?,
                     },
-                    required("SECRET_KEY")?,
+                    required(environment, "SECRET_KEY")?,
                 ),
                 EmailScanConfig {
-                    token_file: PathBuf::from(required("GOOGLE_TOKEN_FILE")?),
-                    labels: required("EMAIL_SCAN_LABELS")?,
-                    inbox_lookback_days: number("EMAIL_SCAN_INBOX_LOOKBACK_DAYS")?,
-                    max_per_folder: number("EMAIL_SCAN_MAX_PER_FOLDER")?,
+                    token_file: credential_file(environment, "GOOGLE_TOKEN_FILE", "gmail_token.json"),
+                    labels: text(environment, "EMAIL_SCAN_LABELS", "Cooking")?,
+                    inbox_lookback_days: number(environment, "EMAIL_SCAN_INBOX_LOOKBACK_DAYS", 30)?,
+                    max_per_folder: number(environment, "EMAIL_SCAN_MAX_PER_FOLDER", 50)?,
                     gmail_api_base: GMAIL_API_URL.to_owned(),
                 },
             ),
@@ -383,5 +444,105 @@ mod redaction_tests {
             assert!(!shown.contains(secret), "{secret} leaked into {shown}");
         }
         assert!(shown.contains("recipe-images"));
+    }
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-30
+#[cfg(test)]
+mod resolution_tests {
+    use percent_encoding::percent_decode_str;
+
+    use super::*;
+
+    const REQUIRED: [(&str, &str); 7] = [
+        ("DATABASE_URL", "postgresql://u:p@db/recipes"),
+        ("ANTHROPIC_API_KEY", "key"),
+        ("MINIO_ENDPOINT", "http://store:9000"),
+        ("MINIO_ACCESS_KEY", "access"),
+        ("MINIO_SECRET_KEY", "secret"),
+        ("MINIO_BUCKET_NAME", "bucket"),
+        ("SECRET_KEY", "app-secret"),
+    ];
+
+    fn load(extra: &[(&str, &str)]) -> Result<Settings, ConfigError> {
+        Settings::load(&Environment::from_pairs(&[&REQUIRED[..], extra].concat()))
+    }
+
+    #[test]
+    fn only_the_credentials_have_to_be_set() {
+        let settings = load(&[]).expect("defaults");
+        let runtime = &settings.runtime;
+
+        assert_eq!(settings.claude.model, DEFAULT_MODEL);
+        assert_eq!(settings.claude.scan_model, DEFAULT_SCAN_MODEL);
+        assert_eq!(runtime.api_public_prefix, "/api");
+        assert_eq!(runtime.trusted_origins, ["http://recipe-box.localhost", "http://localhost:5174"]);
+        assert_eq!(runtime.auth.public_url, "http://recipe-box.localhost");
+        assert_eq!((runtime.auth.session_lifetime_days, runtime.auth.reauth_window_minutes), (30, 10));
+        assert!(runtime.auth.allowed_emails.is_empty() && runtime.auth.admin_emails.is_empty());
+        assert_eq!(runtime.auth.default_tenant_slug, "default");
+        assert_eq!(runtime.auth.google_credentials_file, PathBuf::from("project/credentials/google_credentials.json"));
+        let smtp = &runtime.mail.smtp_defaults;
+        assert_eq!((smtp.host.as_str(), smtp.port, smtp.use_tls), ("localhost", 11025, false));
+        assert_eq!((smtp.user.as_str(), smtp.password.as_str()), ("", ""));
+        assert_eq!(smtp.from_address, "noreply@recipe-box.local");
+        let scan = &runtime.email_scan;
+        assert_eq!(scan.token_file, PathBuf::from("project/credentials/gmail_token.json"));
+        assert_eq!((scan.labels.as_str(), scan.inbox_lookback_days, scan.max_per_folder), ("Cooking", 30, 50));
+    }
+
+    #[test]
+    fn set_values_replace_the_defaults() {
+        let settings = load(&[
+            ("CADDY_APP_NAME", "other"),
+            ("APP_PUBLIC_URL", ""),
+            ("CORS_ORIGINS", ""),
+            ("SMTP_USE_TLS", "True"),
+            ("GOOGLE_TOKEN_FILE", "/data/token.json"),
+        ])
+        .expect("settings");
+
+        assert_eq!(settings.runtime.trusted_origins, ["http://other.localhost"], "an empty CORS list stays empty");
+        assert!(settings.runtime.mail.smtp_defaults.use_tls);
+        assert_eq!(settings.runtime.email_scan.token_file, PathBuf::from("/data/token.json"));
+        let public = load(&[("APP_PUBLIC_URL", "https://recipes.example/")]).expect("settings");
+        assert_eq!(public.runtime.auth.public_url, "https://recipes.example");
+    }
+
+    #[test]
+    fn a_missing_credential_or_a_value_of_the_wrong_kind_is_named() {
+        let missing = Settings::load(&Environment::from_pairs(&REQUIRED[..6])).err();
+
+        assert!(matches!(missing, Some(ConfigError::Missing("SECRET_KEY"))));
+        assert!(matches!(load(&[("SMTP_PORT", "mail")]).err(), Some(ConfigError::NotANumber("SMTP_PORT"))));
+        assert!(matches!(load(&[("SMTP_USE_TLS", "maybe")]).err(), Some(ConfigError::NotABoolean("SMTP_USE_TLS"))));
+    }
+
+    const PARTS: [(&str, &str); 4] =
+        [("POSTGRES_HOST", "db.example"), ("POSTGRES_DB", "recipes"), ("POSTGRES_USER", "cook"), ("POSTGRES_PASSWORD", "p@s/s:w d%")];
+
+    #[test]
+    fn the_database_url_is_built_from_its_parts_with_the_password_encoded() {
+        let url = database_url(&Environment::from_pairs(&PARTS)).expect("url");
+
+        let parsed = reqwest::Url::parse(&url).expect("a valid URL");
+        assert_eq!((parsed.host_str(), parsed.port(), parsed.path()), (Some("db.example"), Some(5432), "/recipes"));
+        assert_eq!(parsed.query(), Some("sslmode=prefer"));
+        let password = parsed.password().expect("password");
+        assert_eq!(percent_decode_str(password).decode_utf8().expect("utf-8"), "p@s/s:w d%");
+    }
+
+    #[test]
+    fn a_whole_database_url_wins_over_the_parts() {
+        let both = [&PARTS[..], &[("DATABASE_URL", "postgresql://whole/url")]].concat();
+
+        assert_eq!(database_url(&Environment::from_pairs(&both)).expect("url"), "postgresql://whole/url");
+    }
+
+    #[test]
+    fn an_incomplete_database_configuration_is_refused() {
+        let blank_url = [("DATABASE_URL", " "), PARTS[0], PARTS[1], PARTS[2]];
+
+        assert!(matches!(database_url(&Environment::from_pairs(&blank_url)).err(), Some(ConfigError::NoDatabase)));
     }
 }

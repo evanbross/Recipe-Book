@@ -27,7 +27,7 @@ Recipe Box. `6400337` removed the API; this removes what stayed behind.
 
 1. **Local development.** You have not run the app on the PC since it moved to bamboo.
    - **Recommended: delete `main.py` and `launcher.py`.** For occasional local runs, `cargo run` and
-     `npm run dev`, with Vite proxying `/api`. The app is then at `http://localhost:5174`, not
+     `npm run dev`, with Vite proxying `/api`. The app is then at `http://localhost:5173`, not
      `recipe-box.localhost`, so passkeys registered for that hostname would not work locally.
    - Or port `main.py` to a `recipe-api dev` command. It keeps the hostname and free ports, at the
      cost of rewriting the process and Caddy handling that `zt-common` provides.

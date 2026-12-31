@@ -36,6 +36,7 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std
 ed25519-dalek = "3.0.0"
 rsa = "0.10.0"
 percent-encoding = "2"
+dotenvy = "0.15"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

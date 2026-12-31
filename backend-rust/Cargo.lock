@@ -2548,6 +2548,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "ciborium",
+ "dotenvy",
  "ed25519-dalek",
  "encoding_rs",
  "fernet",

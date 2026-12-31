@@ -8,6 +8,8 @@
 **/*.pyc
 backend-rust/target
 frontend/dist
+.env
+credentials
 backend/.env
 backend/credentials
 backend/backups
