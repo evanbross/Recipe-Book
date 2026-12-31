@@ -339,7 +339,7 @@ impl TestStorage {
 
     /// Every key in the bucket.
     pub async fn keys(&self) -> Vec<String> {
-        self.storage.keys().await.expect("list test bucket")
+        self.storage.list().await.expect("list test bucket").into_iter().map(|object| object.key).collect()
     }
 
     pub async fn exists(&self, key: &str) -> bool {

@@ -54,6 +54,15 @@ pub struct StoredObject {
     pub content_type: String,
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-31
+/// An entry in the bucket's listing.
+pub struct ListedObject {
+    pub key: String,
+    pub size: u64,
+    /// Changes whenever the object is written again; `None` if the store doesn't say.
+    pub version: Option<String>,
+}
+
 // ai: claude-sonnet-5-5 | 2026-12-17
 /// The private MinIO bucket recipe images live in (path-style S3, like the Python
 /// `services/storage.py`). Cloning is cheap: the SDK client is a shared handle.
@@ -102,16 +111,37 @@ impl Storage {
         Ok(Some(StoredObject { content, content_type }))
     }
 
-    // ai: claude-sonnet-5-6 | 2026-12-30
-    /// Every key in the bucket.
-    pub async fn keys(&self) -> Result<Vec<String>, StorageError> {
+    // ai: claude-sonnet-5-6 | 2026-12-31
+    /// Every object in the bucket, as the listing describes it: nothing is downloaded.
+    pub async fn list(&self) -> Result<Vec<ListedObject>, StorageError> {
         let mut pages = self.client.list_objects_v2().bucket(&self.bucket).into_paginator().send();
-        let mut keys = Vec::new();
+        let mut objects = Vec::new();
         while let Some(page) = pages.next().await {
             let page = page.map_err(|error| StorageError(describe(&error)))?;
-            keys.extend(page.contents().iter().filter_map(|object| object.key().map(str::to_owned)));
+            objects.extend(page.contents().iter().filter_map(|object| {
+                let version = object
+                    .e_tag()
+                    .zip(object.last_modified())
+                    .map(|(etag, modified)| format!("{etag} {}.{:09}", modified.secs(), modified.subsec_nanos()));
+                let size = object.size().and_then(|size| u64::try_from(size).ok())?;
+                Some(ListedObject { key: object.key()?.to_owned(), size, version })
+            }));
         }
-        Ok(keys)
+        Ok(objects)
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-31
+    /// The tags on the object under `key`.
+    pub async fn tags(&self, key: &str) -> Result<BTreeMap<String, String>, StorageError> {
+        let tagging = self
+            .client
+            .get_object_tagging()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|error| StorageError(format!("could not read the tags of {key:?}: {}", describe(&error))))?;
+        Ok(tagging.tag_set().iter().map(|tag| (tag.key().to_owned(), tag.value().to_owned())).collect())
     }
 
     // ai: claude-sonnet-5-6 | 2026-12-30
@@ -122,8 +152,7 @@ impl Storage {
         let content_type = output.content_type().filter(|kind| !kind.is_empty()).unwrap_or("application/octet-stream").to_owned();
         let metadata = output.metadata().into_iter().flatten().map(|(name, value)| (name.clone(), value.clone())).collect();
         let content = output.body.collect().await.map_err(|error| failed(&error))?.to_vec();
-        let tagging = self.client.get_object_tagging().bucket(&self.bucket).key(key).send().await.map_err(|error| failed(&error))?;
-        let tags = tagging.tag_set().iter().map(|tag| (tag.key().to_owned(), tag.value().to_owned())).collect();
+        let tags = self.tags(key).await?;
         Ok(FullObject { content, content_type, metadata, tags })
     }
 
