@@ -49,7 +49,19 @@ describe('ruleFor', () => {
     expect(ruleFor('A <x@example.org>', rules)).toEqual(rules[2])
   })
 
-  it('lets a never rule win over an always rule, and ignores a lookalike domain', () => {
+  // ai: claude-sonnet-5-6 | 2026-12-31
+  it('lets an address rule beat its domain either way, and a subdomain beat its parent', () => {
+    const exceptions = [
+      { pattern: 'list.com', mode: 'never' },
+      { pattern: 'chef@list.com', mode: 'always' },
+      { pattern: 'food.list.com', mode: 'always' },
+    ]
+    expect(ruleFor('Chef <chef@list.com>', exceptions)).toEqual(exceptions[1])
+    expect(ruleFor('A <a@food.list.com>', exceptions)).toEqual(exceptions[2])
+    expect(ruleFor('A <other@list.com>', exceptions)).toEqual(exceptions[0])
+  })
+
+  it('applies a never address under an always domain, and ignores a lookalike domain', () => {
     expect(ruleFor('A <promo@seriouseats.com>', rules)).toEqual(rules[1])
     expect(ruleFor('A <chef@notseriouseats.com>', rules)).toBeNull()
     expect(ruleFor('(unknown)', rules)).toBeNull()

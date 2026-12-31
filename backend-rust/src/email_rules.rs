@@ -83,21 +83,69 @@ pub fn normalize_names(names: &[String]) -> Vec<String> {
     kept
 }
 
-// ai: claude-sonnet-5-5 | 2026-12-19
-/// The Gmail search terms that leave out every "never" sender, or "" when there are none.
-/// Appended to each listing the scan makes.
-pub fn never_exclusion(rules: &[SenderRule]) -> String {
-    let patterns: Vec<&str> = rules.iter().filter(|rule| rule.mode == RuleMode::Never).map(|rule| rule.pattern.as_str()).collect();
+// ai: claude-sonnet-5-6 | 2026-12-31
+/// Whether the sender `narrow` names is one of those the domain `wide` covers.
+fn within(narrow: &str, wide: &str) -> bool {
+    if wide.contains('@') {
+        return false;
+    }
+    let subdomain = |name: &str| name.ends_with(&format!(".{wide}"));
+    match narrow.split_once('@') {
+        Some((_, domain)) => domain == wide || subdomain(domain),
+        None => subdomain(narrow),
+    }
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-31
+/// What the sender rules leave out. The more specific rule wins: an "always" for an address or
+/// subdomain is an exception to a "never" above it, and a "never" below that exception still holds.
+/// (Rules nested any deeper than that leave the sender out.)
+struct LeftOut<'a> {
+    never: Vec<&'a str>,
+    exceptions: Vec<&'a str>,
+    never_within_exceptions: Vec<&'a str>,
+}
+
+fn left_out(rules: &[SenderRule]) -> LeftOut<'_> {
+    let of = |mode: RuleMode| rules.iter().filter(move |rule| rule.mode == mode).map(|rule| rule.pattern.as_str());
+    let exceptions: Vec<&str> = of(RuleMode::Always).filter(|always| of(RuleMode::Never).any(|never| within(always, never))).collect();
+    let (never_within_exceptions, never) =
+        of(RuleMode::Never).partition(|never| exceptions.iter().any(|exception| within(never, exception)));
+    LeftOut { never, exceptions, never_within_exceptions }
+}
+
+/// `-from:(a OR b)`, or "" for no patterns.
+fn not_from(patterns: &[&str]) -> String {
     if patterns.is_empty() { String::new() } else { format!("-from:({})", patterns.join(" OR ")) }
 }
 
-// ai: claude-sonnet-5-6 | 2026-12-29
-/// The "never" senders in groups small enough to search for, each as `(a OR b)`.
-pub fn never_groups(rules: &[SenderRule]) -> Vec<String> {
-    let patterns: Vec<&str> = rules.iter().filter(|rule| rule.mode == RuleMode::Never).map(|rule| rule.pattern.as_str()).collect();
-    patterns.chunks(25).map(|group| format!("({})", group.join(" OR "))).collect()
+// ai: claude-sonnet-5-6 | 2026-12-31
+/// The Gmail search terms that leave out every "never" sender, or "" when there are none.
+/// Appended to each listing the scan makes.
+pub fn never_exclusion(rules: &[SenderRule]) -> String {
+    let LeftOut { never, exceptions, never_within_exceptions } = left_out(rules);
+    if exceptions.is_empty() {
+        return not_from(&never);
+    }
+    // Braces are Gmail's "or": not a "never" sender, or else one of the exceptions.
+    let kept = format!("{{{} from:({})}}", not_from(&never), exceptions.join(" OR "));
+    format!("{kept} {}", not_from(&never_within_exceptions)).trim_end().to_owned()
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-31
+/// The "never" senders in groups small enough to search for: each `(a OR b)` to search from,
+/// with the terms that keep the exceptions out of what it finds.
+pub fn never_groups(rules: &[SenderRule]) -> Vec<(String, String)> {
+    let LeftOut { never, exceptions, never_within_exceptions } = left_out(rules);
+    let grouped = |patterns: &[&str], keeping: &str| -> Vec<(String, String)> {
+        patterns.chunks(25).map(|group| (format!("({})", group.join(" OR ")), keeping.to_owned())).collect()
+    };
+    let mut groups = grouped(&never, &not_from(&exceptions));
+    groups.extend(grouped(&never_within_exceptions, ""));
+    groups
+}
+
+// ai: claude-sonnet-5-5 | 2026-12-19
 /// What the folder choices say about a Gmail label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderState {
@@ -143,8 +191,33 @@ mod tests {
         let groups = never_groups(&rules);
 
         assert_eq!(groups.len(), 2);
-        assert!(groups[0].starts_with("(s0.com OR s1.com OR "));
-        assert_eq!(groups[1], "(s25.com OR s26.com OR s27.com OR s28.com OR s29.com)");
+        assert!(groups[0].0.starts_with("(s0.com OR s1.com OR "));
+        assert_eq!(groups[1], ("(s25.com OR s26.com OR s27.com OR s28.com OR s29.com)".to_owned(), String::new()));
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-31
+    #[test]
+    fn a_more_specific_always_is_an_exception_to_a_never() {
+        let rules = [
+            rule("list.com", RuleMode::Never),
+            rule("chef@list.com", RuleMode::Always),
+            rule("news.shop.org", RuleMode::Always),
+            rule("shop.org", RuleMode::Never),
+            rule("ads@news.shop.org", RuleMode::Never),
+            rule("notlist.com", RuleMode::Always),
+        ];
+
+        assert_eq!(
+            never_exclusion(&rules),
+            "{-from:(list.com OR shop.org) from:(chef@list.com OR news.shop.org)} -from:(ads@news.shop.org)"
+        );
+        assert_eq!(
+            never_groups(&rules),
+            [
+                ("(list.com OR shop.org)".to_owned(), "-from:(chef@list.com OR news.shop.org)".to_owned()),
+                ("(ads@news.shop.org)".to_owned(), String::new()),
+            ]
+        );
     }
 
     #[test]

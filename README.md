@@ -407,7 +407,8 @@ Which mail is scanned is chosen in Settings, under the Gmail connection: `GET /e
 account's own labels with their email counts, shown as a tree of checkboxes: ticking a folder scans it and everything
 below it, and unticking a subfolder inside it leaves that subfolder out (the nearest choice on a folder's path decides,
 see `folder_state` in `email_rules.rs`; mail in a left-out subfolder is held back even if it is also in a ticked folder).
-Sender rules (`email_rules.rs`) name an address or a domain to always scan, from the whole mailbox, or never scan. The rules
+Sender rules (`email_rules.rs`) name an address or a domain to always scan, from the whole mailbox, or never scan. The more specific rule wins
+(an address over its domain, a subdomain over its parent), so one address can be scanned from a domain that never is. The rules
 are saved per household in `app_settings` and become part of the Gmail searches the scan sends. The scan report has a
 "Sender rule…" menu on each row to add one from an email.
 A scan never adds a recipe it already has: an email is skipped once its Gmail ID is recorded, a linked page is skipped when
