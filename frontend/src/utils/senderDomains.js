@@ -51,3 +51,20 @@ export function verdict({ mode, parent }) {
   if (applies === 'never') return 'blocked'
   return applies === 'always' ? 'approved' : 'undecided'
 }
+
+// ai: claude-sonnet-5-6 | 2026-12-31
+/**
+ * A test for what was typed in the sender search, ignoring case. Plain text matches anywhere; with `*` (any run of
+ * characters) or `?` (any one) it is a glob that has to cover the whole value. Blank matches everything.
+ */
+export function searchMatcher(typed) {
+  const query = typed.trim().toLowerCase()
+  if (!/[*?]/.test(query)) return value => value.toLowerCase().includes(query)
+  const source = query
+    .replace(/\*+/g, '*')
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.')
+  const glob = new RegExp(`^${source}$`)
+  return value => glob.test(value.toLowerCase())
+}

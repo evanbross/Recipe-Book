@@ -1,6 +1,8 @@
 /* ai: claude-sonnet-5-6 | 2026-12-29 */
 .back { font-size: 0.85rem; color: var(--color-text-muted); }
 .intro { max-width: 46rem; margin-bottom: 1rem; font-size: 0.9rem; color: var(--color-text-muted); }
+/* ai: claude-sonnet-5-6 | 2026-12-31 */
+.search { display: block; width: min(24rem, 100%); margin-bottom: 0.5rem; }
 .filter { display: inline-flex; gap: 0.4rem; align-items: center; margin-bottom: 0.75rem; font-size: 0.9rem; }
 /* ai: claude-sonnet-5-6 | 2026-12-29 */
 .loading { display: flex; gap: 0.75rem; align-items: center; padding: 1rem 0; color: var(--color-text-muted); }
