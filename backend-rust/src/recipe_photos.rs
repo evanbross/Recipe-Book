@@ -335,7 +335,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-29
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn keeps_a_sources_pictures_and_lets_them_be_rearranged_and_removed() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;

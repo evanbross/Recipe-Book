@@ -17,6 +17,7 @@ mod email_rules;
 mod email_scan;
 mod email_senders;
 mod enrich;
+mod environment;
 mod error;
 mod exclusions;
 mod extract;
@@ -24,11 +25,13 @@ mod extraction;
 mod gmail;
 mod google_oauth;
 mod households;
+mod image_backup;
 mod image_candidates;
 mod images;
 mod imaging;
 mod listener;
 mod mail;
+mod migrate;
 mod origin;
 mod page_fetcher;
 mod page_parser;
@@ -53,7 +56,6 @@ mod watchlist;
 mod webauthn;
 mod wire;
 
-use std::env::{self, VarError};
 use std::error::Error;
 use std::str::FromStr;
 use std::time::Duration;
@@ -63,24 +65,22 @@ use tokio::sync::watch;
 
 use app::{AppState, router};
 use caddy::CaddyClient;
+use environment::Environment;
 
 /// Where the port search starts. Not a promise: the port actually bound is what
 /// gets published to Caddy and printed.
 const DEFAULT_PREFERRED_PORT: u16 = 8001;
-/// Matches `CADDY_APP_NAME` in backend/.env.example, which main.py also reads.
-const DEFAULT_APP_NAME: &str = "recipe-box";
 
 // ai: claude-sonnet-5-5 | 2026-12-16
-/// Reads an optional environment variable, failing on a value that is set but invalid
-/// rather than quietly falling back to the default.
-fn env_or<T: FromStr>(name: &str, default: T) -> Result<T, Box<dyn Error>>
+/// Reads an optional setting, failing on a value that is set but invalid rather than
+/// quietly falling back to the default.
+fn env_or<T: FromStr>(environment: &Environment, name: &str, default: T) -> Result<T, Box<dyn Error>>
 where
     T::Err: Error + 'static,
 {
-    match env::var(name) {
-        Ok(value) => Ok(value.parse::<T>()?),
-        Err(VarError::NotPresent) => Ok(default),
-        Err(error) => Err(error.into()),
+    match environment.get(name) {
+        Some(value) => Ok(value.to_str().ok_or_else(|| format!("{name} is not valid unicode"))?.parse::<T>()?),
+        None => Ok(default),
     }
 }
 
@@ -152,15 +152,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Filename and line number in every record, per COMMON_CODING_STANDARDS "Logging Format".
     tracing_subscriber::fmt().with_target(true).with_file(true).with_line_number(true).init();
 
-    let preferred_port = env_or("API_PORT", DEFAULT_PREFERRED_PORT)?;
-    let app_name = env_or("CADDY_APP_NAME", DEFAULT_APP_NAME.to_owned())?;
-    let standalone = env_or(STANDALONE_VAR, false)?;
+    let environment = Environment::load()?; // ai: claude-sonnet-5-6 | 2026-12-30
+    let preferred_port = env_or(&environment, "API_PORT", DEFAULT_PREFERRED_PORT)?;
+    let app_name = env_or(&environment, "CADDY_APP_NAME", config::DEFAULT_APP_NAME.to_owned())?;
+    let standalone = env_or(&environment, STANDALONE_VAR, false)?;
     let caddy = if standalone { None } else { Some(CaddyClient::new(&app_name)?) };
+
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    // These are handled before the settings are read: migrating needs only the database, and the
+    // image commands only the image store.
+    if let Some((command, rest)) = arguments.split_first()
+        && image_backup::is_command(command)
+    {
+        image_backup::run(&environment, command, rest).await?;
+        return Ok(());
+    }
+    if arguments.first().is_some_and(|command| command == "migrate") {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect(&config::database_url(&environment)?)
+            .await?;
+        migrate::run(&pool).await?;
+        return Ok(());
+    }
 
     // Connected before binding: a bad URL or an unreachable database should stop startup, not
     // leave a server that registers with Caddy and then fails every request.
     // ai: claude-sonnet-5-5 | 2026-12-17
-    let settings = config::Settings::from_env()?;
+    let settings = config::Settings::load(&environment)?;
     let pool = PgPoolOptions::new().max_connections(5).acquire_timeout(Duration::from_secs(10)).connect(&settings.database_url).await?;
     // Refuse to start if image storage isn't there, instead of failing later on the
     // first image.
@@ -168,7 +190,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
     // ai: claude-sonnet-5-6 | 2026-12-28
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let Some((command, rest)) = arguments.split_first()
         && command == "categorize"
     {
@@ -204,7 +225,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Registered after binding, from the port that was really bound, so Caddy can
     // never be pointed at a port this process doesn't hold.
     match caddy.register(port).await {
-        // Plain println, not a log record: this line is parsed by launcher tooling (see main.py).
         Ok(()) => println!("[READY] url={}", caddy.public_url()),
         Err(error) => {
             tracing::warn!(

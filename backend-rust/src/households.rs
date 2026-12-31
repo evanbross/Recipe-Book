@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn shows_the_household_with_members_and_invites() {
         let database = TestDatabase::fresh().await;
         let owner = database.signed_in("ours", true).await;
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn the_owner_invites_and_revokes_and_nobody_else_can() {
         let database = TestDatabase::fresh().await;
         let owner = database.signed_in("ours", true).await;
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn removing_a_member_ends_their_sessions_in_that_household_only() {
         let database = TestDatabase::fresh().await;
         let owner = database.signed_in("ours", true).await;
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn every_household_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();

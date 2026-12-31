@@ -13,7 +13,7 @@ Runs the app on one machine (a home server, say) with Docker Compose, so you can
 your phone and laptop. Five containers: Postgres, MinIO (recipe images), the migrations (a one-off),
 the Rust API and a web container (the React app plus the proxy that sends `/api` to the API).
 
-Python is used only to run the database migrations and to back up images.
+The migrations and the image backup are commands of the API's own binary, `recipe-api`.
 
 ## What was tested
 
@@ -24,17 +24,14 @@ restart, `docker stop` ends the API in about a second, and `backup.sh` writes a 
 image manifest. A backup was also restored into an emptied stack (Docker 29 on Windows): the account,
 password, recipe, notes, tag and images all came back. It also runs on the Lenovo (Ubuntu 24.04), served by
 Tailscale on port 8443, where the same restore worked. Google sign-in and Gmail work there against real
-Google. **Not tested**: Cloudflare Tunnel.
+Google. Since the migrations and image backup moved into `recipe-api` (2026-12-31), the stack was built and
+started again on an empty database, and an image was backed up and restored into a new bucket; the
+database restore was not repeated, and this has not yet run on the Lenovo. **Not tested**: Cloudflare Tunnel.
 
 ## Set up
 
 1. Install Docker Engine with the Compose plugin on the server.
-2. Put two repositories side by side (the migration image needs `zt-common` from `infra`):
-   ```
-   projects/recipe-box     this repository
-   projects/infra          the shared infra repository (only its zt-common folder is used)
-   ```
-   If `infra` lives elsewhere, set `INFRA_DIR` in `.env`.
+2. Clone this repository. It builds on its own.
 3. In `deploy/`, copy `.env.example` to `.env` and fill in the required values. Generate each password
    or key with `openssl rand -hex 24` (hex keeps them safe inside the database URL).
 4. `docker compose up -d --build`. The first build compiles the Rust API in release mode, which takes
@@ -93,7 +90,7 @@ Do this once `APP_PUBLIC_URL` is your HTTPS address.
    *Testing* your address must be listed as a test user. Google expires a testing app's refresh tokens after
    seven days, so publish the app if you don't want to reconnect every week.
 
-Keep the Desktop file in `backend/credentials/` for local development.
+Keep the Desktop file in `credentials/`, at the repository root, for local development.
 
 ## Using a database elsewhere, shared with another machine
 
@@ -105,7 +102,7 @@ client at least as new as the server.
 
 The database only records where each image is, so another machine sharing it must share this image store too.
 Publish it to your tailnet with `tailscale serve --bg --tcp=9100 tcp://127.0.0.1:9100`, then give the other
-machine's `backend/.env` `MINIO_ENDPOINT=http://<this machine>.<tailnet>.ts.net:9100` and the `MINIO_ACCESS_KEY`,
+machine's `.env` `MINIO_ENDPOINT=http://<this machine>.<tailnet>.ts.net:9100` and the `MINIO_ACCESS_KEY`,
 `MINIO_SECRET_KEY` and `SECRET_KEY` from `deploy/.env`.
 
 ## Keeping images in Neon Object Storage
@@ -117,10 +114,10 @@ neon buckets create recipe-images --project-id <project> --branch <branch>
 neon credentials create --project-id <project> --branch <branch> --scope storage:read --scope storage:write
 ```
 
-Copy the existing images across (`backup_minio.py backup`, then `restore` with the new store's details),
+Copy the existing images across (`recipe-api backup-images`, then `restore-images` with the new store's details),
 then set `IMAGE_STORE_ENDPOINT`, `IMAGE_STORE_ACCESS_KEY` (the credential's `token_id`) and
 `IMAGE_STORE_SECRET_KEY` (its `s3_secret_access_key`) in `deploy/.env` and run `docker compose up -d`.
-A machine sharing the database puts the same three values in the `MINIO_*` settings of its `backend/.env`.
+A machine sharing the database puts the same three values in the `MINIO_*` settings of its `.env`.
 `backup.sh` backs up whichever store is in use. The bundled MinIO still runs, holding whatever it had
 before the switch; images added afterwards are only in Neon.
 
@@ -135,6 +132,9 @@ docker compose up -d --build
 
 The `migrate` container runs every new database migration before the API starts, and the API will not
 start if a migration fails.
+
+A database that Alembic built (before the schema moved to `sqlx`) is taken over as it stands if it is at
+revision 016. An older one, or an older dump, has to be upgraded with Alembic from commit `1a643b2` first.
 
 ## Importing a website
 
@@ -181,7 +181,7 @@ This only adds the named tags, one paid call per recipe that doesn't have all of
 ## Backups
 
 `./backup.sh` writes `backups/<UTC time>/` holding `database.dump` (Postgres custom format) and
-`images/` (every recipe image with its metadata, via `backend/scripts/backup_minio.py`), and keeps the
+`images/` (every recipe image with its metadata, via `recipe-api backup-images`), and keeps the
 newest 14 (`BACKUP_KEEP`). Schedule it, for example daily at 03:30:
 
 ```
@@ -206,7 +206,7 @@ images back:
 ```
 docker compose exec -T postgres pg_restore -U recipe_user -d recipe_db --clean --if-exists < backups/<time>/database.dump
 
-docker compose run --rm -T --no-deps -v "./backups/<time>/images:/in:ro" migrate sh -c 'python scripts/backup_minio.py restore --manifest /in --endpoint "$MINIO_ENDPOINT" --access-key "$MINIO_ACCESS_KEY" --secret-key "$MINIO_SECRET_KEY" --bucket "$MINIO_BUCKET_NAME"'
+docker compose run --rm -T --no-deps -v "./backups/<time>/images:/in:ro" migrate sh -c 'recipe-api restore-images --manifest /in --endpoint "$MINIO_ENDPOINT" --access-key "$MINIO_ACCESS_KEY" --secret-key "$MINIO_SECRET_KEY" --bucket "$MINIO_BUCKET_NAME"'
 ```
 
 In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first, so `/in` isn't rewritten.

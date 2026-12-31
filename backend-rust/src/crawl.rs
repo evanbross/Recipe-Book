@@ -740,7 +740,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn a_capped_run_resumes_from_the_sitemap_without_repeating_pages() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -785,7 +785,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn excluded_words_leave_recipes_out_until_they_are_removed() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -817,7 +817,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn a_section_follows_its_own_pages_and_the_recipes_they_link_to() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -842,7 +842,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn stop_cuts_a_long_pause_short_and_a_second_run_is_refused_meanwhile() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -863,7 +863,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn a_refusing_site_ends_the_run_and_other_households_cannot_touch_it() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;

@@ -2963,7 +2963,7 @@ mod tests {
     // ── Pictures in storage ──
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn an_auto_imported_linked_recipe_keeps_its_pages_picture_in_storage() {
         let bucket = TestStorage::fresh().await;
         let world = world_with("linkedimage", vec![claude_says(NO_RECIPE)], bucket.storage.clone()).await;
@@ -2984,7 +2984,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_candidate_import_applies_the_senders_usual_picture_without_asking_and_a_candidate_never_stores_one() {
         let bucket = TestStorage::fresh().await;
         let world =

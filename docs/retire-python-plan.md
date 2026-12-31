@@ -27,7 +27,7 @@ Recipe Box. `6400337` removed the API; this removes what stayed behind.
 
 1. **Local development.** You have not run the app on the PC since it moved to bamboo.
    - **Recommended: delete `main.py` and `launcher.py`.** For occasional local runs, `cargo run` and
-     `npm run dev`, with Vite proxying `/api`. The app is then at `http://localhost:5174`, not
+     `npm run dev`, with Vite proxying `/api`. The app is then at `http://localhost:5173`, not
      `recipe-box.localhost`, so passkeys registered for that hostname would not work locally.
    - Or port `main.py` to a `recipe-api dev` command. It keeps the hostname and free ports, at the
      cost of rewriting the process and Caddy handling that `zt-common` provides.
@@ -76,7 +76,8 @@ then uses the embedded migrator instead of `uv run alembic`.
 - Keep `.env.example` as the list of keys. Drop the write-a-template-and-exit behaviour and
   `SETTINGS_FROM_ENV`.
 - On the PC, move `backend/.env` to `.env` and `backend/credentials/` to `credentials/`. Update
-  `.gitignore` **before** moving them: both hold secrets.
+  `.gitignore` and `.dockerignore` **before** moving them: both hold secrets, and neither should
+  reach git or an image.
 
 **Tests:** each default, both ways of naming the database, and a password with `@` and `/` in it.
 
@@ -109,8 +110,9 @@ Comments in `backend-rust` that describe behaviour "as in Python" can stay. They
 The PC and bamboo share the live Neon database, so this is one short, deliberate step.
 
 1. Make a Neon branch of `production` as a snapshot, and run `deploy/backup.sh`.
-2. Compare a schema-only dump of Neon's `public` schema with the Alembic-built one. Resolve any
-   difference before going on.
+2. Compare a schema-only dump of Neon's `public` schema with that of an empty database after
+   `recipe-api migrate` (on 2026-12-31 it matched the Alembic-built schema, leaving out the two
+   bookkeeping tables). Resolve any difference before going on.
 3. Rehearse: run `recipe-api migrate` against another Neon branch, and check the app's reads there.
 4. Merge, then on bamboo `git pull` and `docker compose up -d --build`. `migrate` adopts the database.
 5. Check: `_sqlx_migrations` has version 1, sign-in works, a recipe and its photos load, and

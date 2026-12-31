@@ -220,7 +220,7 @@ mod tests {
     use crate::test_support::{TestDatabase, get, send};
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn adds_lists_updates_visits_and_deletes_sites_within_the_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn another_households_site_cannot_be_read_changed_visited_or_deleted() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn every_watchlist_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();

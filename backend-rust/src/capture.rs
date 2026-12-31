@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn captures_a_page_with_a_complete_json_ld_recipe_without_calling_claude() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -815,7 +815,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-23
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_page_sent_for_review_waits_in_the_queue_until_kept_and_is_skipped_when_already_known() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -875,7 +875,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-23
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_page_in_the_review_queue_can_be_discarded_and_other_households_never_see_it() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -901,7 +901,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_page_without_a_complete_recipe_goes_to_claude_and_a_bad_image_is_linked_not_stored() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -955,7 +955,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn capture_failures_are_reported_the_way_the_python_routes_report_them_and_save_nothing() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_failed_save_leaves_no_recipe_no_source_tag_and_no_stored_image() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -1081,7 +1081,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn captures_html_the_browser_sent_without_fetching_the_page() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -1104,7 +1104,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn html_capture_validates_its_request_like_the_python_schema() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -1127,7 +1127,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn scans_links_from_given_html_or_a_fetched_page() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -1184,7 +1184,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn captures_an_uploaded_photo_through_claude_vision() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -1230,7 +1230,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_refused_photo_upload_stores_and_saves_nothing() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -1301,7 +1301,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn captures_a_pdf_through_claude_and_a_text_file_as_text_each_named_by_its_file() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -1358,7 +1358,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-19
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL, TEST_MINIO_* (the local dev MinIO)"]
     async fn a_refused_file_upload_saves_nothing_and_says_why() {
         let database = TestDatabase::fresh().await;
         let bucket = TestStorage::fresh().await;
@@ -1395,7 +1395,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL and uv"]
+    #[ignore = "needs TEST_DATABASE_URL"]
     async fn every_capture_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();

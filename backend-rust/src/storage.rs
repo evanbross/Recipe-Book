@@ -33,6 +33,15 @@ impl fmt::Display for StorageError {
 
 impl std::error::Error for StorageError {}
 
+// ai: claude-sonnet-5-6 | 2026-12-30
+/// Everything stored about one object, which is what a backup keeps.
+pub struct FullObject {
+    pub content: Vec<u8>,
+    pub content_type: String,
+    pub metadata: BTreeMap<String, String>,
+    pub tags: BTreeMap<String, String>,
+}
+
 /// Where `upload_image` put the original and its thumbnail.
 pub struct StoredImages {
     pub image_key: String,
@@ -91,6 +100,61 @@ impl Storage {
         let content_type = output.content_type().filter(|kind| !kind.is_empty()).unwrap_or("application/octet-stream").to_owned();
         let content = output.body.collect().await.map_err(|error| StorageError(describe(&error)))?.to_vec();
         Ok(Some(StoredObject { content, content_type }))
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    /// Every key in the bucket.
+    pub async fn keys(&self) -> Result<Vec<String>, StorageError> {
+        let mut pages = self.client.list_objects_v2().bucket(&self.bucket).into_paginator().send();
+        let mut keys = Vec::new();
+        while let Some(page) = pages.next().await {
+            let page = page.map_err(|error| StorageError(describe(&error)))?;
+            keys.extend(page.contents().iter().filter_map(|object| object.key().map(str::to_owned)));
+        }
+        Ok(keys)
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    /// The object under `key` with its metadata and tags. A missing key is an error.
+    pub async fn get_full(&self, key: &str) -> Result<FullObject, StorageError> {
+        let failed = |error: &dyn std::error::Error| StorageError(format!("could not read {key:?}: {}", describe(error)));
+        let output = self.client.get_object().bucket(&self.bucket).key(key).send().await.map_err(|error| failed(&error))?;
+        let content_type = output.content_type().filter(|kind| !kind.is_empty()).unwrap_or("application/octet-stream").to_owned();
+        let metadata = output.metadata().into_iter().flatten().map(|(name, value)| (name.clone(), value.clone())).collect();
+        let content = output.body.collect().await.map_err(|error| failed(&error))?.to_vec();
+        let tagging = self.client.get_object_tagging().bucket(&self.bucket).key(key).send().await.map_err(|error| failed(&error))?;
+        let tags = tagging.tag_set().iter().map(|tag| (tag.key().to_owned(), tag.value().to_owned())).collect();
+        Ok(FullObject { content, content_type, metadata, tags })
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    /// Writes an object back under the key it had, with its metadata (made signable) and tags.
+    pub async fn put_full(&self, key: &str, object: FullObject) -> Result<(), StorageError> {
+        let metadata = sanitize_metadata(&object.metadata);
+        self.put(key, object.content, &object.content_type, &metadata).await?;
+        if object.tags.is_empty() {
+            return Ok(());
+        }
+        let failed = |error: &dyn std::error::Error| StorageError(format!("could not tag {key:?}: {}", describe(error)));
+        let mut tagging = Tagging::builder();
+        for (name, value) in &object.tags {
+            tagging = tagging.tag_set(Tag::builder().key(name).value(value).build().map_err(|error| failed(&error))?);
+        }
+        let tagging = tagging.build().map_err(|error| failed(&error))?;
+        self.client.put_object_tagging().bucket(&self.bucket).key(key).tagging(tagging).send().await.map_err(|error| failed(&error))?;
+        Ok(())
+    }
+
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    /// Creates the bucket if it isn't there. Returns whether it did.
+    pub async fn create_bucket_if_missing(&self) -> Result<bool, StorageError> {
+        match self.client.head_bucket().bucket(&self.bucket).send().await {
+            Ok(_) => return Ok(false),
+            Err(error) if error.as_service_error().is_some_and(|e| e.is_not_found()) => {}
+            Err(error) => return Err(StorageError(describe(&error))),
+        }
+        self.client.create_bucket().bucket(&self.bucket).send().await.map_err(|error| StorageError(describe(&error)))?;
+        Ok(true)
     }
 
     /// Deletes the objects. A key that isn't there is not an error (S3 semantics); a key the

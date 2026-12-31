@@ -10,7 +10,8 @@
 // ai: claude-opus-5-5 | 2026-11-16
 // Settings and storage keys shared by the service worker, popup and options page.
 
-// The dev Caddy hostname main.py registers (http://<CADDY_APP_NAME>.localhost).
+// The dev Caddy hostname (http://<CADDY_APP_NAME>.localhost). A server or a `npm run dev` run has
+// another address, which is saved on the options page.
 // manifest.json's host_permissions grants this origin at install time; any other
 // address is granted at runtime when it is saved on the options page.
 export const DEFAULT_APP_URL = 'http://recipe-box.localhost';

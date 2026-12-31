@@ -1,0 +1,24 @@
+{
+  "bucket": "rbx-test-fixture",
+  "objects": [
+    {
+      "key": "tenants/1/originals/python.png",
+      "content_type": "image/png",
+      "metadata": {
+        "recipe-title": "Ham  Smoky",
+        "tenant-id": "1"
+      },
+      "tags": {
+        "recipe-id": "7"
+      },
+      "size": 70
+    },
+    {
+      "key": "tenants/1/thumbnails/python.jpg",
+      "content_type": "image/jpeg",
+      "metadata": {},
+      "tags": {},
+      "size": 13
+    }
+  ]
+}

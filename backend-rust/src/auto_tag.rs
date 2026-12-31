@@ -191,7 +191,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn tags_a_recipe_only_from_the_households_own_non_source_tags_and_only_once() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -233,7 +233,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn a_named_new_tag_is_offered_alone_to_an_already_tagged_recipe() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -262,7 +262,7 @@ mod tests {
 
     // ai: claude-sonnet-5-6 | 2026-12-28
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn the_starter_set_is_given_once_and_only_to_a_household_without_tags() {
         let database = TestDatabase::fresh().await;
         let bare = TenantId(database.signed_in("bare", false).await.tenant_id);

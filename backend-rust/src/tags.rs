@@ -466,7 +466,7 @@ mod tests {
     // Alembic. Run with `TEST_DATABASE_URL=<a *_test database> cargo test -- --ignored`.
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn lists_only_the_signed_in_households_categories_ordered_by_name() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -488,7 +488,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn creates_categories_and_refuses_duplicates_and_names_without_a_slug() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -532,7 +532,7 @@ mod tests {
 
     // ai: claude-sonnet-5-5 | 2026-12-20
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn renames_and_moves_a_tag_and_renames_a_category_within_the_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -586,7 +586,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn creates_lists_and_deletes_tags_within_the_household() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -644,7 +644,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn suggests_tags_from_the_households_own_tags_and_claudes_reply() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -672,7 +672,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn suggestions_fail_soft_to_an_empty_result() {
         let database = TestDatabase::fresh().await;
         let me = database.signed_in("ours", false).await;
@@ -693,7 +693,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres) and uv"]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
     async fn every_tag_route_needs_a_session() {
         let database = TestDatabase::fresh().await;
         let app = database.app();

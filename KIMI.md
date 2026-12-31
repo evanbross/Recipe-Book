@@ -10,7 +10,7 @@ Do not repeat these.
 1. **Never return internal error text to the client.** Log it; answer with a stable message.
 2. **Never use SELECT-then-INSERT for upserts.** Use `ON CONFLICT`.
 3. **Every query on a household-owned table takes a `TenantId` and filters on it.**
-4. **Every new `.rs` or `.py` file needs the copyright/license header.**
+4. **Every new `.rs` file needs the copyright/license header.**
 
 ### React / Frontend
 8. **Delete unused CSS module classes.** After removing JSX references, grep the `.module.css` file and delete orphaned classes.
@@ -28,8 +28,8 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 
-# after a model or migration change
-cd ../backend && uv run pytest -q
+# after a migration change, with TEST_DATABASE_URL and TEST_MINIO_* set (see the README)
+cargo test --locked -- --include-ignored --skip the_real_api_accepts
 ```
 
 ### Frontend

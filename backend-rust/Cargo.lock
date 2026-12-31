@@ -2548,6 +2548,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "ciborium",
+ "dotenvy",
  "ed25519-dalek",
  "encoding_rs",
  "fernet",
@@ -3183,6 +3184,7 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
+ "thiserror",
  "tokio",
  "url",
 ]

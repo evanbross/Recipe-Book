@@ -1,10 +1,8 @@
 //! A freshly migrated Postgres for tests that cross the database boundary.
 //!
-//! The schema belongs to Alembic (backend/alembic), so it is built the way production
-//! builds it: by running the migrations against an empty database.
+//! The schema is built the way production builds it: by running the migrations against an
+//! empty database.
 
-use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,10 +33,18 @@ pub struct TestDatabase {
 }
 
 impl TestDatabase {
-    /// An empty `public` schema migrated to head. Reads `TEST_DATABASE_URL`, the same
-    /// variable the Python suite honours, and refuses any database not named `*_test`
-    /// because it drops the whole schema (the dev database is a hosted one with real data).
+    // ai: claude-sonnet-5-6 | 2026-12-30
+    /// An empty `public` schema migrated to the latest version.
     pub async fn fresh() -> Self {
+        let database = Self::empty().await;
+        crate::migrate::run(&database.pool).await.expect("the migrations run");
+        database
+    }
+
+    /// An empty `public` schema with no tables. Reads `TEST_DATABASE_URL` and refuses any
+    /// database not named `*_test`, because it drops the whole schema (the dev database is a
+    /// hosted one with real data).
+    pub async fn empty() -> Self {
         let turn = DATABASE_LOCK.lock().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("set TEST_DATABASE_URL to a throwaway database whose name ends in _test");
         let name = url.split('?').next().and_then(|base| base.rsplit('/').next()).unwrap_or_default();
@@ -54,17 +60,6 @@ impl TestDatabase {
             .await
             .expect("could not connect to TEST_DATABASE_URL");
         sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;").execute(&pool).await.expect("could not reset the public schema");
-
-        let backend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend");
-        let status = Command::new("uv")
-            .args(["run", "--frozen", "alembic", "upgrade", "head"])
-            .current_dir(backend)
-            // Process environment wins over backend/.env in the backend's Settings, so the
-            // migrations run against the test database, never the one in .env.
-            .env("DATABASE_URL", &url)
-            .status()
-            .expect("could not run `uv` (is it on PATH?)");
-        assert!(status.success(), "alembic upgrade head failed");
 
         Self { pool, _turn: turn }
     }
@@ -344,8 +339,7 @@ impl TestStorage {
 
     /// Every key in the bucket.
     pub async fn keys(&self) -> Vec<String> {
-        let listed = self.storage.client().list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
-        listed.contents().iter().filter_map(|object| object.key().map(str::to_owned)).collect()
+        self.storage.keys().await.expect("list test bucket")
     }
 
     pub async fn exists(&self, key: &str) -> bool {
@@ -355,11 +349,8 @@ impl TestStorage {
     /// Empties and removes the bucket.
     pub async fn cleanup(self) {
         let client = self.storage.client();
-        let listed = client.list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
-        for object in listed.contents() {
-            if let Some(key) = object.key() {
-                client.delete_object().bucket(self.storage.bucket()).key(key).send().await.expect("delete object");
-            }
+        for key in self.keys().await {
+            client.delete_object().bucket(self.storage.bucket()).key(key).send().await.expect("delete object");
         }
         client.delete_bucket().bucket(self.storage.bucket()).send().await.expect("delete test bucket");
     }
