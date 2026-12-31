@@ -32,7 +32,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { Check, X } from 'lucide-react'
 import { getEmailSettings, updateEmailSettings } from '../api/client'
 import { MODE_LABELS, withRule, withoutRule } from '../utils/senderRules'
-import { FREE_MAIL_DOMAINS, domainState, verdict } from '../utils/senderDomains'
+import { FREE_MAIL_DOMAINS, domainState, searchMatcher, verdict } from '../utils/senderDomains'
 import { loadSenders } from '../utils/loadSenders'
 import styles from './SenderReview.module.css'
 
@@ -41,6 +41,7 @@ export default function SenderReview() {
   // Where the button that led here was; Settings when the address was opened directly.
   const { back = '/settings#gmail', backLabel = 'Gmail settings' } = useLocation().state ?? {}
   const [undecidedOnly, setUndecidedOnly] = useState(false)
+  const [search, setSearch] = useState('')  // ai: claude-sonnet-5-6 | 2026-12-31
   // ai: claude-sonnet-5-6 | 2026-12-29
   const [progress, setProgress] = useState(null)
   // Reading the headers takes a while, so the list is kept while the app is open.
@@ -76,7 +77,10 @@ export default function SenderReview() {
   const listed = (senders.data?.domains ?? []).map(entry => ({ ...entry, ...domainState(rules, entry.domain) }))
   const counts = { approved: 0, blocked: 0, undecided: 0 }
   listed.forEach(row => { counts[verdict(row)] += 1 })
-  const rows = listed.filter(row => !undecidedOnly || verdict(row) === 'undecided')
+  // ai: claude-sonnet-5-6 | 2026-12-31
+  const matches = searchMatcher(search)
+  const rows = listed.filter(row =>
+    (!undecidedOnly || verdict(row) === 'undecided') && [row.domain, ...row.names].some(matches))
 
   return (
     <div className="page-container">
@@ -113,6 +117,15 @@ export default function SenderReview() {
             <strong>{counts.approved}</strong> approved · <strong>{counts.blocked}</strong> blocked ·{' '}
             <strong>{counts.undecided}</strong> undecided
           </p>
+          {/* ai: claude-sonnet-5-6 | 2026-12-31 */}
+          <input
+            type="search"
+            className={styles.search}
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            placeholder="Search domain or name (* and ? allowed)"
+            aria-label="Search senders"
+          />
           <label className={styles.filter}>
             <input type="checkbox" checked={undecidedOnly} onChange={event => setUndecidedOnly(event.target.checked)} />
             Show only undecided

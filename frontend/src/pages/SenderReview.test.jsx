@@ -97,6 +97,31 @@ describe('SenderReview', () => {
     expect(getEmailSenders.mock.calls.map(call => call[0].length)).toEqual([200, 50])
   })
 
+  // ai: claude-sonnet-5-6 | 2026-12-31
+  it('searches domains and sender names, as plain text or as a glob', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SenderReview />)
+    const box = await screen.findByRole('searchbox', { name: 'Search senders' })
+    const shown = () => SENDERS.map(row => row.domain).filter(name => screen.queryByText(name))
+    const search = async (text) => {
+      await user.clear(box)
+      await user.type(box, text)
+    }
+
+    await search('EXAMPLE')
+    expect(shown()).toEqual(['jobs.example.com', 'news.example.com'])
+    await search('*.example.com')
+    expect(shown()).toEqual(['jobs.example.com', 'news.example.com'])
+    await search('new?.example.com')
+    expect(shown()).toEqual(['news.example.com'])
+    await search('sender at wurst*')
+    expect(shown()).toEqual(['wurstcircle.com'])
+    await search('example*')
+    expect(screen.getByText('No senders to show.')).toBeInTheDocument()
+    await user.clear(box)
+    expect(shown()).toHaveLength(3)
+  })
+
   it('can show only the undecided domains', async () => {
     const user = userEvent.setup()
     renderWithProviders(<SenderReview />)
