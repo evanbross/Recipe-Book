@@ -5,15 +5,12 @@
 **/node_modules
 **/.venv
 **/__pycache__
-**/*.pyc
 backend-rust/target
 frontend/dist
 .env
 credentials
 backups
-backend/.env
-backend/credentials
-backend/backups
+backend
 deploy/.env
 deploy/backups
 tmp

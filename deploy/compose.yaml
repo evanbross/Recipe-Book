@@ -3,8 +3,8 @@
 #   docker compose up -d --build
 name: recipe-box
 
-# Settings both the API and the Python tools read (the tools' Settings insist on all of them
-# to start, even when a job like the migrations uses few). Defaults match backend/app/config.py.
+# Settings the API reads, shared with the `migrate` service, which also runs the image backup
+# and restore commands. Defaults match backend-rust/src/config.rs.
 x-shared-env: &shared-env
   # The bundled Postgres, unless DATABASE_URL in deploy/.env names another (see README.md).
   DATABASE_URL: ${DATABASE_URL:-postgresql://recipe_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/recipe_db}
@@ -17,8 +17,6 @@ x-shared-env: &shared-env
   MINIO_SECRET_KEY: ${IMAGE_STORE_SECRET_KEY:-${MINIO_SECRET_KEY:?set MINIO_SECRET_KEY in deploy/.env}}
   MINIO_BUCKET_NAME: recipe-images
   SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in deploy/.env}
-  # There is no backend/.env here on purpose; don't write a template (backend/app/config.py).
-  SETTINGS_FROM_ENV: "1"
 
 services:
   postgres:
@@ -86,15 +84,14 @@ services:
       - mc alias set store http://minio:9000 "$$MINIO_ACCESS_KEY" "$$MINIO_SECRET_KEY" && mc mb --ignore-existing store/recipe-images
     restart: "no"
 
+  # ai: claude-sonnet-5-6 | 2026-12-31
   # One-off: brings the schema to the latest migration, then exits. The API waits for it.
-  # Also the image `docker compose run tools ...` uses for backups.
+  # backup.sh and the restore steps in README.md run their image commands through it too.
+  # It uses the image the `api` service builds, and never pulls one of that name.
   migrate:
-    build: &tools-build
-      context: ..
-      dockerfile: deploy/Dockerfile.tools
-      additional_contexts:
-        infra: ${INFRA_DIR:-../../infra}
-    image: recipe-box-tools
+    image: recipe-box-api
+    pull_policy: never
+    command: ["recipe-api", "migrate"]
     depends_on:
       postgres:
         condition: service_healthy

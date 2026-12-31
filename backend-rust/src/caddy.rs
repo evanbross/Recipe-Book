@@ -71,7 +71,7 @@ impl CaddyClient {
             http,
             host: format!("{app_name}.localhost"),
             // One API owns /api for this hostname at a time (the newest registration wins).
-            // main.py deletes this id when it stops.
+            // The API removes it again on a clean shutdown.
             route_id: format!("app-{app_name}-api"),
         })
     }

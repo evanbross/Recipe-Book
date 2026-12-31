@@ -5,7 +5,7 @@ pages, scans and emails. It turns each one into a clean, structured, searchable 
 Claude reads the source, whether that's messy HTML or a phone photo, and pulls out the
 title, ingredients, steps and images. A household shares one collection.
 
-**Stack:** React 18 (Vite) · Rust / Axum · PostgreSQL (schema in SQLAlchemy 2 + Alembic) ·
+**Stack:** React 18 (Vite) · Rust / Axum · PostgreSQL (schema in `sqlx` migrations) ·
 S3-compatible object storage (MinIO) · Claude API with vision · Chrome/Edge extension
 
 ---
@@ -34,15 +34,14 @@ S3-compatible object storage (MinIO) · Claude API with vision · Chrome/Edge ex
 ## Engineering notes
 
 - **Tested against real infrastructure.** The API's contract tests run against a real PostgreSQL
-  database built from the Alembic migrations, a real MinIO and the dev Caddy. A schema test fails
-  if the ORM models and migrations ever drift apart. Front-end components have Vitest + React
+  database built from the migrations, a real MinIO and the dev Caddy. Front-end components have Vitest + React
   Testing Library tests.
 - **Safe fetching.** Outbound URL fetches pass an SSRF guard. Images are kept in a
   private bucket and served only through the API to the household that owns them.
-- **Pre-push quality gate** in place of hosted CI. It runs the Rust checks, the schema tests and/or
+- **Pre-push quality gate** in place of hosted CI. It runs the Rust checks and/or
   the front-end lint, tests and build, depending on what the push changes.
 - **Built with AI coding agents.** Developed with Claude Code and Codex under the shared
-  Dev-Standards rules (Rust, Python, database, React, testing and infrastructure),
+  Dev-Standards rules (Rust, database, React, testing and infrastructure),
   loaded through [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md). Larger features
   start from a written spec in [docs/](docs/).
 
@@ -52,64 +51,48 @@ S3-compatible object storage (MinIO) · Claude API with vision · Chrome/Edge ex
 |---|---|
 | Frontend | React 18 + Vite |
 | API | Rust (Axum, sqlx) |
-| Migrations and tooling | Python 3.14, managed with [uv](https://docs.astral.sh/uv/) |
 | Database | PostgreSQL (local or managed, e.g. Neon) |
 | Image Storage | MinIO (S3-compatible) |
 | AI Extraction | Anthropic Claude API |
-| Schema | SQLAlchemy 2 models + Alembic migrations |
-| Dev routing | Caddy reverse proxy (`http://recipe-box.localhost`) |
+| Schema | `sqlx` migrations, run by `recipe-api migrate` |
+| Dev routing | Vite's `/api` proxy |
 
 ---
 
 ## Running the App
 
+To run it for real, on a home server, use the Docker Compose stack in [`deploy/`](deploy/README.md). What follows
+runs it on your own machine, for development.
+
 ### Prerequisites
 
-- **Rust** (`rustup`), **uv** and **Node.js / npm** on `PATH`
-- **PostgreSQL** reachable with the credentials in `backend/.env`
-- The sibling **`../infra`** repo, checked out next to this one, with its stack running
-  (`cd ../infra && docker-compose up -d`). It provides MinIO (`dev_minio`) and the shared
-  dev Caddy. It also holds `zt-common` (`../infra/zt-common`), the shared dev-runner,
-  Caddy-registration and SMTP code; `uv sync` installs it into `backend/.venv` as an
-  editable runtime dependency, so `uv sync` fails if `../infra` is missing. The API refuses
-  to start if MinIO or its bucket is unreachable.
+- **Rust** (`rustup`) and **Node.js / npm** on `PATH`
+- **PostgreSQL**
+- MinIO, or another S3 store. The sibling **`../infra`** repo's stack provides one (`dev_minio`), along with
+  MailHog for account emails. The API refuses to start if the store or its bucket is unreachable.
 
-### 1. Install and configure
+### 1. Configure and create the schema
+
+From the repository root:
 
 ```bash
-cd backend
-uv sync                      # creates backend/.venv (Python 3.14, see .python-version) incl. dev deps
-cp .env.example .env         # then fill in real values (see Configuration)
-uv run alembic upgrade head  # create / migrate the database schema
+cp .env.example .env    # then fill in real values (see Configuration)
+cargo run --locked --manifest-path backend-rust/Cargo.toml -- migrate
 ```
 
-The schema is managed only by Alembic — nothing creates tables automatically at startup.
+Only `migrate` changes the schema. Starting the API never does, so running a branch can't migrate a database
+that another copy of the app is using.
 
 ### 2. Start
 
-From the repo root:
+In two terminals:
 
 ```bash
-backend/.venv/Scripts/python main.py       # terminal; Ctrl-C stops everything
-backend/.venv/Scripts/python launcher.py   # small GUI window with Open Browser / Restart / Stop
+cargo run --locked --manifest-path backend-rust/Cargo.toml    # the API, on port 8001
+cd frontend && npm install && npm run dev                     # the app, on port 5173
 ```
 
-`main.py` builds the API, picks free ports for it and for Vite on every start, registers both
-with Caddy, and prints a `[READY]` line when they're up.
-
-### URLs
-
-| What | URL |
-|---|---|
-| **App** | **http://recipe-box.localhost** |
-| API (via Caddy) | http://recipe-box.localhost/api/... — Caddy strips `/api` before forwarding |
-
-The hostname comes from `CADDY_APP_NAME` in `backend/.env`. The ports change on each start,
-so don't bookmark them.
-
-The frontend calls the API at the relative path `/api`, and Vite has no proxy for it,
-so **the UI only works through Caddy**. Without Caddy, only the API is usable
-(directly on its port).
+The app is at **http://localhost:5173**. Vite passes `/api/...` to the API with the `/api` stripped.
 
 ### Browser extension (capture from your browser)
 
@@ -126,9 +109,9 @@ Install it in Chrome or Edge (version 116 or later):
    **Capture recipe**. (The site's source tag is added automatically.)
 
 The capture keeps running if you close the popup. The icon shows … while it works,
-✓ when the recipe is saved, and ! on an error (open the popup to read it). It posts to
-`http://recipe-box.localhost` by default; if `CADDY_APP_NAME` is different, set the
-address under **Settings** in the popup, which also tests the connection. After you
+✓ when the recipe is saved, and ! on an error (open the popup to read it). Set the app's
+address (your server's, or `http://localhost:5173`) under **Settings** in the popup, which
+also tests the connection; it starts as `http://recipe-box.localhost`. After you
 change any file in `browser-extension/`, click the reload icon on the extension's card.
 The extension uses your browser's Recipe Box sign-in, so sign in to the app first.
 
@@ -139,9 +122,9 @@ them under **Settings → Sign-in methods**. Password sign-up sends a verificati
 through the SMTP relay, and forgotten passwords can be reset by email.
 
 Google sign-in uses the same Desktop OAuth client as Gmail
-(`backend/credentials/google_credentials.json`). Nothing needs registering in Google
-Cloud Console: Google redirects to `http://localhost:<backend port>`, which `main.py`
-passes to the API as `API_PORT`, and the API then forwards you to the app.
+(`credentials/google_credentials.json`). Nothing needs registering in Google
+Cloud Console: Google redirects to `http://localhost:<API port>`, and the API then
+forwards you to the app.
 
 Who can sign in:
 
@@ -164,21 +147,20 @@ household owner; administrators can configure the outgoing SMTP relay under
 
 ## Configuration
 
-All settings live in `backend/.env` (`main.py` passes them to the API). Start from `backend/.env.example`, which lists every
-key with comments. If `.env` is missing, `main.py` stops and a template is written. The groups are:
+Settings come from environment variables, and from the nearest `.env` file at or above the directory the API is
+started in; real environment variables win. `.env.example` lists the keys with comments. The groups are:
 
 | Group | Keys | Notes |
 |---|---|---|
 | Database | `POSTGRES_*` or `DATABASE_URL` | Individual vars are assembled into a URL; set `POSTGRES_SSLMODE=require` for managed hosts such as Neon |
-| Test database | `POSTGRES_TEST_*` | Used only by tests — see [Running Tests](#running-tests) |
 | Claude | `ANTHROPIC_API_KEY` | From https://console.anthropic.com |
 | Image storage | `MINIO_*` | Endpoint, keys and bucket. The bucket stays private: images are served through the API (`GET /images/{key}`) |
 | Households | `DEFAULT_TENANT_SLUG`, `API_PUBLIC_PREFIX` | Household allowlisted users join (default `default`); path the browser reaches the API under (default `/api`) |
-| Sign-in | `AUTH_ALLOWED_EMAILS`, `AUTH_ADMIN_EMAILS`, `SESSION_LIFETIME_DAYS`, `APP_PUBLIC_URL` | See [Signing in](#signing-in). `APP_PUBLIC_URL` defaults to `http://<CADDY_APP_NAME>.localhost`. `API_PORT` is set by `main.py` |
+| Sign-in | `AUTH_ALLOWED_EMAILS`, `AUTH_ADMIN_EMAILS`, `SESSION_LIFETIME_DAYS`, `APP_PUBLIC_URL` | See [Signing in](#signing-in). `APP_PUBLIC_URL` defaults to `http://<CADDY_APP_NAME>.localhost` |
 | Outgoing mail | `SMTP_*` | Environment values are the initial fallback. An administrator can replace them under **Settings → Outgoing Mail**; the saved password is encrypted using `SECRET_KEY`, so keep that key stable |
 | App | `SECRET_KEY`, `CORS_ORIGINS` | |
-| Caddy | `CADDY_APP_NAME` | App hostname (`<name>.localhost`) |
-| Email scanning | `EMAIL_SCAN_*` | Gmail OAuth uses the same credentials as sign-in, in `backend/credentials/` |
+| Server | `API_PORT`, `RECIPE_STANDALONE`, `CADDY_APP_NAME` | See [Rust API](#rust-api) |
+| Email scanning | `EMAIL_SCAN_*` | Gmail OAuth uses the same credentials as sign-in, in `credentials/` |
 
 ---
 
@@ -189,47 +171,25 @@ cd backend-rust
 cargo test --locked          # unit tests
 ```
 
-The **contract tests** run every endpoint's SQL against a schema freshly built by `alembic upgrade head`
-(needs `uv`), and also use the local dev MinIO and the dev Caddy. Set `TEST_DATABASE_URL` to a
+The **contract tests** run every endpoint's SQL against a schema freshly built by the migrations, and also use the local dev MinIO and the dev Caddy. Set `TEST_DATABASE_URL` to a
 database whose name ends in `_test`, plus `TEST_MINIO_ENDPOINT`, `TEST_MINIO_ACCESS_KEY` and
 `TEST_MINIO_SECRET_KEY` (each test makes and removes its own `rbx-test-*` bucket, and an endpoint that
 isn't this machine is refused), then run `cargo test --locked -- --include-ignored`. They drop that
 database's `public` schema. One test makes a real Claude call (a fraction of a cent) and is never run
 by the hook: `TEST_ANTHROPIC_API_KEY=... CLAUDE_MODEL=... cargo test -- --ignored the_real_api_accepts`.
 
-The **schema tests** (migrations, model drift, the backup script and `main.py`) are pytest:
-
-```bash
-cd backend
-uv run pytest
-```
-
-They need a dedicated role and database, created as a PostgreSQL superuser. The test user must
-**own** the database, because each run drops and rebuilds the `public` schema:
+The test database is dedicated to the tests, and its user must **own** it, because each test drops and rebuilds
+the `public` schema:
 
 ```sql
 CREATE USER recipe_test_app WITH PASSWORD 'choose-one';
 CREATE DATABASE recipe_test OWNER recipe_test_app;
 ```
 
-Then add to `backend/.env`:
-
-```env
-POSTGRES_TEST_HOST=localhost
-POSTGRES_TEST_PORT=5432
-POSTGRES_TEST_DB=recipe_test
-POSTGRES_TEST_USER=recipe_test_app
-POSTGRES_TEST_PASSWORD=choose-one
-POSTGRES_TEST_SSLMODE=prefer   # local servers usually have SSL off; "require" will fail
-```
-
-`TEST_DATABASE_URL` in the environment takes precedence. The suite refuses a database whose name
-doesn't end in `_test`, and reads only the `POSTGRES_TEST_*` keys from `.env`.
-
 ### Pre-push gate
 
-There's no hosted CI. Instead, `.githooks/pre-push` runs the Rust checks, the schema tests and/or the
-frontend lint + tests + build, depending on what the push changes. Enable it once per clone:
+There's no hosted CI. Instead, `.githooks/pre-push` runs the Rust checks and/or the frontend lint + tests +
+build, depending on what the push changes. Enable it once per clone:
 
 ```bash
 git config core.hooksPath .githooks
@@ -253,26 +213,23 @@ npm run build
 
 ## Backing Up / Migrating Image Storage
 
-`scripts/backup_minio.py` backs up whichever bucket `backend/.env`'s `MINIO_*`
-settings point at.
+`recipe-api` backs up whichever bucket the `MINIO_*` settings point at. From the repository root:
 
 ```bash
-cd backend
-
 # Back up every object (bytes + content-type + metadata + tags) to local files
-uv run python scripts/backup_minio.py backup
-# -> backend/backups/minio/<bucket>-<UTC timestamp>/manifest.json + objects/
+cargo run --locked --manifest-path backend-rust/Cargo.toml -- backup-images
+# -> backups/minio/<bucket>-<UTC timestamp>/manifest.json + objects/
 
 # Replay a backup into ANY S3-compatible store (a new MinIO, Garage, R2, ...) --
 # this is the actual migration path if the old MinIO instance becomes unreachable.
-uv run python scripts/backup_minio.py restore \
-  --manifest backend/backups/minio/<bucket>-<timestamp> \
+cargo run --locked --manifest-path backend-rust/Cargo.toml -- restore-images \
+  --manifest backups/minio/<bucket>-<timestamp> \
   --endpoint http://localhost:3900 \
   --access-key <key> --secret-key <secret> \
   --bucket recipe-images --create-bucket
 ```
 
-`backup` only reads from the source bucket; `restore`'s target is always
+`backup-images` only reads from the source bucket; `restore-images`' target is always
 given explicitly on the command line, never read from this app's own
 `.env`, since the point is to populate a *different* store. After a
 restore, point `MINIO_ENDPOINT`/`MINIO_ACCESS_KEY`/`MINIO_SECRET_KEY` at the new store.
@@ -292,8 +249,8 @@ pointing the `MINIO_*` settings at the R2 endpoint. Bucket setup:
 
 ## API Reference
 
-Paths below are the API's own routes. Through Caddy, prefix them with
-`http://recipe-box.localhost/api`. Everything except the routes marked public needs a
+Paths below are the API's own routes. From the browser, prefix them with the app's
+address and `/api`. Everything except the routes marked public needs a
 signed-in session cookie; without one the API answers 401.
 
 ### Key endpoints
@@ -391,21 +348,10 @@ curl -X POST http://recipe-box.localhost/api/tags \
 
 ```
 recipe-box/
-├── main.py                  # Dev entry point: free ports, cargo build, API + Vite, Caddy registration
-├── launcher.py              # Tkinter GUI wrapper around main.py
+├── .env.example             # Settings for a local run
 ├── backend-rust/            # The API (Rust, Axum)
+│   ├── migrations/          # The database schema (sqlx)
 │   └── src/
-├── backend/                 # What stays in Python
-│   ├── app/
-│   │   ├── config.py        # Settings from .env, passed to the API by main.py
-│   │   ├── database/        # SQLAlchemy base and the account/household models
-│   │   └── models/          # The other ORM models
-│   ├── alembic/             # DB migrations (they own the schema)
-│   ├── tests/               # Migration, drift and tooling tests
-│   ├── scripts/             # backup_minio.py
-│   ├── pyproject.toml       # dependencies (uv)
-│   ├── uv.lock
-│   └── .env.example
 ├── frontend/
 │   ├── src/
 │   │   ├── api/client.js    # Axios client (baseURL /api)
@@ -413,7 +359,8 @@ recipe-box/
 │   │   ├── pages/           # Home, RecipeDetail, AddRecipe, Search, Settings
 │   │   └── utils/
 │   └── package.json
-└── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
+├── browser-extension/       # Chrome/Edge extension: capture the open tab via /capture/html
+└── deploy/                  # Self-hosting with Docker Compose
 ```
 
 ## Source notes and photos
@@ -452,10 +399,9 @@ recorded from py_webauthn). Account email goes through `mail.rs` (the SMTP relay
 as Fernet tokens keyed from `SECRET_KEY`, in `system_settings.rs`), and the admin routes (`/admin/smtp`,
 `/admin/purge-recipes`) are in `admin.rs`.
 The email scan (`/email/*`) is in `email_scan.rs`: connecting Gmail (`gmail.rs`, which reads and refreshes the token in
-`backend/credentials/gmail_token.json`), the one-at-a-time background scan, candidates and the
+`credentials/gmail_token.json`), the one-at-a-time background scan, candidates and the
 settings. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
-`image_candidates.rs`. `main.py` passes it
-`GOOGLE_TOKEN_FILE` and the `EMAIL_SCAN_*` defaults.
+`image_candidates.rs`.
 The one Gmail connection belongs to the default household (`DEFAULT_TENANT_SLUG`); other households can't use it.
 Which mail is scanned is chosen in Settings, under the Gmail connection: `GET /email/folders` lists the
 account's own labels with their email counts, shown as a tree of checkboxes: ticking a folder scans it and everything
@@ -468,17 +414,11 @@ A scan never adds a recipe it already has: an email is skipped once its Gmail ID
 its address is already a recipe's source, and any recipe (from the text or a link) whose ingredients list matches a recipe
 in the book, or one waiting in the review queue, is left out and reported as "Already have it" (`known_recipe_with_ingredients`
 in `email_scan.rs`; matched on letters and digits only, never on the title).
-`main.py` runs `cargo build` and starts it on the free port it picked, registering only the frontend
-route itself. You can also run it alone from the repository root with
-`cargo run --locked --manifest-path backend-rust/Cargo.toml`. It starts looking for a free port at 8001 (`API_PORT` changes the starting
-point) and takes the first one that is free on every interface, so another app
-holding 8001 just moves it to 8002. It then registers `/api/*` (prefix stripped)
-for `http://<CADDY_APP_NAME>.localhost` (default `recipe-box`) with the shared
-Caddy, pointing at the port it actually bound. Browse the app through that
-hostname, never a port: the frontend already calls the relative path `/api`.
-The `Direct:` line it prints shows the bound port. If Caddy isn't running it
-warns, and re-registers about every two minutes until Caddy is up. Ctrl-C
-removes the route.
+Run it from the repository root with `cargo run --locked --manifest-path backend-rust/Cargo.toml`. With
+`RECIPE_STANDALONE=true`, as `.env.example` sets it, it binds exactly `API_PORT` (8001) or fails.
+Without it, the API takes the first port from `API_PORT` up that is free on every interface and registers
+`/api/*` (prefix stripped) for `http://<CADDY_APP_NAME>.localhost` with the shared dev Caddy. Nothing
+registers the frontend there, and Vite's proxy expects port 8001, so keep it standalone for local work.
 
 `GET /health` returns HTTP 200 and `{"status":"ok"}` (through Caddy: `http://recipe-box.localhost/api/health`).
 
@@ -486,25 +426,14 @@ Every endpoint except `/health` and the sign-in hops needs a signed-in session. 
 `{"detail": ...}` bodies (validation failures are 422 with
 the same `{"detail": [{loc, msg, type}]}` shape; not signed in is 401
 `{"detail":"Not signed in."}`; household owner-only changes are 403). Writes from an
-untrusted `Origin` are refused with 403. Sessions are the `recipe_session` cookie. It connects to the database `main.py` resolves from
-`backend/.env`; run standalone, export `DATABASE_URL`, `APP_PUBLIC_URL`, `CORS_ORIGINS` and
-`API_PUBLIC_PREFIX`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME`,
-`ANTHROPIC_API_KEY`, `CLAUDE_MODEL`, `CLAUDE_SCAN_MODEL` (optional: the
-cheaper model for the email scan, Haiku by default), `SECRET_KEY`, the `SMTP_*` settings and the sign-in settings (`SESSION_LIFETIME_DAYS`,
-`REAUTH_WINDOW_MINUTES`, `AUTH_ALLOWED_EMAILS`, `AUTH_ADMIN_EMAILS`, `DEFAULT_TENANT_SLUG`, `GOOGLE_CREDENTIALS_FILE`) yourself
-(`main.py` passes them all, resolved by `backend/app/config.py`; Google redirects to the port it actually bound, so it
-needs no setting). Neither the database nor a framework enforces
-household scoping, so every query on a household-owned
-table takes a `TenantId` and filters on it. Its Caddy route id is
-`app-<name>-api`, so run one API at a time per hostname. Standalone, it doesn't start Vite or register the
-frontend route; `main.py` does both.
+untrusted `Origin` are refused with 403. Sessions are the `recipe_session` cookie. Neither the database nor a
+framework enforces household scoping, so every query on a household-owned table takes a `TenantId` and filters
+on it.
 
 At startup it checks that MinIO answers and the bucket exists, and exits if not.
 
-To run it for real on a home server, see [`deploy/README.md`](deploy/README.md): a Docker Compose stack
-(Postgres, MinIO, migrations, this API and the built frontend) with `RECIPE_STANDALONE=true`, which skips
-the dev Caddy and binds exactly `API_PORT`, and `SETTINGS_FROM_ENV=1` for the Python migration image, which
-takes its settings from the environment instead of `backend/.env`.
+Besides serving, `recipe-api` has the commands `migrate`, `backup-images`, `restore-images`, `categorize`,
+`repair-instructions` and `enrich`.
 
 ---
 

@@ -37,7 +37,7 @@ fi
 
 # Every image with its content type, metadata and tags, in a form any S3 store can take back.
 docker compose run --rm -T --no-deps --user "$(id -u):$(id -g)" -v "./$dir:/out" \
-  migrate python scripts/backup_minio.py backup --out /out/images
+  migrate recipe-api backup-images --out /out/images
 
 # Newest first; everything past the first $keep goes.
 ls -1d backups/*/ | sort -r | tail -n +"$((keep + 1))" | xargs -r rm -rf

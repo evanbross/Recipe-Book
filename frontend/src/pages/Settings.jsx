@@ -337,7 +337,7 @@ export default function Settings() {
 
           {!auth?.authenticated && auth?.available !== false && (
             <p className={styles.prereq}>
-              Requires <code>google_credentials.json</code> in <code>backend/credentials/</code>.
+              Requires <code>google_credentials.json</code> in <code>credentials/</code>.
             </p>
           )}
 

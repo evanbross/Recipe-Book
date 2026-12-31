@@ -225,7 +225,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Registered after binding, from the port that was really bound, so Caddy can
     // never be pointed at a port this process doesn't hold.
     match caddy.register(port).await {
-        // Plain println, not a log record: this line is parsed by launcher tooling (see main.py).
         Ok(()) => println!("[READY] url={}", caddy.public_url()),
         Err(error) => {
             tracing::warn!(

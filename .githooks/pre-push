@@ -6,7 +6,6 @@
 # ai: claude-opus-5-5 | 2026-11-14
 # Local quality gate (this project has no hosted CI). Runs the checks for the
 # parts of the repo this push changes:
-#   backend/   -> uv run pytest -q      (schema and migrations; needs the POSTGRES_TEST_* database up)
 #   frontend/  -> npm run lint && npm test && npm run build
 #   backend-rust/ -> cargo fmt --check + cargo clippy + cargo test (plus the Postgres/Caddy contract tests
 #                 when TEST_DATABASE_URL is set; they rebuild that database's schema)
@@ -27,7 +26,7 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     if [ "$remote_sha" = "$zero" ]; then
         # New branch: compare against where it forked from the remote's main.
         base=$(git merge-base "$local_sha" origin/main 2>/dev/null || true)
-        [ -z "$base" ] && { changed="backend/ frontend/"; continue; }
+        [ -z "$base" ] && { changed="backend-rust/ frontend/"; continue; }
     else
         base=$remote_sha
     fi
@@ -35,14 +34,12 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
 $(git diff --name-only "$base" "$local_sha")"
 done
 
-run_backend=no
 run_frontend=no
 run_rust=no
-echo "$changed" | grep -q '^backend/' && run_backend=yes
 echo "$changed" | grep -q '^frontend/' && run_frontend=yes
 echo "$changed" | grep -q '^backend-rust/' && run_rust=yes
 
-if [ "$run_backend" = no ] && [ "$run_frontend" = no ] && [ "$run_rust" = no ]; then
+if [ "$run_frontend" = no ] && [ "$run_rust" = no ]; then
     exit 0
 fi
 
@@ -53,11 +50,6 @@ fi
 if [ "$run_frontend" = yes ]; then
     echo "pre-push: frontend lint + tests + build"
     (cd "$repo_root/frontend" && npm run --silent lint && npm test --silent && npm run --silent build >/dev/null)
-fi
-
-if [ "$run_backend" = yes ]; then
-    echo "pre-push: backend tests"
-    (cd "$repo_root/backend" && uv run --frozen pytest -q)
 fi
 
 if [ "$run_rust" = yes ]; then

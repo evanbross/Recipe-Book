@@ -110,8 +110,9 @@ Comments in `backend-rust` that describe behaviour "as in Python" can stay. They
 The PC and bamboo share the live Neon database, so this is one short, deliberate step.
 
 1. Make a Neon branch of `production` as a snapshot, and run `deploy/backup.sh`.
-2. Compare a schema-only dump of Neon's `public` schema with the Alembic-built one. Resolve any
-   difference before going on.
+2. Compare a schema-only dump of Neon's `public` schema with that of an empty database after
+   `recipe-api migrate` (on 2026-12-31 it matched the Alembic-built schema, leaving out the two
+   bookkeeping tables). Resolve any difference before going on.
 3. Rehearse: run `recipe-api migrate` against another Neon branch, and check the app's reads there.
 4. Merge, then on bamboo `git pull` and `docker compose up -d --build`. `migrate` adopts the database.
 5. Check: `_sqlx_migrations` has version 1, sign-in works, a recipe and its photos load, and

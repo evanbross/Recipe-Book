@@ -134,7 +134,7 @@ export default function EmailScanTab({ onRecipeImported }) {
             for recipes. Credentials are stored locally — nothing is shared externally.
           </p>
           <p className={styles.prereq}>
-            Requires <code>google_credentials.json</code> in <code>backend/credentials/</code>.
+            Requires <code>google_credentials.json</code> in <code>credentials/</code>.
           </p>
           <button
             className="btn btn-primary"

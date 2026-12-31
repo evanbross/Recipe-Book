@@ -212,7 +212,7 @@ impl ClientSecrets {
     pub fn load(path: &Path) -> Result<Self, GoogleError> {
         let text = std::fs::read_to_string(path).map_err(|_| {
             GoogleError::NotConfigured(format!(
-                "{} not found in backend/credentials/. Download OAuth client credentials (Desktop app, or Web application for a public address) from Google Cloud Console and save them there.",
+                "{} not found. Download OAuth client credentials (Desktop app, or Web application for a public address) from Google Cloud Console and save it as credentials/google_credentials.json.",
                 path.file_name().and_then(|name| name.to_str()).unwrap_or("google_credentials.json")
             ))
         })?;
@@ -511,7 +511,7 @@ mod tests {
 
         assert!(matches!(ClientSecrets::load(&directory.join("other.json")), Err(GoogleError::NotConfigured(_))));
         let missing = ClientSecrets::load(&directory.join("google_credentials.json")).unwrap_err();
-        assert!(missing.to_string().contains("google_credentials.json not found in backend/credentials/"), "{missing}");
+        assert!(missing.to_string().contains("google_credentials.json not found."), "{missing}");
         std::fs::remove_dir_all(directory).ok();
     }
 }
