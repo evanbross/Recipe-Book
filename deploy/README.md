@@ -25,8 +25,9 @@ image manifest. A backup was also restored into an emptied stack (Docker 29 on W
 password, recipe, notes, tag and images all came back. It also runs on the Lenovo (Ubuntu 24.04), served by
 Tailscale on port 8443, where the same restore worked. Google sign-in and Gmail work there against real
 Google. Since the migrations and image backup moved into `recipe-api` (2026-12-31), the stack was built and
-started again on an empty database, and an image was backed up and restored into a new bucket; the
-database restore was not repeated, and this has not yet run on the Lenovo. **Not tested**: Cloudflare Tunnel.
+started again on an empty database, and an image was backed up and restored into a new bucket. On the Lenovo,
+`migrate` took over the live database and two backups in a row ran, the second reusing every image from the
+first. A database restore has not been repeated since that change. **Not tested**: Cloudflare Tunnel.
 
 ## Set up
 
