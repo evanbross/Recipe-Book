@@ -4,3 +4,5 @@
 # ai: claude-sonnet-5-6 | 2026-12-30
 # sqlx checksums migration files byte for byte, so every checkout must have the same line endings.
 backend-rust/migrations/*.sql text eol=lf
+# A backup's recorded sizes must match its files, so no line-ending conversion.
+backend-rust/src/test_fixtures/python_backup/objects/** -text

@@ -25,6 +25,7 @@ mod extraction;
 mod gmail;
 mod google_oauth;
 mod households;
+mod image_backup;
 mod image_candidates;
 mod images;
 mod imaging;
@@ -157,9 +158,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let standalone = env_or(&environment, STANDALONE_VAR, false)?;
     let caddy = if standalone { None } else { Some(CaddyClient::new(&app_name)?) };
 
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+
     // ai: claude-sonnet-5-6 | 2026-12-30
-    // Handled before the settings are read: migrating needs only the database.
-    if std::env::args().nth(1).is_some_and(|command| command == "migrate") {
+    // These are handled before the settings are read: migrating needs only the database, and the
+    // image commands only the image store.
+    if let Some((command, rest)) = arguments.split_first()
+        && image_backup::is_command(command)
+    {
+        image_backup::run(&environment, command, rest).await?;
+        return Ok(());
+    }
+    if arguments.first().is_some_and(|command| command == "migrate") {
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .acquire_timeout(Duration::from_secs(10))
@@ -180,7 +190,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     storage.check().await?;
     let claude = claude::ClaudeClient::new(&settings.claude)?;
     // ai: claude-sonnet-5-6 | 2026-12-28
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
     if let Some((command, rest)) = arguments.split_first()
         && command == "categorize"
     {

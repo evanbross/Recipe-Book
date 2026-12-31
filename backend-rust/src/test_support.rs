@@ -339,8 +339,7 @@ impl TestStorage {
 
     /// Every key in the bucket.
     pub async fn keys(&self) -> Vec<String> {
-        let listed = self.storage.client().list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
-        listed.contents().iter().filter_map(|object| object.key().map(str::to_owned)).collect()
+        self.storage.keys().await.expect("list test bucket")
     }
 
     pub async fn exists(&self, key: &str) -> bool {
@@ -350,11 +349,8 @@ impl TestStorage {
     /// Empties and removes the bucket.
     pub async fn cleanup(self) {
         let client = self.storage.client();
-        let listed = client.list_objects_v2().bucket(self.storage.bucket()).send().await.expect("list test bucket");
-        for object in listed.contents() {
-            if let Some(key) = object.key() {
-                client.delete_object().bucket(self.storage.bucket()).key(key).send().await.expect("delete object");
-            }
+        for key in self.keys().await {
+            client.delete_object().bucket(self.storage.bucket()).key(key).send().await.expect("delete object");
         }
         client.delete_bucket().bucket(self.storage.bucket()).send().await.expect("delete test bucket");
     }

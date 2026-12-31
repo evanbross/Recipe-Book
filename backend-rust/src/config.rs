@@ -279,6 +279,20 @@ pub fn database_url(environment: &Environment) -> Result<String, ConfigError> {
     Ok(url)
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-30
+/// The image store from the `MINIO_*` variables. `backup-images` needs only this.
+///
+/// # Errors
+/// One of them is missing.
+pub fn storage_config(environment: &Environment) -> Result<StorageConfig, ConfigError> {
+    Ok(StorageConfig {
+        endpoint: required(environment, "MINIO_ENDPOINT")?,
+        access_key: required(environment, "MINIO_ACCESS_KEY")?,
+        secret_key: required(environment, "MINIO_SECRET_KEY")?,
+        bucket: required(environment, "MINIO_BUCKET_NAME")?,
+    })
+}
+
 impl Settings {
     // ai: claude-sonnet-5-6 | 2026-12-30
     /// Everything the API is configured with, defaults filled in.
@@ -294,12 +308,7 @@ impl Settings {
             .to_owned();
         Ok(Self {
             database_url: database_url(environment)?,
-            storage: StorageConfig {
-                endpoint: required(environment, "MINIO_ENDPOINT")?,
-                access_key: required(environment, "MINIO_ACCESS_KEY")?,
-                secret_key: required(environment, "MINIO_SECRET_KEY")?,
-                bucket: required(environment, "MINIO_BUCKET_NAME")?,
-            },
+            storage: storage_config(environment)?,
             claude: ClaudeConfig {
                 api_key: required(environment, "ANTHROPIC_API_KEY")?,
                 model: text(environment, "CLAUDE_MODEL", DEFAULT_MODEL)?,
