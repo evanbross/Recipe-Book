@@ -26,6 +26,7 @@
  */
 // ai: claude-sonnet-5-6 | 2026-12-29
 // What the saved sender rules say about a domain from the review list.
+import { mostSpecific } from './senderRules'
 
 // Domains anyone can have an address at: "always" would scan all of that mail.
 export const FREE_MAIL_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com'])
@@ -38,16 +39,15 @@ export function domainState(rules, domain) {
   const above = rules.filter(rule => !rule.pattern.includes('@') && domain.endsWith(`.${rule.pattern}`))
   return {
     mode: rules.find(rule => rule.pattern === domain)?.mode ?? null,
-    // "never" wins: the scan leaves that mail out even when another rule asks for it.
-    parent: above.find(rule => rule.mode === 'never') ?? above[0] ?? null,
+    parent: mostSpecific(above),  // ai: claude-sonnet-5-6 | 2026-12-31
     addresses: rules.filter(rule => rule.pattern.endsWith(`@${domain}`)).length,
   }
 }
 
-// ai: claude-sonnet-5-6 | 2026-12-29
-// What the scan does with a `domainState`: "never" wins over "always".
+// ai: claude-sonnet-5-6 | 2026-12-31
+// What the scan does with a `domainState`: the domain's own rule beats one above it.
 export function verdict({ mode, parent }) {
-  const modes = [mode, parent?.mode]
-  if (modes.includes('never')) return 'blocked'
-  return modes.includes('always') ? 'approved' : 'undecided'
+  const applies = mode ?? parent?.mode
+  if (applies === 'never') return 'blocked'
+  return applies === 'always' ? 'approved' : 'undecided'
 }

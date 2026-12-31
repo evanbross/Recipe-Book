@@ -48,7 +48,8 @@ export function typedPattern(text) {
   return text.trim().replace(/^@+/, '').toLowerCase()
 }
 
-/** The rule that applies to this sender, or null. A "never" rule wins over an "always" one, as it does when scanning. */
+// ai: claude-sonnet-5-6 | 2026-12-31
+/** The rule that applies to this sender, or null. The more specific rule wins, as it does when scanning. */
 export function ruleFor(sender, rules) {
   const address = senderAddress(sender)
   if (!address) return null
@@ -56,7 +57,14 @@ export function ruleFor(sender, rules) {
   const covering = rules.filter(rule =>
     rule.pattern === address
     || (!rule.pattern.includes('@') && (domain === rule.pattern || domain.endsWith(`.${rule.pattern}`))))
-  return covering.find(rule => rule.mode === 'never') ?? covering[0] ?? null
+  return mostSpecific(covering)
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-31
+/** Of rules that all cover one sender: an address rule, else the one for the longest domain. */
+export function mostSpecific(rules) {
+  const rank = ({ pattern }) => (pattern.includes('@') ? Infinity : pattern.length)
+  return rules.reduce((best, rule) => (!best || rank(rule) > rank(best) ? rule : best), null)
 }
 
 /** The rules with this pattern set to `mode`, replacing any rule it already had. */

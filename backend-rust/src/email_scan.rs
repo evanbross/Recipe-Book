@@ -1003,8 +1003,8 @@ async fn list_folders(state: &AppState, gmail: &GmailClient, settings: &EmailSet
     // Too many "never" senders to leave out inside one search: list their mail instead and
     // take it away. A failure stops the scan, which must not read what was ruled out.
     if exclude.len() > MAX_EXCLUSION_CHARS {
-        for senders in email_rules::never_groups(&settings.sender_rules) {
-            blocked.extend(gmail.list_messages_from(&senders, "").await?);
+        for (senders, keeping) in email_rules::never_groups(&settings.sender_rules) {
+            blocked.extend(gmail.list_messages_from(&senders, &keeping).await?);
         }
         exclude.clear();
     }

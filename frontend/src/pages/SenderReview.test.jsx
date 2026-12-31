@@ -108,10 +108,17 @@ describe('SenderReview', () => {
     expect(screen.getByText('wurstcircle.com')).toBeInTheDocument()
   })
 
-  it('will not offer a choice under a domain that is never scanned', async () => {
+  // ai: claude-sonnet-5-6 | 2026-12-31
+  it('lets a subdomain be scanned although its parent domain never is', async () => {
+    const user = userEvent.setup()
     rules = [{ pattern: 'example.com', mode: 'never' }]
     renderWithProviders(<SenderReview />)
+    const counts = await screen.findByTestId('sender-counts')
+    expect(counts).toHaveTextContent('0 approved · 2 blocked · 1 undecided')
 
-    expect(await screen.findByRole('button', { name: 'Always scan news.example.com' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Always scan news.example.com' }))
+
+    await waitFor(() => expect(counts).toHaveTextContent('1 approved · 1 blocked · 1 undecided'))
+    expect(screen.getByText(/Overrides the rule for example\.com \(Never scan\)/)).toBeInTheDocument()
   })
 })

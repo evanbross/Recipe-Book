@@ -133,7 +133,7 @@ export default function SenderReview() {
                     aria-pressed={row.mode === mode}
                     aria-label={`${MODE_LABELS[mode]} ${row.domain}`}
                     title={MODE_LABELS[mode]}
-                    disabled={save.isPending || row.parent?.mode === 'never'}
+                    disabled={save.isPending}
                     onClick={() => choose(row.domain, row.mode, mode)}
                   >
                     {mode === 'always' ? <Check size={15} /> : <X size={15} />}
@@ -142,7 +142,8 @@ export default function SenderReview() {
                 <span className={styles.domain}>{row.domain}</span>
                 <span className={styles.count}>{row.messages}</span>
                 <span className={styles.names}>
-                  {row.parent && `Covered by the rule for ${row.parent.pattern} (${MODE_LABELS[row.parent.mode]}). `}
+                  {/* ai: claude-sonnet-5-6 | 2026-12-31 */}
+                  {row.parent && `${row.mode ? 'Overrides' : 'Covered by'} the rule for ${row.parent.pattern} (${MODE_LABELS[row.parent.mode]}). `}
                   {row.addresses > 0 && 'Has rules for single addresses. '}
                   {row.names.join(', ')}
                 </span>

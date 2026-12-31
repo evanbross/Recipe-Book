@@ -159,7 +159,8 @@ export default function EmailFolderRules({ labels, ignoredLabels, senderRules, o
         <h4 id="sender-rules-heading" className={styles.heading}>Senders</h4>
         <p className={styles.hint}>
           Always scan a sender&apos;s mail wherever it is in your mailbox, or never scan it, even inside a scanned folder.
-          Use an address (chef@example.com) or a whole domain (seriouseats.com).
+          Use an address (chef@example.com) or a whole domain (seriouseats.com). The more specific rule wins, so you
+          can never scan a domain and still always scan one address at it.
         </p>
         {/* ai: claude-sonnet-5-6 | 2026-12-29 */}
         <p className={styles.hint}>
