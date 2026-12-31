@@ -15,6 +15,9 @@ cd "$(dirname "$0")"
 keep="${BACKUP_KEEP:-14}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dir="backups/$stamp"
+# ai: claude-sonnet-5-6 | 2026-12-31
+# The newest complete backup: images unchanged since then are hard-linked, not downloaded again.
+previous="$(ls -1d backups/*/images/manifest.json 2>/dev/null | sort | tail -n1 || true)"
 mkdir -p "$dir"
 
 # Remove the half-written folder if anything below fails, so a broken backup is never kept
@@ -36,10 +39,11 @@ if [ ! -s "$dir/database.dump" ]; then
 fi
 
 # Every image with its content type, metadata and tags, in a form any S3 store can take back.
-docker compose run --rm -T --no-deps --user "$(id -u):$(id -g)" -v "./$dir:/out" \
-  migrate recipe-api backup-images --out /out/images
+# All of backups/ is one mount, because a hard link can't cross two.
+docker compose run --rm -T --no-deps --user "$(id -u):$(id -g)" -v "./backups:/backups" \
+  migrate recipe-api backup-images --out "/$dir/images" ${previous:+--previous "/${previous%/manifest.json}"}
 
 # Newest first; everything past the first $keep goes.
 ls -1d backups/*/ | sort -r | tail -n +"$((keep + 1))" | xargs -r rm -rf
 
-echo "backup written to deploy/$dir ($(du -sh "$dir" | cut -f1))"
+echo "backup written to deploy/$dir (all backups together: $(du -sh backups | cut -f1))"

@@ -182,7 +182,9 @@ This only adds the named tags, one paid call per recipe that doesn't have all of
 
 `./backup.sh` writes `backups/<UTC time>/` holding `database.dump` (Postgres custom format) and
 `images/` (every recipe image with its metadata, via `recipe-api backup-images`), and keeps the
-newest 14 (`BACKUP_KEEP`). Schedule it, for example daily at 03:30:
+newest 14 (`BACKUP_KEEP`). Each folder holds every image, but one unchanged since the backup before is a
+hard link to the same file, so only new images are downloaded and take space. It also means the backups
+share one copy of each image; copy them elsewhere with `rsync -H` to keep it that way. Schedule it, for example daily at 03:30:
 
 ```
 30 3 * * *  /path/to/recipe-box/deploy/backup.sh >> /var/log/recipe-box-backup.log 2>&1
