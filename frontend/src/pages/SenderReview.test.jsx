@@ -35,7 +35,7 @@ import SenderReview from './SenderReview'
 vi.mock('../api/client')
 
 const domain = (name, messages) => ({
-  domain: name, messages, names: [`Sender at ${name}`], senders: [{ address: `hello@${name}`, messages }],
+  domain: name, messages, names: [`Sender at ${name}`], senders: [{ address: `hello@${name}`, names: [`Sender at ${name}`], messages }],
 })
 const SENDERS = [domain('wurstcircle.com', 5), domain('jobs.example.com', 4), domain('news.example.com', 2)]
 
@@ -141,6 +141,27 @@ describe('SenderReview', () => {
     await user.click(check)
     await waitFor(() => expect(check).toHaveAttribute('aria-pressed', 'false'))
     expect(rules).toHaveLength(2)
+  })
+
+// ai: claude-sonnet-5-6 | 2027-01-01
+  it('finds a newsletter on a shared domain by its name, however it is spaced, across batches', async () => {
+    const user = userEvent.setup()
+    const substack = (name, address) => ({
+      domain: 'substack.com', messages: 1, names: ['Someone Else'], senders: [{ address, names: [name], messages: 1 }],
+    })
+    getRecentEmailIds.mockResolvedValue({ days: 30, truncated: false, ids: Array.from({ length: 201 }, (_, i) => `m${i}`) })
+    getEmailSenders
+      .mockResolvedValueOnce({ unread: 0, domains: [substack('Chef Kelly Scott', 'kellyscleankitchen@substack.com')] })
+      .mockResolvedValueOnce({ unread: 0, domains: [substack('Scott Again', 'kellyscleankitchen@substack.com')] })
+    renderWithProviders(<SenderReview />)
+    const box = await screen.findByRole('searchbox', { name: 'Search senders' })
+
+    for (const typed of ['kelly\u2019s clean kitchen', 'chef kelly', 'scott again']) {
+      await user.clear(box)
+      await user.type(box, typed)
+      expect(screen.getByRole('list', { name: 'Addresses at substack.com' })).toBeInTheDocument()
+    }
+    expect(screen.getByText('Chef Kelly Scott, Scott Again')).toBeInTheDocument()
   })
 
   it('opens a domain that the search found only by an address', async () => {

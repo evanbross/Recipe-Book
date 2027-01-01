@@ -30,14 +30,15 @@ import { getEmailSenders, getRecentEmailIds } from '../api/client'
 const BATCH = 200
 const MAX_NAMES = 3
 
-// ai: claude-sonnet-5-6 | 2026-12-31
-/** Two batches' `{ address, messages }` lists as one, busiest first. */
+// ai: claude-sonnet-5-6 | 2027-01-01
+/** Two batches' `{ address, names, messages }` lists as one, busiest first. */
 function addCounts(known, added) {
-  const counts = new Map(known.map(sender => [sender.address, sender.messages]))
-  for (const { address, messages } of added) counts.set(address, (counts.get(address) ?? 0) + messages)
-  return [...counts]
-    .map(([address, messages]) => ({ address, messages }))
-    .sort((a, b) => b.messages - a.messages || a.address.localeCompare(b.address))
+  const senders = new Map(known.map(sender => [sender.address, sender]))
+  for (const { address, names, messages } of added) {
+    const before = senders.get(address) ?? { names: [], messages: 0 }
+    senders.set(address, { address, names: [...new Set([...before.names, ...names])], messages: before.messages + messages })
+  }
+  return [...senders.values()].sort((a, b) => b.messages - a.messages || a.address.localeCompare(b.address))
 }
 
 /**

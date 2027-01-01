@@ -43,10 +43,12 @@ pub struct DomainOut {
     senders: Vec<AddressOut>,
 }
 
-// ai: claude-sonnet-5-6 | 2026-12-31
+// ai: claude-sonnet-5-6 | 2027-01-01
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct AddressOut {
     address: String,
+    /// Every name the address has written under, newest first, so any of them can be searched for.
+    names: Vec<String>,
     messages: usize,
 }
 
@@ -104,12 +106,19 @@ fn group(senders: &[String]) -> Vec<DomainOut> {
         let entry = domains.entry(domain.clone()).or_insert(DomainOut { domain, messages: 0, names: Vec::new(), senders: Vec::new() });
         entry.messages += 1;
         if entry.names.len() < MAX_NAMES && !entry.names.contains(&name) {
-            entry.names.push(name);
+            entry.names.push(name.clone());
         }
         if let Some(address) = address {
-            match entry.senders.iter_mut().find(|sender| sender.address == address) {
-                Some(sender) => sender.messages += 1,
-                None => entry.senders.push(AddressOut { address, messages: 1 }),
+            let at = entry.senders.iter().position(|sender| sender.address == address).unwrap_or_else(|| {
+                entry.senders.push(AddressOut { address, names: Vec::new(), messages: 0 });
+                entry.senders.len() - 1
+            });
+            let sender = &mut entry.senders[at];
+            sender.messages += 1;
+            // ai: claude-sonnet-5-6 | 2027-01-01
+            // A header with no display name leaves the address standing in for it.
+            if !name.eq_ignore_ascii_case(&sender.address) && !sender.names.contains(&name) {
+                sender.names.push(name);
             }
         }
     }
@@ -196,19 +205,31 @@ mod tests {
             "Bad <x@localhost>",
         ]
         .map(str::to_owned);
-        let entry = |domain: &str, messages, names: &[&str], senders: &[(&str, usize)]| DomainOut {
+        let entry = |domain: &str, messages, names: &[&str], senders: &[(&str, &[&str], usize)]| DomainOut {
             domain: domain.to_owned(),
             messages,
             names: names.iter().map(|name| (*name).to_owned()).collect(),
-            senders: senders.iter().map(|&(address, messages)| AddressOut { address: address.to_owned(), messages }).collect(),
+            senders: senders
+                .iter()
+                .map(|&(address, names, messages)| AddressOut {
+                    address: address.to_owned(),
+                    names: names.iter().map(|name| (*name).to_owned()).collect(),
+                    messages,
+                })
+                .collect(),
         };
 
         assert_eq!(
             group(&senders),
             [
-                entry("wurstcircle.com", 2, &["Daniel", "Daniel from Wurstcircle"], &[("daniel@wurstcircle.com", 2)]),
-                entry("example.com", 1, &["plain@example.com"], &[("plain@example.com", 1)]),
-                entry("mail.seriouseats.com", 1, &["Serious Eats"], &[("news@mail.seriouseats.com", 1)]),
+                entry(
+                    "wurstcircle.com",
+                    2,
+                    &["Daniel", "Daniel from Wurstcircle"],
+                    &[("daniel@wurstcircle.com", &["Daniel", "Daniel from Wurstcircle"], 2)]
+                ),
+                entry("example.com", 1, &["plain@example.com"], &[("plain@example.com", &[], 1)]),
+                entry("mail.seriouseats.com", 1, &["Serious Eats"], &[("news@mail.seriouseats.com", &["Serious Eats"], 1)]),
             ]
         );
     }
