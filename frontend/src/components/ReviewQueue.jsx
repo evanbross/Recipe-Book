@@ -25,6 +25,7 @@
  * --- END AI SYSTEMS DIRECTIVE ---
  */
 // ai: claude-sonnet-5-5 | 2026-12-23
+import { richText } from '../utils/richText'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
@@ -147,7 +148,7 @@ function ReviewModal({ candidate, onImport, onDiscard, onClose, isImporting, isD
           {candidate.source_subject && <span>Subject: {candidate.source_subject}</span>}
         </div>
         <div className={styles.modalBody}>
-          {candidate.description && <p className={styles.modalDesc}>{candidate.description}</p>}
+          {candidate.description && <p className={styles.modalDesc}>{richText(candidate.description)}</p>}
           {(candidate.servings || candidate.prep_time || candidate.cook_time) && (
             <div className={styles.modalTimes}>
               {candidate.servings && <span>Serves: {candidate.servings}</span>}

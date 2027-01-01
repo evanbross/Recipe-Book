@@ -42,6 +42,7 @@ mod passwords;
 mod recipe_photos;
 mod recipes;
 mod repair;
+mod rich_text;
 mod search;
 mod sign_in;
 mod slug;
@@ -201,6 +202,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // ai: claude-sonnet-5-6 | 2026-12-28
     if arguments.first().is_some_and(|command| command == "repair-instructions") {
         repair::run(&pool, arguments.get(1).map(String::as_str)).await?;
+        return Ok(());
+    }
+    // ai: claude-sonnet-5-6 | 2027-01-01
+    if arguments.first().is_some_and(|command| command == "repair-markup") {
+        repair::run_markup(&pool).await?;
         return Ok(());
     }
     // ai: claude-sonnet-5-6 | 2026-12-29

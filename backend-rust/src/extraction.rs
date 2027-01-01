@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::claude::{ClaudeClient, ClaudeError};
 use crate::claude_json::parse_json_reply;
 use crate::page_parser;
+use crate::rich_text;
 
 /// What Claude is asked to do with a page or a photo.
 const EXTRACTION_PROMPT: &str = r#"You are a recipe extraction assistant. Extract the recipe from the provided content and return
@@ -123,8 +124,10 @@ fn parse_iso_duration(value: Option<&Value>) -> Option<String> {
 
 fn jsonld_ingredients(value: Option<&Value>) -> Option<String> {
     match value? {
-        Value::String(text) => Some(text.trim().to_owned()).filter(|text| !text.is_empty()),
-        Value::Array(items) => Some(items.iter().map(python_str).collect::<Vec<_>>().join("\n")).filter(|text| !text.is_empty()),
+        Value::String(text) => Some(rich_text::plain(text.trim())).filter(|text| !text.is_empty()),
+        Value::Array(items) => {
+            Some(items.iter().map(|item| rich_text::line(&python_str(item))).collect::<Vec<_>>().join("\n")).filter(|text| !text.is_empty())
+        }
         _ => None,
     }
 }
@@ -139,11 +142,11 @@ fn instruction_lines(items: &[Value]) -> Vec<String> {
         let number = index + 1;
         let text_of = |fields: &serde_json::Map<String, Value>, key: &str| fields.get(key).filter(|value| is_truthy(value)).map(python_str);
         match step {
-            Value::String(text) => lines.push(format!("{number}. {text}")),
+            Value::String(text) => lines.push(format!("{number}. {}", rich_text::line(text))),
             Value::Object(fields) => {
                 match fields.get("itemListElement").and_then(Value::as_array).filter(|children| !children.is_empty()) {
                     Some(children) => {
-                        let name = text_of(fields, "name").unwrap_or_default();
+                        let name = rich_text::line(&text_of(fields, "name").unwrap_or_default());
                         let heading = name.trim().trim_end_matches([':', '.', ' ']);
                         if !heading.is_empty() {
                             lines.push(format!("{heading}:"));
@@ -152,7 +155,7 @@ fn instruction_lines(items: &[Value]) -> Vec<String> {
                     }
                     None => {
                         let text = text_of(fields, "text").or_else(|| text_of(fields, "name")).unwrap_or_default();
-                        lines.push(format!("{number}. {text}"));
+                        lines.push(format!("{number}. {}", rich_text::line(&text)));
                     }
                 }
             }
@@ -164,7 +167,7 @@ fn instruction_lines(items: &[Value]) -> Vec<String> {
 
 fn jsonld_instructions(value: Option<&Value>) -> Option<String> {
     match value? {
-        Value::String(text) => Some(text.trim().to_owned()).filter(|text| !text.is_empty()),
+        Value::String(text) => Some(rich_text::plain(text.trim())).filter(|text| !text.is_empty()),
         Value::Array(items) => Some(instruction_lines(items).join("\n")).filter(|text| !text.is_empty()),
         _ => None,
     }
@@ -208,8 +211,8 @@ fn step_photos(value: Option<&Value>) -> Vec<PhotoRef> {
 fn jsonld_servings(value: Option<&Value>) -> Option<String> {
     let value = value.filter(|value| is_truthy(value))?;
     match value {
-        Value::Array(items) => items.first().map(python_str),
-        other => Some(python_str(other).trim().to_owned()).filter(|text| !text.is_empty()),
+        Value::Array(items) => items.first().map(|item| rich_text::line(&python_str(item))),
+        other => Some(rich_text::line(python_str(other).trim())).filter(|text| !text.is_empty()),
     }
 }
 
@@ -224,8 +227,11 @@ pub fn extract_from_jsonld(recipe: &Value) -> CaptureResult {
     let name = recipe.get("name").and_then(Value::as_str).unwrap_or("unknown");
     tracing::info!("[extraction] Extracting from JSON-LD: {name}");
     CaptureResult {
-        title: text_field(recipe, "name").filter(|name| !name.is_empty()).unwrap_or_else(|| UNTITLED.to_owned()),
-        description: text_field(recipe, "description"),
+        title: text_field(recipe, "name")
+            .map(|name| rich_text::line(&name))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| UNTITLED.to_owned()),
+        description: text_field(recipe, "description").map(|text| rich_text::marked(&text)), // ai: claude-sonnet-5-6 | 2027-01-01
         ingredients: jsonld_ingredients(recipe.get("recipeIngredient")),
         instructions: jsonld_instructions(recipe.get("recipeInstructions")),
         servings: jsonld_servings(recipe.get("recipeYield")),

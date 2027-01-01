@@ -403,6 +403,8 @@ The email scan (`/email/*`) is in `email_scan.rs`: connecting Gmail (`gmail.rs`,
 settings. Every Gmail request waits its turn in `gmail_quota.rs`, which stays under Google's per-minute limit, so reading
 a month of senders the first time takes minutes. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
 `image_candidates.rs`.
+Structured recipe data sometimes holds HTML. `rich_text.rs` turns a description's bold, italics and links into marks the
+recipe page shows, and other fields into plain text; `recipe-api repair-markup` cleans recipes saved before that.
 The one Gmail connection belongs to the default household (`DEFAULT_TENANT_SLUG`); other households can't use it.
 Which mail is scanned is chosen in Settings, under the Gmail connection: `GET /email/folders` lists the
 account's own labels with their email counts, shown as a tree of checkboxes: ticking a folder scans it and everything
