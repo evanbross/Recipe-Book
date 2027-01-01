@@ -34,7 +34,9 @@ import SenderReview from './SenderReview'
 
 vi.mock('../api/client')
 
-const domain = (name, messages) => ({ domain: name, messages, names: [`Sender at ${name}`] })
+const domain = (name, messages) => ({
+  domain: name, messages, names: [`Sender at ${name}`], senders: [{ address: `hello@${name}`, messages }],
+})
 const SENDERS = [domain('wurstcircle.com', 5), domain('jobs.example.com', 4), domain('news.example.com', 2)]
 
 describe('SenderReview', () => {
@@ -120,6 +122,35 @@ describe('SenderReview', () => {
     expect(screen.getByText('No senders to show.')).toBeInTheDocument()
     await user.clear(box)
     expect(shown()).toHaveLength(3)
+  })
+
+  // ai: claude-sonnet-5-6 | 2026-12-31
+  it('gives one address at a never-scanned domain its own rule, and takes it back', async () => {
+    const user = userEvent.setup()
+    rules = [{ pattern: 'wurstcircle.com', mode: 'never' }, { pattern: 'gone@wurstcircle.com', mode: 'never' }]
+    renderWithProviders(<SenderReview />)
+    await user.click(await screen.findByRole('button', { name: 'wurstcircle.com' }))
+    const check = screen.getByRole('button', { name: 'Always scan hello@wurstcircle.com' })
+    expect(screen.getByRole('button', { name: 'Never scan gone@wurstcircle.com' })).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(check)
+
+    await waitFor(() => expect(check).toHaveAttribute('aria-pressed', 'true'))
+    expect(rules).toContainEqual({ pattern: 'hello@wurstcircle.com', mode: 'always' })
+    expect(rules).toContainEqual({ pattern: 'wurstcircle.com', mode: 'never' })
+    await user.click(check)
+    await waitFor(() => expect(check).toHaveAttribute('aria-pressed', 'false'))
+    expect(rules).toHaveLength(2)
+  })
+
+  it('opens a domain that the search found only by an address', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<SenderReview />)
+
+    await user.type(await screen.findByRole('searchbox', { name: 'Search senders' }), 'hello@news*')
+
+    expect(screen.getByRole('list', { name: 'Addresses at news.example.com' })).toBeInTheDocument()
+    expect(screen.queryByText('wurstcircle.com')).not.toBeInTheDocument()
   })
 
   it('can show only the undecided domains', async () => {
