@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -17,6 +18,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::config::EmailScanConfig;
+use crate::gmail_quota::{self, QuotaPacer};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 /// google-auth refreshes a token this long before it expires.
@@ -164,6 +166,7 @@ pub struct GmailClient {
     api_base: String,
     token_file: PathBuf,
     token: Mutex<TokenState>,
+    quota: Arc<QuotaPacer>,
 }
 
 impl GmailClient {
@@ -181,6 +184,7 @@ impl GmailClient {
             api_base: config.gmail_api_base.trim_end_matches('/').to_owned(),
             token_file: config.token_file.clone(),
             token: Mutex::new(TokenState { access_token, expires_at, file }),
+            quota: Arc::clone(&config.quota),
         };
         client.bearer().await?;
         Ok(client)
@@ -253,6 +257,9 @@ impl GmailClient {
     }
 
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, GmailError> {
+        // ai: claude-sonnet-5-6 | 2027-01-01
+        // Before the token is read, so a long wait can't leave it expired.
+        self.quota.spend(gmail_quota::cost(path, query)).await;
         let token = self.bearer().await?;
         let response = self
             .http
@@ -763,6 +770,7 @@ pub mod fake {
                 inbox_lookback_days: 30,
                 max_per_folder: 50,
                 gmail_api_base: self.base.clone(),
+                quota: std::sync::Arc::new(crate::gmail_quota::QuotaPacer::unlimited()),
             }
         }
 

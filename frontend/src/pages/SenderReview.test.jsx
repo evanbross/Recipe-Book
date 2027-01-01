@@ -83,7 +83,7 @@ describe('SenderReview', () => {
 
   // ai: claude-sonnet-5-6 | 2026-12-29
   it('shows how far through the mail it is, and adds the batches together', async () => {
-    const ids = Array.from({ length: 250 }, (_, index) => `m${index}`)
+    const ids = Array.from({ length: 80 }, (_, index) => `m${index}`)
     getRecentEmailIds.mockResolvedValue({ days: 30, truncated: false, ids })
     let finish
     getEmailSenders
@@ -91,12 +91,12 @@ describe('SenderReview', () => {
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
 
     renderWithProviders(<SenderReview />)
-    expect(await screen.findByText('200 of 250 emails read')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '200')
+    expect(await screen.findByText('50 of 80 emails read')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '50')
     finish({ unread: 0, domains: [domain('wurstcircle.com', 3)] })
 
     expect(await screen.findByText('5')).toBeInTheDocument()
-    expect(getEmailSenders.mock.calls.map(call => call[0].length)).toEqual([200, 50])
+    expect(getEmailSenders.mock.calls.map(call => call[0].length)).toEqual([50, 30])
   })
 
   // ai: claude-sonnet-5-6 | 2026-12-31

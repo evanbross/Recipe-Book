@@ -400,7 +400,8 @@ as Fernet tokens keyed from `SECRET_KEY`, in `system_settings.rs`), and the admi
 `/admin/purge-recipes`) are in `admin.rs`.
 The email scan (`/email/*`) is in `email_scan.rs`: connecting Gmail (`gmail.rs`, which reads and refreshes the token in
 `credentials/gmail_token.json`), the one-at-a-time background scan, candidates and the
-settings. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
+settings. Every Gmail request waits its turn in `gmail_quota.rs`, which stays under Google's per-minute limit, so reading
+a month of senders the first time takes minutes. Recipe text is read by `email_parser.rs` (Claude), links by `email_links.rs` and pictures by
 `image_candidates.rs`.
 The one Gmail connection belongs to the default household (`DEFAULT_TENANT_SLUG`); other households can't use it.
 Which mail is scanned is chosen in Settings, under the Gmail connection: `GET /email/folders` lists the

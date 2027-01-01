@@ -2,10 +2,12 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
 use crate::environment::Environment;
+use crate::gmail_quota::QuotaPacer;
 use crate::mail::SmtpSettings;
 
 // ai: claude-sonnet-5-5 | 2026-12-17
@@ -107,6 +109,8 @@ pub struct EmailScanConfig {
     pub max_per_folder: i64,
     /// Where Gmail's API is. Only tests point it anywhere else.
     pub gmail_api_base: String,
+    /// Shared by every Gmail connection: the limit is per account, not per request.
+    pub quota: Arc<QuotaPacer>, // ai: claude-sonnet-5-6 | 2027-01-01
 }
 
 /// Where the real Gmail API is.
@@ -348,6 +352,7 @@ impl Settings {
                     inbox_lookback_days: number(environment, "EMAIL_SCAN_INBOX_LOOKBACK_DAYS", 30)?,
                     max_per_folder: number(environment, "EMAIL_SCAN_MAX_PER_FOLDER", 50)?,
                     gmail_api_base: GMAIL_API_URL.to_owned(),
+                    quota: Arc::new(QuotaPacer::new()),
                 },
             ),
         })
@@ -377,6 +382,7 @@ pub fn test_email_scan() -> EmailScanConfig {
         inbox_lookback_days: 30,
         max_per_folder: 50,
         gmail_api_base: GMAIL_API_URL.to_owned(),
+        quota: Arc::new(QuotaPacer::unlimited()),
     }
 }
 
