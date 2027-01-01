@@ -1744,7 +1744,10 @@ mod tests {
 
         let (status, senders) = read(listed["ids"].clone()).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(senders, json!({"unread": 0, "domains": [{"domain": "news.example.com", "messages": 3, "names": ["Chef"]}]}));
+        // ai: claude-sonnet-5-6 | 2026-12-31
+        let domain = json!({"domain": "news.example.com", "messages": 3, "names": ["Chef"],
+            "senders": [{"address": "chef@news.example.com", "messages": 3}]});
+        assert_eq!(senders, json!({"unread": 0, "domains": [domain]}));
 
         assert_eq!(read(json!(["../labels"])).await.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(read(json!(vec!["a1"; 201])).await.0, StatusCode::UNPROCESSABLE_ENTITY);

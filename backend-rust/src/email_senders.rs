@@ -39,6 +39,15 @@ pub struct DomainOut {
     domain: String,
     messages: usize,
     names: Vec<String>,
+    /// Who at the domain wrote, busiest first, so one address can be given its own rule.
+    senders: Vec<AddressOut>,
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-31
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct AddressOut {
+    address: String,
+    messages: usize,
 }
 
 // ai: claude-sonnet-5-6 | 2026-12-29
@@ -66,29 +75,48 @@ fn is_message_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|character| character.is_ascii_alphanumeric())
 }
 
-/// `(display name, domain)` of a `From` header, or `None` if it has no usable domain.
-fn parse_from(from: &str) -> Option<(String, String)> {
+// ai: claude-sonnet-5-6 | 2026-12-31
+/// One `From` header. `address` is `None` when no rule could name it.
+struct From {
+    name: String,
+    domain: String,
+    address: Option<String>,
+}
+
+/// `None` if the header has no usable domain.
+fn parse_from(from: &str) -> Option<From> {
     let (name, address) = match from.rsplit_once('<') {
         Some((name, rest)) => (name.trim().trim_matches('"').trim(), rest.split('>').next().unwrap_or_default()),
         None => ("", from),
     };
-    let (_, domain) = address.trim().rsplit_once('@')?;
+    let address = address.trim();
+    let (_, domain) = address.rsplit_once('@')?;
     let domain = normalize_pattern(domain).ok()?;
-    let name = if name.is_empty() { address.trim() } else { name };
-    Some((name.to_owned(), domain))
+    let name = if name.is_empty() { address } else { name };
+    Some(From { name: name.to_owned(), domain, address: normalize_pattern(address).ok().filter(|kept| kept.contains('@')) })
 }
 
+// ai: claude-sonnet-5-6 | 2026-12-31
 /// One entry per domain, the busiest first.
 fn group(senders: &[String]) -> Vec<DomainOut> {
     let mut domains: HashMap<String, DomainOut> = HashMap::new();
-    for (name, domain) in senders.iter().filter_map(|from| parse_from(from)) {
-        let entry = domains.entry(domain.clone()).or_insert(DomainOut { domain, messages: 0, names: Vec::new() });
+    for From { name, domain, address } in senders.iter().filter_map(|from| parse_from(from)) {
+        let entry = domains.entry(domain.clone()).or_insert(DomainOut { domain, messages: 0, names: Vec::new(), senders: Vec::new() });
         entry.messages += 1;
         if entry.names.len() < MAX_NAMES && !entry.names.contains(&name) {
             entry.names.push(name);
         }
+        if let Some(address) = address {
+            match entry.senders.iter_mut().find(|sender| sender.address == address) {
+                Some(sender) => sender.messages += 1,
+                None => entry.senders.push(AddressOut { address, messages: 1 }),
+            }
+        }
     }
     let mut list: Vec<DomainOut> = domains.into_values().collect();
+    for entry in &mut list {
+        entry.senders.sort_by(|left, right| right.messages.cmp(&left.messages).then_with(|| left.address.cmp(&right.address)));
+    }
     list.sort_by(|left, right| right.messages.cmp(&left.messages).then_with(|| left.domain.cmp(&right.domain)));
     list
 }
@@ -168,18 +196,19 @@ mod tests {
             "Bad <x@localhost>",
         ]
         .map(str::to_owned);
-        let entry = |domain: &str, messages, names: &[&str]| DomainOut {
+        let entry = |domain: &str, messages, names: &[&str], senders: &[(&str, usize)]| DomainOut {
             domain: domain.to_owned(),
             messages,
             names: names.iter().map(|name| (*name).to_owned()).collect(),
+            senders: senders.iter().map(|&(address, messages)| AddressOut { address: address.to_owned(), messages }).collect(),
         };
 
         assert_eq!(
             group(&senders),
             [
-                entry("wurstcircle.com", 2, &["Daniel", "Daniel from Wurstcircle"]),
-                entry("example.com", 1, &["plain@example.com"]),
-                entry("mail.seriouseats.com", 1, &["Serious Eats"]),
+                entry("wurstcircle.com", 2, &["Daniel", "Daniel from Wurstcircle"], &[("daniel@wurstcircle.com", 2)]),
+                entry("example.com", 1, &["plain@example.com"], &[("plain@example.com", 1)]),
+                entry("mail.seriouseats.com", 1, &["Serious Eats"], &[("news@mail.seriouseats.com", 1)]),
             ]
         );
     }

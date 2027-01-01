@@ -29,12 +29,31 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Link, useLocation } from 'react-router-dom'
-import { Check, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, X } from 'lucide-react'
 import { getEmailSettings, updateEmailSettings } from '../api/client'
 import { MODE_LABELS, withRule, withoutRule } from '../utils/senderRules'
-import { FREE_MAIL_DOMAINS, domainState, searchMatcher, verdict } from '../utils/senderDomains'
+import { FREE_MAIL_DOMAINS, domainAddresses, domainState, searchMatcher, verdict } from '../utils/senderDomains'
 import { loadSenders } from '../utils/loadSenders'
 import styles from './SenderReview.module.css'
+
+// ai: claude-sonnet-5-6 | 2026-12-31
+// The check and X for one domain or address; `current` is its own rule, if it has one.
+function RuleButtons({ pattern, current, disabled, onChoose }) {
+  return ['always', 'never'].map(mode => (
+    <button
+      key={mode}
+      type="button"
+      className={`${styles.box} ${current === mode ? styles[mode] : ''}`}
+      aria-pressed={current === mode}
+      aria-label={`${MODE_LABELS[mode]} ${pattern}`}
+      title={MODE_LABELS[mode]}
+      disabled={disabled}
+      onClick={() => onChoose(pattern, current, mode)}
+    >
+      {mode === 'always' ? <Check size={15} /> : <X size={15} />}
+    </button>
+  ))
+}
 
 export default function SenderReview() {
   const qc = useQueryClient()
@@ -42,6 +61,7 @@ export default function SenderReview() {
   const { back = '/settings#gmail', backLabel = 'Gmail settings' } = useLocation().state ?? {}
   const [undecidedOnly, setUndecidedOnly] = useState(false)
   const [search, setSearch] = useState('')  // ai: claude-sonnet-5-6 | 2026-12-31
+  const [opened, setOpened] = useState({})  // ai: claude-sonnet-5-6 | 2026-12-31
   // ai: claude-sonnet-5-6 | 2026-12-29
   const [progress, setProgress] = useState(null)
   // Reading the headers takes a while, so the list is kept while the app is open.
@@ -61,26 +81,34 @@ export default function SenderReview() {
   })
 
   // Clicking the box that is already chosen goes back to undecided.
-  const choose = (domain, current, mode) => {
+  const choose = (pattern, current, mode) => {
     if (current === mode) {
-      save.mutate(withoutRule(rules, domain))
+      save.mutate(withoutRule(rules, pattern))
       return
     }
-    if (mode === 'always' && FREE_MAIL_DOMAINS.has(domain) && !window.confirm(
-      `Anyone can have a ${domain} address. Scan all mail from every one of them?`
+    if (mode === 'always' && FREE_MAIL_DOMAINS.has(pattern) && !window.confirm(
+      `Anyone can have a ${pattern} address. Scan all mail from every one of them?`
     )) return
-    save.mutate(withRule(rules, domain, mode))
+    save.mutate(withRule(rules, pattern, mode))
   }
 
   const failure = senders.error ?? settings.error
-  // ai: claude-sonnet-5-6 | 2026-12-29
-  const listed = (senders.data?.domains ?? []).map(entry => ({ ...entry, ...domainState(rules, entry.domain) }))
+  // ai: claude-sonnet-5-6 | 2026-12-31
+  const listed = (senders.data?.domains ?? []).map(entry => ({
+    ...entry, ...domainState(rules, entry.domain), addresses: domainAddresses(rules, entry.domain, entry.senders),
+  }))
   const counts = { approved: 0, blocked: 0, undecided: 0 }
   listed.forEach(row => { counts[verdict(row)] += 1 })
-  // ai: claude-sonnet-5-6 | 2026-12-31
+  // A domain found only by one of its addresses opens, to show which.
   const matches = searchMatcher(search)
-  const rows = listed.filter(row =>
-    (!undecidedOnly || verdict(row) === 'undecided') && [row.domain, ...row.names].some(matches))
+  const rows = listed
+    .filter(row => !undecidedOnly || verdict(row) === 'undecided')
+    .map(row => {
+      const named = [row.domain, ...row.names].some(matches)
+      const found = named || row.addresses.some(({ address }) => matches(address))
+      return found ? { ...row, open: opened[row.domain] ?? !named } : null
+    })
+    .filter(Boolean)
 
   return (
     <div className="page-container">
@@ -89,7 +117,8 @@ export default function SenderReview() {
       <p className={styles.intro}>
         <strong>Check</strong>: {MODE_LABELS.always.toLowerCase()}, all of that domain&apos;s mail wherever it is, old
         mail included. <strong>X</strong>: {MODE_LABELS.never.toLowerCase()}. Neither: scanned only when it is in a
-        folder you scan. Choices are saved as you click.
+        folder you scan. Open a domain to give one address its own choice, which beats the domain&apos;s. Choices are saved as
+        you click.
       </p>
 
       {failure && <p role="alert">{failure.response?.data?.detail ?? 'The senders could not be loaded.'}</p>}
@@ -123,7 +152,7 @@ export default function SenderReview() {
             className={styles.search}
             value={search}
             onChange={event => setSearch(event.target.value)}
-            placeholder="Search domain or name (* and ? allowed)"
+            placeholder="Search domain, address or name (* and ? allowed)"
             aria-label="Search senders"
           />
           <label className={styles.filter}>
@@ -137,29 +166,38 @@ export default function SenderReview() {
           {rows.length === 0 && <p className={styles.note}>No senders to show.</p>}
           <ul className={styles.list} aria-label="Sender domains">
             {rows.map(row => (
-              <li key={row.domain} className={styles.row}>
-                {['always', 'never'].map(mode => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`${styles.box} ${row.mode === mode ? styles[mode] : ''}`}
-                    aria-pressed={row.mode === mode}
-                    aria-label={`${MODE_LABELS[mode]} ${row.domain}`}
-                    title={MODE_LABELS[mode]}
-                    disabled={save.isPending}
-                    onClick={() => choose(row.domain, row.mode, mode)}
-                  >
-                    {mode === 'always' ? <Check size={15} /> : <X size={15} />}
-                  </button>
-                ))}
-                <span className={styles.domain}>{row.domain}</span>
-                <span className={styles.count}>{row.messages}</span>
-                <span className={styles.names}>
+              <li key={row.domain} className={styles.entry}>
+                <div className={styles.row}>
+                  <RuleButtons pattern={row.domain} current={row.mode} disabled={save.isPending} onChoose={choose} />
                   {/* ai: claude-sonnet-5-6 | 2026-12-31 */}
-                  {row.parent && `${row.mode ? 'Overrides' : 'Covered by'} the rule for ${row.parent.pattern} (${MODE_LABELS[row.parent.mode]}). `}
-                  {row.addresses > 0 && 'Has rules for single addresses. '}
-                  {row.names.join(', ')}
-                </span>
+                  <button
+                    type="button"
+                    className={styles.domain}
+                    aria-expanded={row.open}
+                    onClick={() => setOpened({ ...opened, [row.domain]: !row.open })}
+                  >
+                    {row.open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    {row.domain}
+                  </button>
+                  <span className={styles.count}>{row.messages}</span>
+                  <span className={styles.names}>
+                    {row.parent && `${row.mode ? 'Overrides' : 'Covered by'} the rule for ${row.parent.pattern} (${MODE_LABELS[row.parent.mode]}). `}
+                    {row.addresses.some(({ mode }) => mode) && 'Has rules for single addresses. '}
+                    {row.names.join(', ')}
+                  </span>
+                </div>
+                {/* ai: claude-sonnet-5-6 | 2026-12-31 */}
+                {row.open && (
+                  <ul className={styles.addresses} aria-label={`Addresses at ${row.domain}`}>
+                    {row.addresses.map(({ address, mode, messages }) => (
+                      <li key={address} className={styles.row}>
+                        <RuleButtons pattern={address} current={mode} disabled={save.isPending} onChoose={choose} />
+                        <span className={styles.address}>{address}</span>
+                        <span className={styles.count}>{messages}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>

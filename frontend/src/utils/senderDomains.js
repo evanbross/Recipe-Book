@@ -31,17 +31,24 @@ import { mostSpecific } from './senderRules'
 // Domains anyone can have an address at: "always" would scan all of that mail.
 export const FREE_MAIL_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com'])
 
-/**
- * `mode` is this domain's own rule; `parent` is a rule on a domain above it, which covers it too;
- * `addresses` counts rules on single addresses at it.
- */
+/** `mode` is this domain's own rule; `parent` is a rule on a domain above it, which covers it too. */
 export function domainState(rules, domain) {
   const above = rules.filter(rule => !rule.pattern.includes('@') && domain.endsWith(`.${rule.pattern}`))
   return {
     mode: rules.find(rule => rule.pattern === domain)?.mode ?? null,
     parent: mostSpecific(above),  // ai: claude-sonnet-5-6 | 2026-12-31
-    addresses: rules.filter(rule => rule.pattern.endsWith(`@${domain}`)).length,
   }
+}
+
+// ai: claude-sonnet-5-6 | 2026-12-31
+/** The addresses to list under a domain: those that wrote lately, then any with a rule that didn't. */
+export function domainAddresses(rules, domain, senders) {
+  const ruled = new Map(rules.filter(rule => rule.pattern.endsWith(`@${domain}`)).map(rule => [rule.pattern, rule.mode]))
+  const wrote = senders.map(sender => ({ ...sender, mode: ruled.get(sender.address) ?? null }))
+  const quiet = [...ruled]
+    .filter(([address]) => !senders.some(sender => sender.address === address))
+    .map(([address, mode]) => ({ address, mode, messages: 0 }))
+  return [...wrote, ...quiet]
 }
 
 // ai: claude-sonnet-5-6 | 2026-12-31

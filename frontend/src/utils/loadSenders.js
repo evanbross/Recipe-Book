@@ -30,6 +30,16 @@ import { getEmailSenders, getRecentEmailIds } from '../api/client'
 const BATCH = 200
 const MAX_NAMES = 3
 
+// ai: claude-sonnet-5-6 | 2026-12-31
+/** Two batches' `{ address, messages }` lists as one, busiest first. */
+function addCounts(known, added) {
+  const counts = new Map(known.map(sender => [sender.address, sender.messages]))
+  for (const { address, messages } of added) counts.set(address, (counts.get(address) ?? 0) + messages)
+  return [...counts]
+    .map(([address, messages]) => ({ address, messages }))
+    .sort((a, b) => b.messages - a.messages || a.address.localeCompare(b.address))
+}
+
 /**
  * Who sent mail lately, by domain, busiest first. The message list comes first, so `onProgress`
  * can be told `{ done, total }` as the senders are read a batch at a time.
@@ -44,12 +54,13 @@ export async function loadSenders(onProgress, signal) {
     signal?.throwIfAborted()
     const batch = await getEmailSenders(ids.slice(start, start + BATCH), signal)
     unread += batch.unread
-    for (const { domain, messages, names } of batch.domains) {
-      const known = domains.get(domain) ?? { domain, messages: 0, names: [] }
+    for (const { domain, messages, names, senders } of batch.domains) {
+      const known = domains.get(domain) ?? { domain, messages: 0, names: [], senders: [] }
       domains.set(domain, {
         domain,
         messages: known.messages + messages,
         names: [...new Set([...known.names, ...names])].slice(0, MAX_NAMES),
+        senders: addCounts(known.senders, senders),  // ai: claude-sonnet-5-6 | 2026-12-31
       })
     }
     report(Math.min(start + BATCH, ids.length), ids.length)
