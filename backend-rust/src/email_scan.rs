@@ -1753,6 +1753,45 @@ mod tests {
         assert_eq!(read(json!(vec!["a1"; 201])).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
+    // ai: claude-sonnet-5-6 | 2027-01-01
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (see the README)"]
+    async fn a_sender_once_read_is_not_asked_for_again_and_is_forgotten_with_its_mail() {
+        let world = world("senders-kept", vec![]).await;
+        world.mail("a1", "One", "<p>Hello</p>");
+        world.mail("a2", "Two", "<p>Hello</p>");
+        world.gmail.mailbox.lock().unwrap().inbox = ["a1", "a2"].map(str::to_owned).to_vec();
+        let joneses = world.db.household("joneses").await;
+        sqlx::query("INSERT INTO email_sender_headers VALUES ($1, 'a1', 'Theirs <them@other.example.com>')")
+            .bind(joneses)
+            .execute(&world.db.pool)
+            .await
+            .unwrap();
+        let read = |ids: Value| send(&world.app, Method::POST, "/email/senders", Some(&world.me.token), None, Some(json!({"ids": ids})));
+
+        let first = read(json!(["a1", "a2"])).await.1;
+        assert_eq!((&first["unread"], &first["domains"][0]["domain"]), (&json!(0), &json!("news.example.com")), "not theirs");
+        // Gmail can no longer answer for either, so a second answer can only come from what was kept.
+        world.gmail.mailbox.lock().unwrap().messages.clear();
+        assert_eq!(read(json!(["a1", "a2"])).await.1, first);
+
+        world.mail("a3", "Three", "<p>Hello</p>");
+        let with_new = read(json!(["a3", "a1", "a2"])).await.1;
+        assert_eq!((&with_new["unread"], &with_new["domains"][0]["messages"]), (&json!(0), &json!(3)));
+
+        world.gmail.mailbox.lock().unwrap().inbox = vec!["a3".to_owned()];
+        world.call(Method::GET, "/email/senders").await;
+        let kept: Vec<(String, String)> = sqlx::query_as(
+            "SELECT snd_gmail_message_id, snd_from_header FROM email_sender_headers ORDER BY tenant_id = $1, snd_gmail_message_id",
+        )
+        .bind(joneses)
+        .fetch_all(&world.db.pool)
+        .await
+        .unwrap();
+        let ids: Vec<&str> = kept.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["a3", "a1"], "ours that left the listing are gone; the other household's stays");
+    }
+
     // ai: claude-sonnet-5-6 | 2026-12-29
     #[tokio::test]
     #[ignore = "needs TEST_DATABASE_URL (see the README)"]

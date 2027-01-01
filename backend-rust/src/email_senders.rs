@@ -8,7 +8,8 @@
  */
 
 //! Who has been sending mail lately, by domain, so the user can choose whose to scan. Only
-//! each message's `From` header is read, and nothing goes to Claude.
+//! each message's `From` header is read, and nothing goes to Claude. The headers are kept
+//! (`email_sender_headers`), so only mail not seen before is asked for.
 
 use std::collections::HashMap;
 
@@ -16,8 +17,10 @@ use axum::Json;
 use axum::extract::State;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 
 use crate::app::AppState;
+use crate::auth::TenantId;
 use crate::email_rules::normalize_pattern;
 use crate::email_scan::{GmailContext, gmail_unavailable};
 use crate::error::ApiError;
@@ -130,13 +133,55 @@ fn group(senders: &[String]) -> Vec<DomainOut> {
     list
 }
 
+// ai: claude-sonnet-5-6 | 2027-01-01
+/// The kept `From` headers of those of `ids` that have been read before, by message id.
+async fn known_headers(pool: &PgPool, tenant: TenantId, ids: &[String]) -> Result<HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT snd_gmail_message_id, snd_from_header FROM email_sender_headers \
+         WHERE tenant_id = $1 AND snd_gmail_message_id = ANY($2)",
+    )
+    .bind(tenant.0)
+    .bind(ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+// ai: claude-sonnet-5-6 | 2027-01-01
+async fn keep_headers(pool: &PgPool, tenant: TenantId, read: &[(String, String)]) -> Result<(), sqlx::Error> {
+    let (ids, headers): (Vec<&str>, Vec<&str>) = read.iter().map(|(id, from)| (id.as_str(), from.as_str())).unzip();
+    sqlx::query(
+        "INSERT INTO email_sender_headers (tenant_id, snd_gmail_message_id, snd_from_header) \
+         SELECT $1, * FROM UNNEST($2::text[], $3::text[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(tenant.0)
+    .bind(ids)
+    .bind(headers)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// ai: claude-sonnet-5-6 | 2027-01-01
+/// Drops what is kept about mail that is no longer in the listing: too old, deleted, or
+/// from a Gmail account that has since been replaced.
+async fn forget_unlisted(pool: &PgPool, tenant: TenantId, listed: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM email_sender_headers WHERE tenant_id = $1 AND snd_gmail_message_id <> ALL($2)")
+        .bind(tenant.0)
+        .bind(listed)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 // ai: claude-sonnet-5-6 | 2026-12-29
 /// `GET /email/senders`: the messages received in the last 30 days, to be read in batches.
-pub async fn list_recent(State(state): State<AppState>, _auth: GmailContext) -> Result<Json<RecentOut>, ApiError> {
+pub async fn list_recent(State(state): State<AppState>, GmailContext(auth): GmailContext) -> Result<Json<RecentOut>, ApiError> {
     let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
     let mut ids = gmail.list_recent_ids(LOOKBACK_DAYS).await.map_err(gmail_unavailable)?;
     let truncated = ids.len() > MAX_MESSAGES;
     ids.truncate(MAX_MESSAGES);
+    forget_unlisted(&state.pool, auth.tenant_id, &ids).await?; // ai: claude-sonnet-5-6 | 2027-01-01
     Ok(Json(RecentOut { days: LOOKBACK_DAYS, truncated, ids }))
 }
 
@@ -144,33 +189,45 @@ pub async fn list_recent(State(state): State<AppState>, _auth: GmailContext) -> 
 /// `POST /email/senders`: who sent these messages, by domain.
 pub async fn read_senders(
     State(state): State<AppState>,
-    _auth: GmailContext,
+    GmailContext(auth): GmailContext,
     ValidJson(payload): ValidJson<SendersIn>,
 ) -> Result<Json<SendersOut>, ApiError> {
     if payload.ids.len() > MAX_BATCH || !payload.ids.iter().all(|id| is_message_id(id)) {
         return Err(ApiError::invalid_field("ids", "Send at most 200 message ids, as listed."));
     }
-    let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
-
-    // Owned ids: a future borrowing from the list doesn't satisfy the route's `Send` bound.
-    let gmail = &gmail;
-    let answers: Vec<Result<String, GmailError>> = futures_util::stream::iter(payload.ids)
-        .map(|id: String| async move { gmail.sender_of(&id).await })
-        .buffered(CONCURRENT)
-        .collect()
-        .await;
-    let mut senders = Vec::with_capacity(answers.len());
+    // ai: claude-sonnet-5-6 | 2027-01-01
+    let mut known = known_headers(&state.pool, auth.tenant_id, &payload.ids).await?;
+    let new_ids: Vec<String> = payload.ids.iter().filter(|id| !known.contains_key(*id)).cloned().collect();
     let mut failure = None;
     let mut unread = 0;
-    for answer in answers {
-        match answer {
-            Ok(from) => senders.push(from),
-            Err(error) => {
-                unread += 1;
-                failure = Some(error);
+    if !new_ids.is_empty() {
+        let gmail = GmailClient::open(&state.config.email_scan).await.map_err(gmail_unavailable)?;
+        // Owned ids: a future borrowing from the list doesn't satisfy the route's `Send` bound.
+        let gmail = &gmail;
+        let answers: Vec<(String, Result<String, GmailError>)> = futures_util::stream::iter(new_ids)
+            .map(|id: String| async move {
+                let answer = gmail.sender_of(&id).await;
+                (id, answer)
+            })
+            .buffered(CONCURRENT)
+            .collect()
+            .await;
+        let mut read = Vec::with_capacity(answers.len());
+        for (id, answer) in answers {
+            match answer {
+                // Postgres text can't hold a NUL.
+                Ok(from) => read.push((id, from.replace('\0', ""))),
+                Err(error) => {
+                    unread += 1;
+                    failure = Some(error);
+                }
             }
         }
+        keep_headers(&state.pool, auth.tenant_id, &read).await?;
+        known.extend(read);
     }
+    // In the order asked, newest first, which is the order names are listed in.
+    let senders: Vec<String> = payload.ids.iter().filter_map(|id| known.get(id).cloned()).collect();
     // Nothing at all could be read: that is an error, not an empty mailbox.
     if let Some(error) = failure {
         if senders.is_empty() {
