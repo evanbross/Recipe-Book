@@ -1746,7 +1746,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         // ai: claude-sonnet-5-6 | 2026-12-31
         let domain = json!({"domain": "news.example.com", "messages": 3, "names": ["Chef"],
-            "senders": [{"address": "chef@news.example.com", "messages": 3}]});
+            "senders": [{"address": "chef@news.example.com", "names": ["Chef"], "messages": 3}]});
         assert_eq!(senders, json!({"unread": 0, "domains": [domain]}));
 
         assert_eq!(read(json!(["../labels"])).await.0, StatusCode::UNPROCESSABLE_ENTITY);

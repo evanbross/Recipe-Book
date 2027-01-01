@@ -99,14 +99,16 @@ export default function SenderReview() {
   }))
   const counts = { approved: 0, blocked: 0, undecided: 0 }
   listed.forEach(row => { counts[verdict(row)] += 1 })
-  // A domain found only by one of its addresses opens, to show which.
+  // A domain found by one of its addresses, and not by its own name, opens to show which.
   const matches = searchMatcher(search)
   const rows = listed
     .filter(row => !undecidedOnly || verdict(row) === 'undecided')
     .map(row => {
-      const named = [row.domain, ...row.names].some(matches)
-      const found = named || row.addresses.some(({ address }) => matches(address))
-      return found ? { ...row, open: opened[row.domain] ?? !named } : null
+      // ai: claude-sonnet-5-6 | 2027-01-01
+      const byDomain = matches(row.domain)
+      const byAddress = row.addresses.some(({ address, names }) => [address, ...names].some(matches))
+      const found = byDomain || byAddress || row.names.some(matches)
+      return found ? { ...row, open: opened[row.domain] ?? (byAddress && !byDomain) } : null
     })
     .filter(Boolean)
 
@@ -189,11 +191,13 @@ export default function SenderReview() {
                 {/* ai: claude-sonnet-5-6 | 2026-12-31 */}
                 {row.open && (
                   <ul className={styles.addresses} aria-label={`Addresses at ${row.domain}`}>
-                    {row.addresses.map(({ address, mode, messages }) => (
+                    {row.addresses.map(({ address, names, mode, messages }) => (
                       <li key={address} className={styles.row}>
                         <RuleButtons pattern={address} current={mode} disabled={save.isPending} onChoose={choose} />
                         <span className={styles.address}>{address}</span>
                         <span className={styles.count}>{messages}</span>
+                        {/* ai: claude-sonnet-5-6 | 2027-01-01 */}
+                        <span className={styles.names} title={names.join(', ')}>{names.join(', ')}</span>
                       </li>
                     ))}
                   </ul>

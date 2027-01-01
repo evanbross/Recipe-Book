@@ -47,7 +47,7 @@ export function domainAddresses(rules, domain, senders) {
   const wrote = senders.map(sender => ({ ...sender, mode: ruled.get(sender.address) ?? null }))
   const quiet = [...ruled]
     .filter(([address]) => !senders.some(sender => sender.address === address))
-    .map(([address, mode]) => ({ address, mode, messages: 0 }))
+    .map(([address, mode]) => ({ address, mode, names: [], messages: 0 }))  // ai: claude-sonnet-5-6 | 2027-01-01
   return [...wrote, ...quiet]
 }
 
@@ -59,19 +59,24 @@ export function verdict({ mode, parent }) {
   return applies === 'always' ? 'approved' : 'undecided'
 }
 
-// ai: claude-sonnet-5-6 | 2026-12-31
+// ai: claude-sonnet-5-6 | 2027-01-01
+// Addresses run words together ("kellyscleankitchen" for "Kelly's Clean Kitchen").
+const squashed = text => text.toLowerCase().replace(/[\s'’]/g, '')
+
+// ai: claude-sonnet-5-6 | 2027-01-01
 /**
- * A test for what was typed in the sender search, ignoring case. Plain text matches anywhere; with `*` (any run of
- * characters) or `?` (any one) it is a glob that has to cover the whole value. Blank matches everything.
+ * A test for what was typed in the sender search, ignoring case, spaces and apostrophes. Plain text matches anywhere;
+ * with `*` (any run of characters) or `?` (any one) it is a glob that has to cover the whole value. Blank matches
+ * everything.
  */
 export function searchMatcher(typed) {
-  const query = typed.trim().toLowerCase()
-  if (!/[*?]/.test(query)) return value => value.toLowerCase().includes(query)
+  const query = squashed(typed)
+  if (!/[*?]/.test(query)) return value => squashed(value).includes(query)
   const source = query
     .replace(/\*+/g, '*')
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.')
   const glob = new RegExp(`^${source}$`)
-  return value => glob.test(value.toLowerCase())
+  return value => glob.test(squashed(value))
 }
