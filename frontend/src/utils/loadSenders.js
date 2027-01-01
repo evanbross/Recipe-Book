@@ -27,7 +27,10 @@
 // ai: claude-sonnet-5-6 | 2026-12-29
 import { getEmailSenders, getRecentEmailIds } from '../api/client'
 
-const BATCH = 200
+// ai: claude-sonnet-5-6 | 2027-01-01
+// The API reads at Gmail's pace, about 4 a second, so a batch this size shows progress
+// every 11 seconds or so and stays well inside a proxy's time limit.
+const BATCH = 50
 const MAX_NAMES = 3
 
 // ai: claude-sonnet-5-6 | 2027-01-01
