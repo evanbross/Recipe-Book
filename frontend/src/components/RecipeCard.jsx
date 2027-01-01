@@ -1,3 +1,4 @@
+import { plainText } from '../utils/richText'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Clock, FileText, ImagePlus } from 'lucide-react'
@@ -51,7 +52,7 @@ export default function RecipeCard({ recipe }) {
           <h3 className={styles.title}>{recipe.title}</h3>
 
           {recipe.description && (
-            <p className={styles.description}>{recipe.description}</p>
+            <p className={styles.description}>{plainText(recipe.description)}</p>
           )}
 
           <div className={styles.meta}>

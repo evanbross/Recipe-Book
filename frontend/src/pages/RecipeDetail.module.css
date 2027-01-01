@@ -27,7 +27,7 @@
   line-height: 1.2;
 }
 
-.description { font-size: 1.05rem; color: var(--color-text-muted); }
+.description { font-size: 1.05rem; color: var(--color-text-muted); white-space: pre-line; }
 
 .meta {
   display: flex;

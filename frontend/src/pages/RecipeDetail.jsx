@@ -28,6 +28,7 @@ import { useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
+import { richText } from '../utils/richText'
 import { ArrowLeft, Clock, Users, Globe, Trash2, Tag, FileText } from 'lucide-react'
 import { SOURCE_ICON, sourceDescription } from '../utils/recipeSource'  // ai: claude-sonnet-5-6 | 2026-12-29
 import { getRecipe, deleteRecipe, updateRecipe } from '../api/client'
@@ -126,7 +127,7 @@ export default function RecipeDetail() {
         <div className={styles.content}>
           <h1 className={styles.title}>{recipe.title}</h1>
 
-          {recipe.description && <p className={styles.description}>{recipe.description}</p>}
+          {recipe.description && <p className={styles.description}>{richText(recipe.description)}</p>}
 
           <div className={styles.meta}>
             {/* ai: claude-sonnet-5-6 | 2026-12-29 */}

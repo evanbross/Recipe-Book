@@ -2,6 +2,9 @@
 //! sections kept only the section names. This reads those pages again and restores the steps,
 //! only where the stored text is exactly what the faulty reader produced, so anything edited
 //! since is left alone.
+//!
+//! `recipe-api repair-markup`: cleans the HTML tags and character codes that were saved as they
+//! came, without reading any page again.
 
 use std::time::Duration;
 
@@ -12,6 +15,7 @@ use sqlx::PgPool;
 use crate::extraction;
 use crate::page_fetcher::PageFetcher;
 use crate::page_parser;
+use crate::rich_text;
 
 /// The pause between two pages, so a site isn't asked for them all at once.
 const DELAY: Duration = Duration::from_secs(3);
@@ -103,6 +107,51 @@ pub async fn run(pool: &PgPool, site: Option<&str>) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+// ai: claude-sonnet-5-6 | 2027-01-01
+/// Every household's recipes, in the book and waiting for review. A field is written only
+/// where cleaning changes it and it still holds what was read. Returns how many changed.
+pub async fn repair_markup(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    type Clean = fn(&str) -> String;
+    let fields: [(&str, &str, Clean); 11] = [
+        ("recipes", "title", rich_text::line),
+        ("recipes", "description", rich_text::marked),
+        ("recipes", "ingredients", rich_text::plain),
+        ("recipes", "instructions", rich_text::plain),
+        ("recipes", "servings", rich_text::line),
+        ("recipes", "notes", rich_text::plain),
+        ("email_recipe_candidates", "title", rich_text::line),
+        ("email_recipe_candidates", "description", rich_text::marked),
+        ("email_recipe_candidates", "ingredients", rich_text::plain),
+        ("email_recipe_candidates", "instructions", rich_text::plain),
+        ("email_recipe_candidates", "servings", rich_text::line),
+    ];
+    let mut changed = 0;
+    for (table, column, clean) in fields {
+        // The names come from the list above, never from input.
+        let read = format!("SELECT id, {column} FROM {table} WHERE {column} ~ '[<&]'");
+        let saved: Vec<(i32, String)> = sqlx::query_as(sqlx::AssertSqlSafe(read)).fetch_all(pool).await?;
+        for (id, old) in saved {
+            let new = clean(&old);
+            if new == old {
+                continue;
+            }
+            let write = format!("UPDATE {table} SET {column} = $2 WHERE id = $1 AND {column} = $3");
+            let rows = sqlx::query(sqlx::AssertSqlSafe(write)).bind(id).bind(&new).bind(&old).execute(pool).await?.rows_affected();
+            if rows > 0 {
+                changed += rows;
+                tracing::info!("Cleaned {table}.{column} of {id}; it was: {old:?}");
+            }
+        }
+    }
+    Ok(changed)
+}
+
+pub async fn run_markup(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let changed = repair_markup(pool).await?;
+    tracing::info!("Cleaned {changed} fields");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -113,6 +162,38 @@ mod tests {
     const SECTIONED: &str = r#"{"@type":"Recipe","name":"Noodles","recipeIngredient":["noodles"],"recipeInstructions":[
         {"@type":"HowToSection","name":"Prepare:","itemListElement":[{"@type":"HowToStep","text":"Soak."}]},
         {"@type":"HowToSection","name":"Finish:","itemListElement":[{"@type":"HowToStep","text":"Fry."}]}]}"#;
+
+    // ai: claude-sonnet-5-6 | 2027-01-01
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL (a *_test Postgres)"]
+    async fn saved_markup_is_cleaned_once_in_the_book_and_the_review_queue() {
+        let database = TestDatabase::fresh().await;
+        let tenant = database.household("ours").await;
+        sqlx::query(
+            "INSERT INTO recipes (tenant_id, title, description, source_type, image_pending, created_at, updated_at) \
+             VALUES ($1, 'Mac &amp; Cheese', 'So <b>good</b>', 'web', FALSE, now(), now())",
+        )
+        .bind(tenant)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO email_recipe_candidates (tenant_id, title, ingredients, status, created_at) \
+             VALUES ($1, 'Plain', '<p>salt</p><p>oil</p>', 'pending', now())",
+        )
+        .bind(tenant)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+
+        assert_eq!(repair_markup(&database.pool).await.unwrap(), 3);
+        assert_eq!(repair_markup(&database.pool).await.unwrap(), 0);
+        let saved: (String, String) = sqlx::query_as("SELECT title, description FROM recipes").fetch_one(&database.pool).await.unwrap();
+        assert_eq!(saved, ("Mac & Cheese".to_owned(), "So **good**".to_owned()));
+        let waiting: String =
+            sqlx::query_scalar("SELECT ingredients FROM email_recipe_candidates").fetch_one(&database.pool).await.unwrap();
+        assert_eq!(waiting, "salt\n\noil");
+    }
 
     #[test]
     fn a_site_is_its_host_with_or_without_www() {
